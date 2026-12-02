@@ -1409,8 +1409,36 @@ export async function archiveAndResetMonthInCloud(params: {
 }): Promise<void> {
   const path = `messes/${MESS_ID}/archives/${params.oldMonthKey}`;
   try {
+    const isSameMonthReset = params.oldMonthKey === params.nextMonthKey;
+
+    if (isSameMonthReset) {
+      // Clear current month's subcollection records so same-month reset starts fresh from zero
+      const refsToDelete: ReturnType<typeof doc>[] = [];
+      const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
+      for (const colName of cols) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'messes', MESS_ID, colName),
+            where('messId', '==', MESS_ID)
+          )
+        );
+        snap.docs.forEach((d) => {
+          if (d.data().monthKey === params.oldMonthKey) {
+            refsToDelete.push(d.ref);
+          }
+        });
+      }
+
+      const CHUNK = 380;
+      for (let i = 0; i < refsToDelete.length; i += CHUNK) {
+        const delBatch = writeBatch(db);
+        refsToDelete.slice(i, i + CHUNK).forEach((r) => delBatch.delete(r));
+        await delBatch.commit();
+      }
+    }
+
     let archiveExists = false;
-    if (params.oldMonthKey !== params.nextMonthKey) {
+    if (!isSameMonthReset) {
       const existingArch = await getDoc(
         doc(db, 'messes', MESS_ID, 'archives', params.oldMonthKey)
       );
@@ -1419,8 +1447,8 @@ export async function archiveAndResetMonthInCloud(params: {
 
     const batch = writeBatch(db);
 
-    // 1. Mark old month as archived (skip if already archived since archives are immutable)
-    if (params.oldMonthKey !== params.nextMonthKey && !archiveExists) {
+    // 1. Mark old month as archived (skip if already archived or resetting same month)
+    if (!isSameMonthReset && !archiveExists) {
       batch.set(doc(db, 'messes', MESS_ID, 'archives', params.oldMonthKey), {
         messId: MESS_ID,
         ownerId: params.ownerId,
@@ -1446,7 +1474,7 @@ export async function archiveAndResetMonthInCloud(params: {
       updatedAt: serverTimestamp(),
     });
 
-    // 3. Seed enabled default expense templates into the new month
+    // 3. Seed enabled default expense templates into the new/reset month
     const freshHeads = createExpenseHeadsFromTemplates(params.expenseTemplates);
     freshHeads.forEach((h, idx) => {
       const hid = safeDocId(h.id);

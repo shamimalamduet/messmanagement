@@ -492,7 +492,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
               <RefreshCw className="w-4 h-4" />
-              নতুন মাস শুরু (রিসেট)
+              বর্তমান মাস রিসেট করুন
             </button>
           </div>
         </div>
@@ -2184,7 +2184,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   পূর্বের মাসের ব্যাকআপ ও আর্কাইভ ভল্ট (চ্যালেঞ্জ প্রুফ)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                  প্রতি মাসের শুরুতে <strong>“নতুন মাস শুরু (রিসেট)”</strong> করলে পূর্বের মাসের সম্পূর্ণ হিসাব (প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস, ফিক্সড বিল ও জমা) এখানে স্থায়ী ব্যাকআপ হিসেবে সংরক্ষিত হয় — পরবর্তীতে কেউ চ্যালেঞ্জ করলে সাথে সাথে দেখানো যাবে।
+                  প্রতি মাসে <strong>“বর্তমান মাস রিসেট করুন”</strong> করলে পূর্বের মাসের সম্পূর্ণ হিসাব (প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস, ফিক্সড বিল ও জমা) এখানে স্থায়ী ব্যাকআপ হিসেবে সংরক্ষিত হয় — পরবর্তীতে কেউ চ্যালেঞ্জ করলে সাথে সাথে দেখানো যাবে।
                 </p>
               </div>
             </div>
@@ -2197,7 +2197,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
               <RefreshCw className="w-4 h-4" />
-              মাস রিসেট ও ব্যাকআপ
+              বর্তমান মাস রিসেট করুন
             </button>
           </div>
 
@@ -2207,7 +2207,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 এখনো কোনো পূর্বের মাসের ব্যাকআপ সংরক্ষিত হয়নি
               </div>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                মাসের শুরুতে “নতুন মাস শুরু (রিসেট)” বাটনে ক্লিক করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) সম্পূর্ণ হিসাব স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হয়ে যাবে।
+                “বর্তমান মাস রিসেট করুন” বাটনে ক্লিক করে নতুন মাস শুরু করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) সম্পূর্ণ হিসাব স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হয়ে যাবে।
               </p>
             </div>
           ) : (
@@ -2337,11 +2337,11 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   id="summary-reset-modal-title"
                   className="text-lg font-bold text-slate-900"
                 >
-                  মাসের শুরুতে সিস্টেম রিসেট ও ব্যাকআপ
+                  বর্তমান মাস রিসেট ও ব্যাকআপ
                 </h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সম্পূর্ণ হিসাব{' '}
-                  <strong>ব্যাকআপ আর্কাইভ ভল্টে</strong> স্থায়ীভাবে জমা থাকবে, যাতে পরবর্তীতে কেউ চ্যালেঞ্জ করলে সব প্রমাণ দেখানো যায়।
+                  নতুন মাস বেছে নিয়ে রিসেট করলে চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সম্পূর্ণ হিসাব{' '}
+                  <strong>ব্যাকআপ আর্কাইভ ভল্টে</strong> স্থায়ীভাবে জমা থাকবে এবং নিচের অপশন অনুযায়ী Excel ও JSON ব্যাকআপ ডাউনলোড হয়ে নতুন মাস শুরু হবে।
                 </p>
               </div>
             </div>
@@ -2432,6 +2432,11 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               <div className="text-[11px] font-semibold text-teal-800">
                 নির্বাচিত শুরু মাস: {formatBengaliMonth(nextMonthInput)}
               </div>
+              {nextMonthInput === activeMonth.monthKey && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
+                  <strong>সতর্কতা:</strong> আপনি বর্তমান মাসটিই ({formatBengaliMonth(activeMonth.monthKey)}) পুনরায় শূন্য থেকে শুরু করছেন। রিসেটের আগে নিচের Excel / JSON ফাইল ডাউনলোড করে ব্যাকআপ রাখুন — কারণ একই মাসের পুরনো ডেটা ক্লাউড থেকে মুছে নতুন হিসাব শুরু হবে।
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -2473,7 +2478,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 onClick={handleConfirmSystemReset}
                 className="flex-[1.6] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition"
               >
-                ব্যাকআপ ও নতুন মাস শুরু
+                ব্যাকআপ ও বর্তমান মাস রিসেট করুন
               </button>
             </div>
           </div>

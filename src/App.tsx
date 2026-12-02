@@ -1280,6 +1280,7 @@ export default function App() {
   const handleResetAndArchiveMonth = useCallback(
     (nextMonthKey: string) => {
       const oldMonthKey = state.activeMonth.monthKey;
+      const isSameMonthReset = oldMonthKey === nextMonthKey;
       const nextExpenseHeads = createExpenseHeadsFromTemplates(state.expenseTemplates);
 
       setState((prev) => {
@@ -1296,10 +1297,12 @@ export default function App() {
 
         return {
           ...prev,
-          archives: {
-            ...prev.archives,
-            [oldMonthKey]: archiveEntry,
-          },
+          archives: isSameMonthReset
+            ? prev.archives
+            : {
+                ...prev.archives,
+                [oldMonthKey]: archiveEntry,
+              },
           activeMonth: freshMonth,
         };
       });
@@ -1324,7 +1327,11 @@ export default function App() {
       }
 
       showToast(
-        `🔄 চলতি মাস আর্কাইভ হয়েছে এবং ${formatBengaliMonth(nextMonthKey)} শুরু হয়েছে!`,
+        isSameMonthReset
+          ? `🔄 ${formatBengaliMonth(nextMonthKey)} ব্যাকআপসহ রিসেট করে নতুনভাবে শুরু হয়েছে!`
+          : `🔄 ${formatBengaliMonth(oldMonthKey)} আর্কাইভ হয়েছে এবং ${formatBengaliMonth(
+              nextMonthKey
+            )} শুরু হয়েছে!`,
         'success'
       );
     },
