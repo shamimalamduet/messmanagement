@@ -1171,6 +1171,62 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                 </div>
               ) : (
                 <form onSubmit={handleSubmit} className="space-y-4">
+                  {/* Date Picker inside Popup */}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="modal-meal-date"
+                        className="block text-sm font-semibold text-slate-800"
+                      >
+                        তারিখ নির্বাচন করুন
+                      </label>
+                      <span className="text-xs font-medium text-teal-700">
+                        {formatBengaliDate(selectedDate)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onChangeDate(shiftDateString(selectedDate, -1))}
+                        aria-label="পূর্বের দিন"
+                        className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition shrink-0"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <div className="relative flex-1">
+                        <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="modal-meal-date"
+                          type="date"
+                          value={selectedDate}
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              onChangeDate(e.target.value);
+                            }
+                          }}
+                          className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onChangeDate(shiftDateString(selectedDate, 1))}
+                        aria-label="পরের দিন"
+                        className="min-h-[44px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition shrink-0"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                      {selectedDate !== todayDhaka && (
+                        <button
+                          type="button"
+                          onClick={() => onChangeDate(todayDhaka)}
+                          className="min-h-[44px] px-3 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
+                        >
+                          আজ
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Member Dropdown */}
                   <div>
                     <label

@@ -60,6 +60,16 @@ export interface ExpenseHead {
   customMemberAmounts?: Record<string, number>;
 }
 
+export interface DefaultExpenseTemplate {
+  id: string;
+  name: string;
+  enabled: boolean;
+  isDefault: boolean;
+  splitMode: 'equal' | 'meal_eaters' | 'custom';
+  excludedMemberIds: string[];
+  order: number;
+}
+
 export interface DepositEntry {
   id: string;
   date: string; // YYYY-MM-DD
@@ -121,6 +131,7 @@ export interface MonthlyArchive extends MonthData {
 export interface AppState {
   schemaVersion: number;
   members: Member[];
+  expenseTemplates: DefaultExpenseTemplate[];
   activeMonth: MonthData;
   archives: Record<string, MonthlyArchive>;
   settings: AppSettings;

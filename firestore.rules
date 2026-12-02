@@ -1,0 +1,516 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------------------------------------------------------
+    // Global Validation Primitives (Direct Access Mode — No Login Required)
+    // ---------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidMonthKey(mk) {
+      return mk is string && mk.size() == 7 && mk.matches('^\\d{4}-\\d{2}$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function messExists(messId) {
+      return exists(/databases/$(database)/documents/messes/$(messId));
+    }
+
+    function messOwnerId(messId) {
+      return get(/databases/$(database)/documents/messes/$(messId)).data.ownerId;
+    }
+
+    function isOptionalMealVal(val) {
+      return val == null || (val is number && val >= 0 && val <= 50);
+    }
+
+    function isValidStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 128));
+    }
+
+    // ---------------------------------------------------------
+    // Validation Blueprints (Anti-Update-Gap Helpers)
+    // ---------------------------------------------------------
+    function isValidMessWorkspace(data) {
+      return data.keys().hasAll([
+          'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
+          'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
+          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
+          'ownerId', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
+          'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
+          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
+          'ownerId', 'updatedAt'
+        ]) &&
+        data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 80 &&
+        isValidMonthKey(data.activeMonthKey) &&
+        isValidStringList(data.cutoffTimes, 5) &&
+        data.morningDeadline is string && data.morningDeadline.size() >= 4 && data.morningDeadline.size() <= 10 &&
+        data.emailOnLateUpdate is bool &&
+        isValidStringList(data.scheduledReportTimes, 6) &&
+        data.reminderEnabled is bool &&
+        isValidStringList(data.reminderTimes, 6) &&
+        data.reminderSound is bool &&
+        data.autoPngOnScheduledReport is bool &&
+        isValidId(data.ownerId) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidManagerPrivate(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerId', 'managerEmails', 'managerWhatsApp', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'managerEmails', 'managerWhatsApp', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.managerEmails is string && data.managerEmails.size() <= 300 &&
+        data.managerWhatsApp is string && data.managerWhatsApp.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerId', 'name', 'enabled', 'isManager', 'order', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'name', 'enabled', 'isManager', 'order', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.enabled is bool &&
+        data.isManager is bool &&
+        data.order is number && data.order >= 0 && data.order <= 1000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberPrivate(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerId', 'phone', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'phone', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.phone is string && data.phone.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMeal(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
+          'morning', 'noon', 'night', 'isLate', 'submittedByUid', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
+          'morning', 'noon', 'night', 'isLate', 'submittedByUid', 'updatedAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidMonthKey(data.monthKey) &&
+        isValidDateStr(data.date) &&
+        isValidId(data.memberId) &&
+        isOptionalMealVal(data.morning) &&
+        isOptionalMealVal(data.noon) &&
+        isOptionalMealVal(data.night) &&
+        data.isLate is bool &&
+        isValidId(data.submittedByUid) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBazaar(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
+          'description', 'amount', 'linkedDepositId', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
+          'description', 'amount', 'linkedDepositId', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidMonthKey(data.monthKey) &&
+        isValidDateStr(data.date) &&
+        isValidId(data.memberId) &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.linkedDepositId is string && data.linkedDepositId.size() <= 128 &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidDeposit(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
+          'amount', 'note', 'source', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
+          'amount', 'note', 'source', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidMonthKey(data.monthKey) &&
+        isValidDateStr(data.date) &&
+        isValidId(data.memberId) &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.note is string && data.note.size() <= 200 &&
+        data.source in ['home_entry', 'bazaar', 'manual'] &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidExpenseHead(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'monthKey', 'headId', 'name', 'amount',
+          'isDefault', 'splitMode', 'excludedMemberIds', 'includedMemberIds',
+          'customMemberAmounts', 'order', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'monthKey', 'headId', 'name', 'amount',
+          'isDefault', 'splitMode', 'excludedMemberIds', 'includedMemberIds',
+          'customMemberAmounts', 'order', 'updatedAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidMonthKey(data.monthKey) &&
+        isValidId(data.headId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.amount is number && data.amount >= 0 && data.amount <= 10000000 &&
+        data.isDefault is bool &&
+        data.splitMode in ['equal', 'meal_eaters', 'custom'] &&
+        isValidStringList(data.excludedMemberIds, 50) &&
+        isValidStringList(data.includedMemberIds, 50) &&
+        data.customMemberAmounts is map && data.customMemberAmounts.size() <= 50 &&
+        data.order is number && data.order >= 0 && data.order <= 500 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUpdateLog(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId', 'memberName',
+          'type', 'changes', 'dhakaTime', 'emailPrompted', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId', 'memberName',
+          'type', 'changes', 'dhakaTime', 'emailPrompted', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidMonthKey(data.monthKey) &&
+        isValidDateStr(data.date) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.type in ['update', 'late', 'late_update'] &&
+        data.changes is list && data.changes.size() >= 1 && data.changes.size() <= 3 &&
+        data.changes[0] is map &&
+        data.dhakaTime is string && data.dhakaTime.size() <= 10 &&
+        data.emailPrompted is bool &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'title', 'message', 'date', 'time',
+          'type', 'read', 'shouldOfferEmail', 'relatedDate', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'title', 'message', 'date', 'time',
+          'type', 'read', 'shouldOfferEmail', 'relatedDate', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        data.date is string && data.date.size() <= 20 &&
+        data.time is string && data.time.size() <= 20 &&
+        data.type in ['meal_update', 'late_entry', 'reminder', 'bazaar', 'system'] &&
+        data.read is bool &&
+        data.shouldOfferEmail is bool &&
+        data.relatedDate is string && data.relatedDate.size() <= 20 &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidArchive(data, messId, monthKey) {
+      return data.keys().hasAll(['messId', 'ownerId', 'monthKey', 'archivedAt', 'archivedByUid']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'monthKey', 'archivedAt', 'archivedByUid']) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.monthKey == monthKey &&
+        isValidMonthKey(data.monthKey) &&
+        data.archivedAt is timestamp &&
+        isValidId(data.archivedByUid);
+    }
+
+    function isValidExpenseTemplate(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'name', 'enabled', 'isDefault',
+          'splitMode', 'excludedMemberIds', 'order', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'name', 'enabled', 'isDefault',
+          'splitMode', 'excludedMemberIds', 'order', 'updatedAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.enabled is bool &&
+        data.isDefault is bool &&
+        data.splitMode in ['equal', 'meal_eaters', 'custom'] &&
+        isValidStringList(data.excludedMemberIds, 50) &&
+        data.order is number && data.order >= 0 && data.order <= 500 &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---------------------------------------------------------
+    // Mess Workspace & Subcollections (Scoped to valid messId)
+    // ---------------------------------------------------------
+    match /messes/{messId} {
+      allow get: if isValidId(messId);
+      allow list: if false;
+      allow create: if isValidId(messId) &&
+        isValidMessWorkspace(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(messId) &&
+        isValidMessWorkspace(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
+          'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
+          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport', 'updatedAt'
+        ]);
+      allow delete: if false;
+
+      // Manager Config (Emails & WhatsApp)
+      match /private/{docId} {
+        allow get: if isValidId(messId) && isValidId(docId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(docId) &&
+          isValidManagerPrivate(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(docId) &&
+          isValidManagerPrivate(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['managerEmails', 'managerWhatsApp', 'updatedAt']);
+        allow delete: if isValidId(messId) && isValidId(docId) && messExists(messId);
+      }
+
+      // Border Directory
+      match /members/{memberId} {
+        allow get: if isValidId(messId) && isValidId(memberId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(memberId) &&
+          isValidMember(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'enabled', 'isManager', 'order', 'updatedAt']);
+        allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId);
+      }
+
+      // Border Phone Numbers
+      match /memberPrivate/{memberId} {
+        allow get: if isValidId(messId) && isValidId(memberId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(memberId) &&
+          isValidMemberPrivate(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(memberId) &&
+          isValidMemberPrivate(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt']);
+        allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId);
+      }
+
+      // Daily Meals
+      match /meals/{mealDocId} {
+        allow get: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(mealDocId) &&
+          isValidMeal(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(mealDocId) &&
+          isValidMeal(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().date == existing().date &&
+          incoming().memberId == existing().memberId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'morning', 'noon', 'night', 'isLate', 'submittedByUid', 'updatedAt'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
+      }
+
+      // Bazaar Entries
+      match /bazaar/{bazaarId} {
+        allow get: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(bazaarId) &&
+          isValidBazaar(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if false;
+        allow delete: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
+      }
+
+      // Deposits
+      match /deposits/{depositId} {
+        allow get: if isValidId(messId) && isValidId(depositId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(depositId) &&
+          isValidDeposit(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if false;
+        allow delete: if isValidId(messId) && isValidId(depositId) && messExists(messId);
+      }
+
+      // Monthly Expense Heads
+      match /expenseHeads/{expenseDocId} {
+        allow get: if isValidId(messId) && isValidId(expenseDocId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(expenseDocId) &&
+          isValidExpenseHead(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(expenseDocId) &&
+          isValidExpenseHead(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().headId == existing().headId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'amount', 'isDefault', 'splitMode',
+            'excludedMemberIds', 'includedMemberIds', 'customMemberAmounts',
+            'order', 'updatedAt'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(expenseDocId) && messExists(messId);
+      }
+
+      // Meal Update / Late Audit Logs
+      match /updateLogs/{logId} {
+        allow get: if isValidId(messId) && isValidId(logId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(logId) &&
+          isValidUpdateLog(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if false;
+        allow delete: if isValidId(messId) && isValidId(logId) && messExists(messId);
+      }
+
+      // Notifications
+      match /notifications/{notifId} {
+        allow get: if isValidId(messId) && isValidId(notifId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(notifId) &&
+          isValidNotification(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(notifId) &&
+          isValidNotification(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().submittedByUid == existing().submittedByUid &&
+          incoming().createdAt == existing().createdAt &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isValidId(messId) && isValidId(notifId) && messExists(messId);
+      }
+
+      // Monthly Archives Metadata
+      match /archives/{monthKey} {
+        allow get: if isValidId(messId) && isValidMonthKey(monthKey) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidMonthKey(monthKey) &&
+          isValidArchive(incoming(), messId, monthKey) &&
+          incoming().archivedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if false;
+        allow delete: if isValidId(messId) && isValidMonthKey(monthKey) && messExists(messId);
+      }
+
+      // Recurring Default Expense Head Templates
+      match /expenseTemplates/{templateId} {
+        allow get: if isValidId(messId) && isValidId(templateId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(templateId) &&
+          isValidExpenseTemplate(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(templateId) &&
+          isValidExpenseTemplate(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'enabled', 'isDefault', 'splitMode', 'excludedMemberIds', 'order', 'updatedAt'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(templateId) && messExists(messId);
+      }
+    }
+  }
+}

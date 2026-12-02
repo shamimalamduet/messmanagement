@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bell,
@@ -11,9 +11,11 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Link2,
+  LogOut,
   Mail,
   MessageCircle,
   Plus,
+  Receipt,
   RefreshCw,
   Save,
   Trash2,
@@ -22,7 +24,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { AppSettings, AppState, Member, MonthData } from '../types';
+import { AppSettings, AppState, DefaultExpenseTemplate, Member, MonthData } from '../types';
 import { calculateMonthlySummary } from '../utils/calculations';
 import {
   BN_MONTHS,
@@ -44,7 +46,18 @@ interface SettingsTabProps {
   members: Member[];
   activeMonth: MonthData;
   settings: AppSettings;
+  expenseTemplates: DefaultExpenseTemplate[];
+  userEmail?: string | null;
+  onSignOut?: () => void;
   onUpdateSettings: (next: AppSettings) => void;
+  onAddExpenseTemplate: (name: string, splitMode: 'equal' | 'meal_eaters' | 'custom') => void;
+  onToggleExpenseTemplate: (id: string) => void;
+  onUpdateExpenseTemplate: (
+    id: string,
+    name: string,
+    splitMode: 'equal' | 'meal_eaters' | 'custom'
+  ) => void;
+  onDeleteExpenseTemplate: (id: string) => void;
   onAddMember: (name: string, phone?: string) => void;
   onUpdateMember: (id: string, name: string, phone?: string) => void;
   onToggleMemberEnabled: (id: string) => void;
@@ -57,12 +70,25 @@ interface SettingsTabProps {
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
+const SPLIT_MODE_LABELS: Record<'equal' | 'meal_eaters' | 'custom', string> = {
+  meal_eaters: 'যারা খেয়েছে',
+  equal: 'সক্রিয় বর্ডার',
+  custom: 'কাস্টম',
+};
+
 export const SettingsTab: React.FC<SettingsTabProps> = ({
   state,
   members,
   activeMonth,
   settings,
+  expenseTemplates,
+  userEmail,
+  onSignOut,
   onUpdateSettings,
+  onAddExpenseTemplate,
+  onToggleExpenseTemplate,
+  onUpdateExpenseTemplate,
+  onDeleteExpenseTemplate,
   onAddMember,
   onUpdateMember,
   onToggleMemberEnabled,
@@ -85,6 +111,28 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [reminderEnabled, setReminderEnabled] = useState(settings.reminderEnabled);
   const [reminderStr, setReminderStr] = useState(settings.reminderTimes.join(', '));
   const [reminderSound, setReminderSound] = useState(settings.reminderSound);
+
+  // Keep draft inputs aligned when cloud settings sync
+  useEffect(() => {
+    setMessName(settings.messName);
+    setManagerEmails(settings.managerEmails);
+    setManagerWhatsApp(settings.managerWhatsApp);
+    setCutoffStr(settings.cutoffTimes.join(', '));
+    setMorningDeadline(settings.morningDeadline || '10:00');
+    setScheduledStr(settings.scheduledReportTimes.join(', '));
+    setEmailOnLateUpdate(settings.emailOnLateUpdate);
+    setReminderEnabled(settings.reminderEnabled);
+    setReminderStr(settings.reminderTimes.join(', '));
+    setReminderSound(settings.reminderSound);
+  }, [settings]);
+
+  // Recurring monthly default expense template add/edit state
+  const [newTplName, setNewTplName] = useState('');
+  const [newTplMode, setNewTplMode] = useState<'equal' | 'meal_eaters' | 'custom'>('equal');
+  const [editingTplId, setEditingTplId] = useState<string | null>(null);
+  const [editTplName, setEditTplName] = useState('');
+  const [editTplMode, setEditTplMode] = useState<'equal' | 'meal_eaters' | 'custom'>('equal');
+  const [confirmDeleteTplId, setConfirmDeleteTplId] = useState<string | null>(null);
 
   // Member add/edit state
   const [newMemberName, setNewMemberName] = useState('');
@@ -133,6 +181,32 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     () => [...members].sort((a, b) => a.order - b.order),
     [members]
   );
+
+  const sortedTemplates = useMemo(
+    () => [...expenseTemplates].sort((a, b) => a.order - b.order),
+    [expenseTemplates]
+  );
+
+  const handleAddTemplateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTplName.trim()) return;
+    onAddExpenseTemplate(newTplName.trim(), newTplMode);
+    setNewTplName('');
+    setNewTplMode('equal');
+  };
+
+  const startEditingTemplate = (tpl: DefaultExpenseTemplate) => {
+    setEditingTplId(tpl.id);
+    setEditTplName(tpl.name);
+    setEditTplMode(tpl.splitMode);
+    setConfirmDeleteTplId(null);
+  };
+
+  const saveEditTemplate = (id: string) => {
+    if (!editTplName.trim()) return;
+    onUpdateExpenseTemplate(id, editTplName.trim(), editTplMode);
+    setEditingTplId(null);
+  };
 
   const monthlyCalc = useMemo(
     () => calculateMonthlySummary(activeMonth, members),
@@ -507,8 +581,192 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </section>
         </form>
 
-        {/* Right Column: Member Management + Month-End Reset + Backup */}
+        {/* Right Column: Recurring Expense Heads + Member Management + Month-End Reset + Backup */}
         <div className="lg:col-span-6 space-y-6">
+          {/* Card 2B: Recurring Default Monthly Expense Heads Control */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Receipt className="w-5 h-5 text-teal-700" />
+                প্রতি মাসের ডিফল্ট খরচের খাত (নিয়ন্ত্রণ)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                চালু: {toBnDigits(sortedTemplates.filter((t) => t.enabled).length)} টি · মোট:{' '}
+                {toBnDigits(sortedTemplates.length)} টি (চালু থাকা খাতগুলো চলতি মাস ও প্রতি নতুন মাসে স্বয়ংক্রিয়ভাবে যুক্ত থাকবে)
+              </p>
+            </div>
+
+            {/* Add New Default Expense Head Form */}
+            <form onSubmit={handleAddTemplateSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                required
+                placeholder="নতুন খাত (যেমন: হুজুরের খাবার, চুলা, পানি...)"
+                value={newTplName}
+                onChange={(e) => setNewTplName(e.target.value)}
+                className="sm:col-span-6 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+              <select
+                aria-label="ডিফল্ট বণ্টন ধরন"
+                value={newTplMode}
+                onChange={(e) =>
+                  setNewTplMode(e.target.value as 'equal' | 'meal_eaters' | 'custom')
+                }
+                className="sm:col-span-3 min-h-[42px] px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              >
+                <option value="meal_eaters">যারা খেয়েছে</option>
+                <option value="equal">সক্রিয় বর্ডার</option>
+                <option value="custom">কাস্টম</option>
+              </select>
+              <button
+                type="submit"
+                className="sm:col-span-3 min-h-[42px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition"
+              >
+                <Plus className="w-4 h-4" />
+                যুক্ত করুন
+              </button>
+            </form>
+
+            {/* Templates List */}
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {sortedTemplates.length === 0 ? (
+                <div className="p-4 text-center text-xs text-slate-500">
+                  কোনো ডিফল্ট খরচের খাত নেই। উপরের ফর্ম থেকে যুক্ত করুন।
+                </div>
+              ) : (
+                sortedTemplates.map((tpl) => {
+                  const isEditing = editingTplId === tpl.id;
+                  const isConfirmDelete = confirmDeleteTplId === tpl.id;
+
+                  return (
+                    <div
+                      key={tpl.id}
+                      className={`p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                        tpl.enabled ? 'bg-white' : 'bg-slate-50/90'
+                      }`}
+                    >
+                      {isEditing ? (
+                        <div className="flex-1 flex flex-wrap items-center gap-2">
+                          <input
+                            type="text"
+                            value={editTplName}
+                            onChange={(e) => setEditTplName(e.target.value)}
+                            className="flex-1 min-w-[140px] min-h-[36px] px-2.5 rounded-lg border border-teal-400 text-sm"
+                          />
+                          <select
+                            aria-label="বণ্টন ধরন সম্পাদনা"
+                            value={editTplMode}
+                            onChange={(e) =>
+                              setEditTplMode(
+                                e.target.value as 'equal' | 'meal_eaters' | 'custom'
+                              )
+                            }
+                            className="min-h-[36px] px-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                          >
+                            <option value="meal_eaters">যারা খেয়েছে</option>
+                            <option value="equal">সক্রিয় বর্ডার</option>
+                            <option value="custom">কাস্টম</option>
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => saveEditTemplate(tpl.id)}
+                            className="min-h-[36px] px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            সেভ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingTplId(null)}
+                            className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-slate-600 text-xs"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="min-w-0">
+                            <div
+                              className={`text-sm font-semibold truncate ${
+                                tpl.enabled
+                                  ? 'text-slate-900'
+                                  : 'text-slate-400 line-through'
+                              }`}
+                            >
+                              {tpl.name}
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              বণ্টন: {SPLIT_MODE_LABELS[tpl.splitMode] || 'সক্রিয় বর্ডার'} ·{' '}
+                              {tpl.enabled ? 'প্রতি মাসে চালু' : 'বন্ধ (শিট থেকে বাদ)'}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onToggleExpenseTemplate(tpl.id)}
+                              title={tpl.enabled ? 'বন্ধ করুন' : 'চালু করুন'}
+                              aria-label={`${tpl.name} চালু/বন্ধ টগল`}
+                              className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                                tpl.enabled
+                                  ? 'bg-teal-600 justify-end'
+                                  : 'bg-slate-300 justify-start'
+                              }`}
+                            >
+                              <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => startEditingTemplate(tpl)}
+                              title="সম্পাদনা করুন"
+                              aria-label={`${tpl.name} এডিট`}
+                              className="p-2 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition"
+                            >
+                              <Edit3 className="w-4 h-4" />
+                            </button>
+
+                            {isConfirmDelete ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onDeleteExpenseTemplate(tpl.id);
+                                    setConfirmDeleteTplId(null);
+                                  }}
+                                  className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold"
+                                >
+                                  নিশ্চিত?
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteTplId(null)}
+                                  className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteTplId(tpl.id)}
+                                title="ডিলিট করুন"
+                                aria-label={`${tpl.name} ডিলিট`}
+                                className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </section>
+
           {/* Card 3: Dynamic Border / Member Manager */}
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
@@ -727,11 +985,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </button>
           </section>
 
-          {/* Card 5: JSON Backup & Restore */}
+          {/* Card 5: JSON Backup, Restore & Account */}
           <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
-            <h4 className="text-sm font-bold text-slate-900">ডাটা ব্যাকআপ ও রিস্টোর</h4>
+            <h4 className="text-sm font-bold text-slate-900">ডাটা ব্যাকআপ ও অ্যাকাউন্ট</h4>
             <p className="text-xs text-slate-500">
-              সব ডাটা আপনার ব্রাউজারে স্বয়ংক্রিয়ভাবে সংরক্ষিত থাকে। চাইলে নিরাপদ ব্যাকআপ ডাউনলোড বা অন্য ডিভাইসে রিস্টোর করতে পারেন।
+              সব ডাটা ক্লাউডে স্বয়ংক্রিয়ভাবে সিঙ্ক ও সংরক্ষিত থাকে। চাইলে নিরাপদ ব্যাকআপ ডাউনলোড বা অন্য ডিভাইসে রিস্টোর করতে পারেন।
             </p>
             <div className="flex flex-wrap gap-2">
               <button
@@ -758,6 +1016,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 className="hidden"
               />
             </div>
+
+            {onSignOut && (
+              <div className="pt-3 mt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs text-slate-600 truncate">
+                  লগইন অ্যাকাউন্ট: <strong className="text-slate-900">{userEmail || '—'}</strong>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-xs font-semibold text-rose-700 inline-flex items-center gap-1.5 transition"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  সাইন আউট
+                </button>
+              </div>
+            )}
           </section>
         </div>
       </div>

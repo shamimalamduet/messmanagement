@@ -1,4 +1,4 @@
-import { AppState, ExpenseHead, Member, MonthData } from '../types';
+import { AppState, DefaultExpenseTemplate, ExpenseHead, Member, MonthData } from '../types';
 import { getDhakaMonthKey } from '../utils/dateAndFormat';
 
 export const STORAGE_KEY = 'daily_meal_management_bn_v1';
@@ -16,73 +16,102 @@ export const DEFAULT_MEMBERS: Member[] = [
   { id: 'm10', name: '১০. গেস্ট', enabled: true, order: 10 },
 ];
 
-export function createDefaultExpenseHeads(): ExpenseHead[] {
+export function createDefaultExpenseTemplates(): DefaultExpenseTemplate[] {
   return [
     {
       id: 'exp_gas',
       name: 'গ্যাস সিলিন্ডার',
-      amount: 0,
+      enabled: true,
       isDefault: true,
       splitMode: 'meal_eaters',
       excludedMemberIds: [],
-      includedMemberIds: [],
+      order: 1,
     },
     {
       id: 'exp_khala',
       name: 'খালাদের বেতন',
-      amount: 0,
+      enabled: true,
       isDefault: true,
       splitMode: 'meal_eaters',
       excludedMemberIds: [],
-      includedMemberIds: [],
+      order: 2,
     },
     {
       id: 'exp_electric',
       name: 'ইলেকট্রিক বিল',
-      amount: 0,
+      enabled: true,
       isDefault: true,
       splitMode: 'equal',
       excludedMemberIds: ['m10'],
-      includedMemberIds: [],
+      order: 3,
     },
     {
       id: 'exp_internet',
       name: 'ইন্টারনেট বিল',
-      amount: 0,
+      enabled: true,
       isDefault: true,
       splitMode: 'equal',
       excludedMemberIds: ['m10'],
-      includedMemberIds: [],
+      order: 4,
     },
     {
       id: 'exp_rent',
       name: 'বাসা ভাড়া',
-      amount: 0,
+      enabled: true,
       isDefault: true,
       splitMode: 'equal',
       excludedMemberIds: ['m10'],
-      includedMemberIds: [],
+      order: 5,
     },
   ];
 }
 
-export function createEmptyMonthData(monthKey: string): MonthData {
+export function createExpenseHeadsFromTemplates(
+  templates: DefaultExpenseTemplate[]
+): ExpenseHead[] {
+  return [...templates]
+    .filter((t) => t.enabled)
+    .sort((a, b) => a.order - b.order)
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      amount: 0,
+      isDefault: t.isDefault,
+      splitMode: t.splitMode,
+      excludedMemberIds: [...(t.excludedMemberIds || [])],
+      includedMemberIds: [],
+      customMemberAmounts: {},
+    }));
+}
+
+export function createDefaultExpenseHeads(): ExpenseHead[] {
+  return createExpenseHeadsFromTemplates(createDefaultExpenseTemplates());
+}
+
+export function createEmptyMonthData(
+  monthKey: string,
+  templates?: DefaultExpenseTemplate[]
+): MonthData {
   return {
     monthKey,
     mealsByDate: {},
     updateLogsByDate: {},
     bazaarEntries: [],
-    expenseHeads: createDefaultExpenseHeads(),
+    expenseHeads: templates
+      ? createExpenseHeadsFromTemplates(templates)
+      : createDefaultExpenseHeads(),
     deposits: [],
   };
 }
 
 export function createInitialState(): AppState {
   const currentMonthKey = getDhakaMonthKey();
+  const defaultTemplates = createDefaultExpenseTemplates();
   return {
     schemaVersion: 1,
     members: DEFAULT_MEMBERS.map((m) => ({ ...m })),
-    activeMonth: createEmptyMonthData(currentMonthKey),
+    expenseTemplates: defaultTemplates,
+    activeMonth: createEmptyMonthData(currentMonthKey, defaultTemplates),
     archives: {},
     settings: {
       messName: 'মেসখাতা',
@@ -121,6 +150,23 @@ export function loadAppState(): AppState {
               order: m.order ?? idx + 1,
             }))
           : fallback.members,
+      expenseTemplates:
+        Array.isArray(parsed.expenseTemplates) && parsed.expenseTemplates.length > 0
+          ? parsed.expenseTemplates.map((t, idx) => ({
+              id: t.id || `exp_tpl_${idx + 1}`,
+              name: t.name || `খরচের খাত ${idx + 1}`,
+              enabled: t.enabled !== undefined ? Boolean(t.enabled) : true,
+              isDefault: Boolean(t.isDefault),
+              splitMode:
+                t.splitMode === 'meal_eaters' || t.splitMode === 'custom'
+                  ? t.splitMode
+                  : 'equal',
+              excludedMemberIds: Array.isArray(t.excludedMemberIds)
+                ? t.excludedMemberIds
+                : [],
+              order: t.order ?? idx + 1,
+            }))
+          : fallback.expenseTemplates,
       activeMonth: (() => {
         const mealsByDate = parsed.activeMonth?.mealsByDate || {};
         const bazaarEntries = Array.isArray(parsed.activeMonth?.bazaarEntries)

@@ -1,0 +1,764 @@
+{
+  "entities": {
+    "MessWorkspace": {
+      "title": "MessWorkspace",
+      "description": "Shared mess configuration and active month pointer (strictly non-PII).",
+      "type": "object",
+      "properties": {
+        "messName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "activeMonthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "cutoffTimes": {
+          "type": "array",
+          "description": "Up to 5 HH:mm cutoff times"
+        },
+        "morningDeadline": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 10
+        },
+        "emailOnLateUpdate": {
+          "type": "boolean"
+        },
+        "scheduledReportTimes": {
+          "type": "array",
+          "description": "Up to 6 HH:mm scheduled report times"
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderTimes": {
+          "type": "array",
+          "description": "Up to 6 HH:mm reminder times"
+        },
+        "reminderSound": {
+          "type": "boolean"
+        },
+        "autoPngOnScheduledReport": {
+          "type": "boolean"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messName",
+        "activeMonthKey",
+        "cutoffTimes",
+        "morningDeadline",
+        "emailOnLateUpdate",
+        "scheduledReportTimes",
+        "reminderEnabled",
+        "reminderTimes",
+        "reminderSound",
+        "autoPngOnScheduledReport",
+        "ownerId",
+        "updatedAt"
+      ]
+    },
+    "ManagerPrivateConfig": {
+      "title": "ManagerPrivateConfig",
+      "description": "Isolated manager PII (emails and WhatsApp number), strictly admin-only.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "managerEmails": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "managerWhatsApp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["messId", "ownerId", "managerEmails", "managerWhatsApp", "updatedAt"]
+    },
+    "MessMember": {
+      "title": "MessMember",
+      "description": "Non-PII border profile visible to verified mess users.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "isManager": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["messId", "ownerId", "name", "enabled", "isManager", "order", "updatedAt"]
+    },
+    "MessMemberPrivate": {
+      "title": "MessMemberPrivate",
+      "description": "Isolated border phone PII, readable/writable only by mess manager.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["messId", "ownerId", "phone", "updatedAt"]
+    },
+    "MealRecord": {
+      "title": "MealRecord",
+      "description": "Daily meal counts for a single border on a single date.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "morning": {
+          "type": "number"
+        },
+        "noon": {
+          "type": "number"
+        },
+        "night": {
+          "type": "number"
+        },
+        "isLate": {
+          "type": "boolean"
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "monthKey",
+        "date",
+        "memberId",
+        "morning",
+        "noon",
+        "night",
+        "isLate",
+        "submittedByUid",
+        "updatedAt"
+      ]
+    },
+    "BazaarRecord": {
+      "title": "BazaarRecord",
+      "description": "Single bazaar shopping entry by a border.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "amount": {
+          "type": "number"
+        },
+        "linkedDepositId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "monthKey",
+        "date",
+        "memberId",
+        "description",
+        "amount",
+        "linkedDepositId",
+        "submittedByUid",
+        "createdAt"
+      ]
+    },
+    "DepositRecord": {
+      "title": "DepositRecord",
+      "description": "Cash advance or bazaar-linked deposit credited to a border.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amount": {
+          "type": "number"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "source": {
+          "type": "string",
+          "enum": ["home_entry", "bazaar", "manual"]
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "monthKey",
+        "date",
+        "memberId",
+        "amount",
+        "note",
+        "source",
+        "submittedByUid",
+        "createdAt"
+      ]
+    },
+    "ExpenseHeadRecord": {
+      "title": "ExpenseHeadRecord",
+      "description": "Monthly shared or custom utility/fixed expense head.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "headId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "amount": {
+          "type": "number"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "splitMode": {
+          "type": "string",
+          "enum": ["equal", "meal_eaters", "custom"]
+        },
+        "excludedMemberIds": {
+          "type": "array",
+          "description": "Bounded list (max 50) of excluded member IDs"
+        },
+        "includedMemberIds": {
+          "type": "array",
+          "description": "Bounded list (max 50) of explicitly included member IDs"
+        },
+        "customMemberAmounts": {
+          "type": "object",
+          "description": "Map of memberId -> custom amount (max 50 keys)"
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "monthKey",
+        "headId",
+        "name",
+        "amount",
+        "isDefault",
+        "splitMode",
+        "excludedMemberIds",
+        "includedMemberIds",
+        "customMemberAmounts",
+        "order",
+        "updatedAt"
+      ]
+    },
+    "MealUpdateLogRecord": {
+      "title": "MealUpdateLogRecord",
+      "description": "Audit log of late or modified meal submissions.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "type": {
+          "type": "string",
+          "enum": ["update", "late", "late_update"]
+        },
+        "changes": {
+          "type": "array",
+          "description": "Up to 3 slot changes"
+        },
+        "dhakaTime": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "emailPrompted": {
+          "type": "boolean"
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "monthKey",
+        "date",
+        "memberId",
+        "memberName",
+        "type",
+        "changes",
+        "dhakaTime",
+        "emailPrompted",
+        "submittedByUid",
+        "createdAt"
+      ]
+    },
+    "NotificationRecord": {
+      "title": "NotificationRecord",
+      "description": "Manager activity notification.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "time": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "type": {
+          "type": "string",
+          "enum": ["meal_update", "late_entry", "reminder", "bazaar", "system"]
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "shouldOfferEmail": {
+          "type": "boolean"
+        },
+        "relatedDate": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "submittedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "title",
+        "message",
+        "date",
+        "time",
+        "type",
+        "read",
+        "shouldOfferEmail",
+        "relatedDate",
+        "submittedByUid",
+        "createdAt"
+      ]
+    },
+    "MonthlyArchiveRecord": {
+      "title": "MonthlyArchiveRecord",
+      "description": "Metadata marker for an archived month; underlying entries remain indexed by monthKey.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$"
+        },
+        "archivedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "archivedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["messId", "ownerId", "monthKey", "archivedAt", "archivedByUid"]
+    },
+    "ExpenseTemplateRecord": {
+      "title": "ExpenseTemplateRecord",
+      "description": "Default recurring monthly expense head managed in Settings.",
+      "type": "object",
+      "properties": {
+        "messId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "splitMode": {
+          "type": "string",
+          "enum": ["equal", "meal_eaters", "custom"]
+        },
+        "excludedMemberIds": {
+          "type": "array",
+          "description": "Bounded list (max 50) of default excluded member IDs"
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "messId",
+        "ownerId",
+        "name",
+        "enabled",
+        "isDefault",
+        "splitMode",
+        "excludedMemberIds",
+        "order",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/messes/{messId}": {
+      "schema": { "$ref": "#/entities/MessWorkspace" },
+      "description": "Shared mess configuration and active month key."
+    },
+    "/messes/{messId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/ManagerPrivateConfig" },
+      "description": "Admin-only isolated manager PII (emails and WhatsApp)."
+    },
+    "/messes/{messId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MessMember" },
+      "description": "Non-PII border profiles for meal and bazaar selection."
+    },
+    "/messes/{messId}/memberPrivate/{memberId}": {
+      "schema": { "$ref": "#/entities/MessMemberPrivate" },
+      "description": "Admin-only isolated border phone numbers."
+    },
+    "/messes/{messId}/meals/{mealDocId}": {
+      "schema": { "$ref": "#/entities/MealRecord" },
+      "description": "Daily meal entries per member per date, indexed by monthKey."
+    },
+    "/messes/{messId}/bazaar/{bazaarId}": {
+      "schema": { "$ref": "#/entities/BazaarRecord" },
+      "description": "Bazaar expense entries indexed by monthKey."
+    },
+    "/messes/{messId}/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/DepositRecord" },
+      "description": "Advance and bazaar-linked deposits indexed by monthKey."
+    },
+    "/messes/{messId}/expenseHeads/{expenseDocId}": {
+      "schema": { "$ref": "#/entities/ExpenseHeadRecord" },
+      "description": "Monthly fixed and custom expense heads indexed by monthKey."
+    },
+    "/messes/{messId}/updateLogs/{logId}": {
+      "schema": { "$ref": "#/entities/MealUpdateLogRecord" },
+      "description": "Late and modified meal audit logs indexed by monthKey."
+    },
+    "/messes/{messId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/NotificationRecord" },
+      "description": "Manager notification stream."
+    },
+    "/messes/{messId}/archives/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlyArchiveRecord" },
+      "description": "Archived month metadata records."
+    },
+    "/messes/{messId}/expenseTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/ExpenseTemplateRecord" },
+      "description": "Recurring default expense head templates controlled in Settings."
+    }
+  }
+}

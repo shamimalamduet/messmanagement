@@ -3,6 +3,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  LogOut,
   Mail,
   MessageCircle,
   Plus,
@@ -44,6 +45,8 @@ interface BorderPortalViewProps {
   settings: AppSettings;
   isPreviewFromManager?: boolean;
   onExitPreview?: () => void;
+  userEmail?: string | null;
+  onSignOut?: () => void;
   onSaveMealAndDeposit: (payload: {
     date: string;
     memberId: string;
@@ -76,6 +79,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   settings,
   isPreviewFromManager = false,
   onExitPreview,
+  userEmail,
+  onSignOut,
   onSaveMealAndDeposit,
   onAddBazaar,
 }) => {
@@ -269,7 +274,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             </div>
           </div>
 
-          {isPreviewFromManager && onExitPreview && (
+          {isPreviewFromManager && onExitPreview ? (
             <button
               type="button"
               onClick={onExitPreview}
@@ -277,7 +282,17 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             >
               ম্যানেজার প্যানেলে ফিরুন
             </button>
-          )}
+          ) : onSignOut ? (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title={userEmail || 'সাইন আউট'}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              সাইন আউট
+            </button>
+          ) : null}
         </div>
       </header>
 

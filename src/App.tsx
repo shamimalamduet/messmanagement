@@ -15,19 +15,48 @@ import { MonthlySummaryTab } from './components/MonthlySummaryTab';
 import { NotificationDrawer } from './components/NotificationDrawer';
 import { SettingsTab } from './components/SettingsTab';
 import {
-  createDefaultExpenseHeads,
   createEmptyMonthData,
+  createExpenseHeadsFromTemplates,
   loadAppState,
   saveAppState,
 } from './data/initialState';
+import {
+  addBazaarToCloud,
+  addDepositToCloud,
+  archiveAndResetMonthInCloud,
+  clearAllNotificationsInCloud,
+  DEFAULT_ACTOR_ID,
+  DEFAULT_OWNER_ID,
+  deleteArchiveFromCloud,
+  deleteBazaarFromCloud,
+  deleteDepositFromCloud,
+  deleteExpenseHeadFromCloud,
+  deleteExpenseTemplateFromCloud,
+  deleteMemberFromCloud,
+  ensureMessWorkspaceInitialized,
+  markAllNotificationsReadInCloud,
+  migrateStateToCloud,
+  pushNotificationToCloud,
+  saveMealAndDepositToCloud,
+  saveWorkspaceSettingsToCloud,
+  setManagerMemberInCloud,
+  subscribeToMessData,
+  updateActiveMonthKeyInCloud,
+  upsertExpenseHeadToCloud,
+  upsertExpenseTemplateToCloud,
+  upsertMemberToCloud,
+} from './services/firestoreSync';
 import {
   ActiveTab,
   AppSettings,
   AppState,
   DailyMealEntry,
+  DefaultExpenseTemplate,
+  ExpenseHead,
   ManagerNotification,
   MealChangeItem,
   MealUpdateLog,
+  Member,
   MonthlyArchive,
 } from './types';
 import {
@@ -92,9 +121,17 @@ export default function App() {
   const [alarmBanner, setAlarmBanner] = useState<AlarmBannerState | null>(null);
   const [isBorderUrlMode, setIsBorderUrlMode] = useState<boolean>(() => checkIsBorderUrl());
   const [isBorderPreview, setIsBorderPreview] = useState<boolean>(false);
+  const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
 
+  const ownerIdRef = useRef<string>(DEFAULT_OWNER_ID);
+  const cloudReadyRef = useRef<boolean>(false);
+  const initialLocalStateRef = useRef<AppState>(state);
   const firedRemindersRef = useRef<Set<string>>(new Set());
   const toastTimeoutRef = useRef<number | null>(null);
+
+  if (fatalCloudError) {
+    throw fatalCloudError;
+  }
 
   useEffect(() => {
     const onRouteChange = () => setIsBorderUrlMode(checkIsBorderUrl());
@@ -106,10 +143,48 @@ export default function App() {
     };
   }, []);
 
-  // Persist to localStorage whenever state changes
+  // Persist to localStorage as local cache whenever state changes
   useEffect(() => {
     saveAppState(state);
   }, [state]);
+
+  // Direct Cloud Sync (No login or email verification required)
+  useEffect(() => {
+    let cancelled = false;
+    let unsubscribe: (() => void) | null = null;
+
+    const connectCloud = async () => {
+      try {
+        const meta = await ensureMessWorkspaceInitialized(initialLocalStateRef.current);
+        if (cancelled) return;
+        ownerIdRef.current = meta.ownerId || DEFAULT_OWNER_ID;
+        cloudReadyRef.current = true;
+
+        unsubscribe = subscribeToMessData(!isBorderUrlMode, ownerIdRef.current, {
+          onState: (cloudState, latestOwnerId) => {
+            if (cancelled) return;
+            if (latestOwnerId) ownerIdRef.current = latestOwnerId;
+            setState(cloudState);
+          },
+          onError: (err) => {
+            if (cancelled) return;
+            setFatalCloudError(err);
+          },
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setFatalCloudError(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    };
+
+    void connectCloud();
+
+    return () => {
+      cancelled = true;
+      if (unsubscribe) unsubscribe();
+    };
+  }, [isBorderUrlMode]);
 
   const showToast = useCallback(
     (message: string, type: 'success' | 'info' | 'error' = 'success') => {
@@ -124,22 +199,44 @@ export default function App() {
     []
   );
 
+  const runCloudWrite = useCallback(
+    (task: Promise<void>) => {
+      task.catch((err) => {
+        console.error('Cloud sync write failed:', err);
+        showToast('ক্লাউডে সিঙ্ক করতে সমস্যা হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করুন।', 'error');
+      });
+    },
+    [showToast]
+  );
+
   const unreadCount = useMemo(
     () => state.notifications.filter((n) => !n.read).length,
     [state.notifications]
   );
 
-  const pushNotification = useCallback((notif: Omit<ManagerNotification, 'id' | 'read'>) => {
-    const newNotif: ManagerNotification = {
-      ...notif,
-      id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-      read: false,
-    };
-    setState((prev) => ({
-      ...prev,
-      notifications: [newNotif, ...prev.notifications].slice(0, 60),
-    }));
-  }, []);
+  const pushNotification = useCallback(
+    (notif: Omit<ManagerNotification, 'id' | 'read'>) => {
+      const newNotif: ManagerNotification = {
+        ...notif,
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        read: false,
+      };
+      setState((prev) => ({
+        ...prev,
+        notifications: [newNotif, ...prev.notifications].slice(0, 60),
+      }));
+      if (cloudReadyRef.current) {
+        runCloudWrite(
+          pushNotificationToCloud({
+            ownerId: ownerIdRef.current,
+            submittedByUid: DEFAULT_ACTOR_ID,
+            notification: newNotif,
+          })
+        );
+      }
+    },
+    [runCloudWrite]
+  );
 
   const fireReminderAlarm = useCallback(
     (title: string, message: string, timeStr: string) => {
@@ -213,7 +310,7 @@ export default function App() {
     fireReminderAlarm,
   ]);
 
-  // Tab 1: Smart Overwrite Meal & Optional Deposit Handler
+  // Tab 1 & Border Portal: Smart Overwrite Meal & Optional Deposit Handler
   const handleSaveMealAndDeposit = useCallback(
     (payload: {
       date: string;
@@ -235,7 +332,8 @@ export default function App() {
         return { saved: false, shouldOfferEmail: false };
       }
 
-      const nowIso = new Date().toISOString();
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
       const nowDhakaTime = getDhakaTimeString();
 
       const existingDay = state.activeMonth.mealsByDate[payload.date] || {};
@@ -314,7 +412,7 @@ export default function App() {
             : 'update';
 
         createdUpdateLog = {
-          id: `log_${Date.now()}`,
+          id: `log_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
           date: payload.date,
           memberId: member.id,
           memberName: member.name,
@@ -332,6 +430,33 @@ export default function App() {
           (lateCheck.isLate || modifiedChanges.length > 0)
       );
 
+      const depositId = hasDeposit ? `dep_${nowMs}_${Math.random().toString(36).slice(2, 6)}` : '';
+      const notifId = createdUpdateLog
+        ? `notif_${nowMs}_${Math.random().toString(36).slice(2, 6)}`
+        : '';
+      const nextIsLate = lateCheck.isLate || existingEntry?.isLate || false;
+
+      // Keep activeMonth.monthKey aligned if no entries exist in the old monthKey
+      const submittedMonthKey = /^\d{4}-\d{2}-\d{2}$/.test(payload.date)
+        ? payload.date.slice(0, 7)
+        : state.activeMonth.monthKey;
+      const hasEntriesInCurrentMonth =
+        Object.entries(state.activeMonth.mealsByDate).some(
+          ([d, dayMap]) =>
+            d.startsWith(state.activeMonth.monthKey) &&
+            dayMap &&
+            Object.values(dayMap).some(
+              (e) => e.morning !== null || e.noon !== null || e.night !== null
+            )
+        ) ||
+        state.activeMonth.bazaarEntries.some((b) =>
+          b.date.startsWith(state.activeMonth.monthKey)
+        );
+      const nextMonthKey =
+        submittedMonthKey !== state.activeMonth.monthKey && !hasEntriesInCurrentMonth
+          ? submittedMonthKey
+          : state.activeMonth.monthKey;
+
       setState((prev) => {
         const nextMealsByDate = { ...prev.activeMonth.mealsByDate };
         if (hasMealSubmission) {
@@ -344,7 +469,7 @@ export default function App() {
               noon: nextNoon,
               night: nextNight,
               updatedAt: nowIso,
-              isLate: lateCheck.isLate || existingEntry?.isLate || false,
+              isLate: nextIsLate,
             },
           };
         }
@@ -359,7 +484,7 @@ export default function App() {
           ? [
               ...prev.activeMonth.deposits,
               {
-                id: `dep_${Date.now()}`,
+                id: depositId,
                 date: payload.date,
                 memberId: payload.memberId,
                 amount: payload.depositAmount!,
@@ -373,7 +498,7 @@ export default function App() {
         const nextNotifications = [...prev.notifications];
         if (createdUpdateLog) {
           nextNotifications.unshift({
-            id: `notif_${Date.now()}`,
+            id: notifId,
             title: lateCheck.isLate ? '⏰ লেট মিল এন্ট্রি / আপডেট' : '🔄 মিল আপডেট হয়েছে',
             message: formatUpdateLogSentence(createdUpdateLog),
             date: payload.date,
@@ -384,27 +509,6 @@ export default function App() {
             relatedDate: payload.date,
           });
         }
-
-        // Keep activeMonth.monthKey aligned if no entries exist in the old monthKey
-        const submittedMonthKey = /^\d{4}-\d{2}-\d{2}$/.test(payload.date)
-          ? payload.date.slice(0, 7)
-          : prev.activeMonth.monthKey;
-        const hasEntriesInCurrentMonth =
-          Object.entries(prev.activeMonth.mealsByDate).some(
-            ([d, dayMap]) =>
-              d.startsWith(prev.activeMonth.monthKey) &&
-              dayMap &&
-              Object.values(dayMap).some(
-                (e) => e.morning !== null || e.noon !== null || e.night !== null
-              )
-          ) ||
-          prev.activeMonth.bazaarEntries.some((b) =>
-            b.date.startsWith(prev.activeMonth.monthKey)
-          );
-        const nextMonthKey =
-          submittedMonthKey !== prev.activeMonth.monthKey && !hasEntriesInCurrentMonth
-            ? submittedMonthKey
-            : prev.activeMonth.monthKey;
 
         return {
           ...prev,
@@ -418,6 +522,47 @@ export default function App() {
           notifications: nextNotifications.slice(0, 60),
         };
       });
+
+      // Persist to Firestore in real time
+      runCloudWrite(
+        (async () => {
+          if (nextMonthKey !== state.activeMonth.monthKey) {
+            await updateActiveMonthKeyInCloud(nextMonthKey);
+          }
+          await saveMealAndDepositToCloud({
+            ownerId: ownerIdRef.current,
+            submittedByUid: DEFAULT_ACTOR_ID,
+            monthKey: nextMonthKey,
+            date: payload.date,
+            memberId: payload.memberId,
+            morning: nextMorning,
+            noon: nextNoon,
+            night: nextNight,
+            isLate: nextIsLate,
+            hasMealSubmission,
+            deposit: hasDeposit
+              ? {
+                  id: depositId,
+                  amount: payload.depositAmount!,
+                  note: payload.depositNote || 'দৈনিক জমা',
+                }
+              : undefined,
+            updateLog: createdUpdateLog,
+            notification: createdUpdateLog
+              ? {
+                  id: notifId,
+                  title: lateCheck.isLate ? '⏰ লেট মিল এন্ট্রি / আপডেট' : '🔄 মিল আপডেট হয়েছে',
+                  message: formatUpdateLogSentence(createdUpdateLog),
+                  date: payload.date,
+                  time: nowDhakaTime,
+                  type: lateCheck.isLate ? 'late_entry' : 'meal_update',
+                  shouldOfferEmail,
+                  relatedDate: payload.date,
+                }
+              : undefined,
+          });
+        })()
+      );
 
       if (hasMealSubmission && hasDeposit) {
         showToast('✅ মিল এবং টাকা জমা সফলভাবে সেভ হয়েছে!', 'success');
@@ -435,10 +580,18 @@ export default function App() {
         updateLog: createdUpdateLog,
       };
     },
-    [state.members, state.activeMonth.mealsByDate, state.settings, showToast]
+    [
+      state.members,
+      state.activeMonth.monthKey,
+      state.activeMonth.mealsByDate,
+      state.activeMonth.bazaarEntries,
+      state.settings,
+      showToast,
+      runCloudWrite,
+    ]
   );
 
-  // Tab 3: Bazaar, Expense Heads & Deposits Handlers
+  // Tab 2 & Border Portal: Bazaar, Expense Heads & Deposits Handlers
   const handleAddBazaar = useCallback(
     (entry: {
       date: string;
@@ -447,139 +600,194 @@ export default function App() {
       amount: number;
       addToDeposit: boolean;
     }) => {
-      const nowIso = new Date().toISOString();
-      const bazaarId = `baz_${Date.now()}`;
-      const linkedDepositId = entry.addToDeposit ? `dep_baz_${Date.now()}` : undefined;
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const nowDhakaTime = getDhakaTimeString();
+      const bazaarId = `baz_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
+      const linkedDepositId = entry.addToDeposit
+        ? `dep_baz_${nowMs}_${Math.random().toString(36).slice(2, 6)}`
+        : undefined;
       const memberName =
         state.members.find((m) => m.id === entry.memberId)?.name || 'সদস্য';
 
-      setState((prev) => {
-        const entryMonthKey = /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
-          ? entry.date.slice(0, 7)
-          : prev.activeMonth.monthKey;
-        const hasEntriesInCurrentMonth =
-          Object.entries(prev.activeMonth.mealsByDate).some(
-            ([d, dayMap]) =>
-              d.startsWith(prev.activeMonth.monthKey) &&
-              dayMap &&
-              Object.values(dayMap).some(
-                (e) => e.morning !== null || e.noon !== null || e.night !== null
-              )
-          ) ||
-          prev.activeMonth.bazaarEntries.some((b) =>
-            b.date.startsWith(prev.activeMonth.monthKey)
-          );
-        const nextMonthKey =
-          entryMonthKey !== prev.activeMonth.monthKey && !hasEntriesInCurrentMonth
-            ? entryMonthKey
-            : prev.activeMonth.monthKey;
+      const entryMonthKey = /^\d{4}-\d{2}-\d{2}$/.test(entry.date)
+        ? entry.date.slice(0, 7)
+        : state.activeMonth.monthKey;
+      const hasEntriesInCurrentMonth =
+        Object.entries(state.activeMonth.mealsByDate).some(
+          ([d, dayMap]) =>
+            d.startsWith(state.activeMonth.monthKey) &&
+            dayMap &&
+            Object.values(dayMap).some(
+              (e) => e.morning !== null || e.noon !== null || e.night !== null
+            )
+        ) ||
+        state.activeMonth.bazaarEntries.some((b) =>
+          b.date.startsWith(state.activeMonth.monthKey)
+        );
+      const nextMonthKey =
+        entryMonthKey !== state.activeMonth.monthKey && !hasEntriesInCurrentMonth
+          ? entryMonthKey
+          : state.activeMonth.monthKey;
 
-        return {
-          ...prev,
-          activeMonth: {
-            ...prev.activeMonth,
-            monthKey: nextMonthKey,
-            bazaarEntries: [
-              ...prev.activeMonth.bazaarEntries,
-              {
-                id: bazaarId,
-                date: entry.date,
-                memberId: entry.memberId,
-                description: entry.description,
-                amount: entry.amount,
-                linkedDepositId,
-                createdAt: nowIso,
-              },
-            ],
-            deposits: linkedDepositId
-              ? [
-                  ...prev.activeMonth.deposits,
-                  {
-                    id: linkedDepositId,
-                    date: entry.date,
-                    memberId: entry.memberId,
-                    amount: entry.amount,
-                    note: `বাজার বাবদ (${entry.description})`,
-                    source: 'bazaar',
-                    createdAt: nowIso,
-                  },
-                ]
-              : prev.activeMonth.deposits,
-          },
-          notifications: [
-            {
-              id: `notif_${Date.now()}`,
-              title: '🛒 নতুন বাজার এন্ট্রি',
-              message: `${memberName} — ${entry.description} (৳${entry.amount})`,
-              date: entry.date,
-              time: getDhakaTimeString(),
-              type: 'bazaar' as const,
-              read: false,
-            },
-            ...prev.notifications,
-          ].slice(0, 60),
-        };
-      });
-      showToast('✅ বাজার এন্ট্রি সফলভাবে যুক্ত হয়েছে!', 'success');
-    },
-    [state.members, showToast]
-  );
-
-  const handleDeleteBazaar = useCallback(
-    (id: string) => {
-      setState((prev) => {
-        const target = prev.activeMonth.bazaarEntries.find((b) => b.id === id);
-        return {
-          ...prev,
-          activeMonth: {
-            ...prev.activeMonth,
-            bazaarEntries: prev.activeMonth.bazaarEntries.filter((b) => b.id !== id),
-            deposits: target?.linkedDepositId
-              ? prev.activeMonth.deposits.filter((d) => d.id !== target.linkedDepositId)
-              : prev.activeMonth.deposits,
-          },
-        };
-      });
-      showToast('বাজার এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
-    },
-    [showToast]
-  );
-
-  const handleUpdateExpenseHeadAmount = useCallback((headId: string, amount: number) => {
-    setState((prev) => ({
-      ...prev,
-      activeMonth: {
-        ...prev.activeMonth,
-        expenseHeads: prev.activeMonth.expenseHeads.map((h) =>
-          h.id === headId ? { ...h, amount } : h
-        ),
-      },
-    }));
-  }, []);
-
-  const handleAddExpenseHead = useCallback(
-    (name: string, amount: number, splitMode: 'equal' | 'meal_eaters' | 'custom' = 'equal') => {
       setState((prev) => ({
         ...prev,
         activeMonth: {
           ...prev.activeMonth,
-          expenseHeads: [
-            ...prev.activeMonth.expenseHeads,
+          monthKey: nextMonthKey,
+          bazaarEntries: [
+            ...prev.activeMonth.bazaarEntries,
             {
-              id: `exp_${Date.now()}`,
-              name,
-              amount,
-              isDefault: false,
-              splitMode,
-              excludedMemberIds: [],
-              includedMemberIds: [],
+              id: bazaarId,
+              date: entry.date,
+              memberId: entry.memberId,
+              description: entry.description,
+              amount: entry.amount,
+              linkedDepositId,
+              createdAt: nowIso,
             },
           ],
+          deposits: linkedDepositId
+            ? [
+                ...prev.activeMonth.deposits,
+                {
+                  id: linkedDepositId,
+                  date: entry.date,
+                  memberId: entry.memberId,
+                  amount: entry.amount,
+                  note: `বাজার বাবদ (${entry.description})`,
+                  source: 'bazaar',
+                  createdAt: nowIso,
+                },
+              ]
+            : prev.activeMonth.deposits,
+        },
+        notifications: [
+          {
+            id: `notif_${nowMs}`,
+            title: '🛒 নতুন বাজার এন্ট্রি',
+            message: `${memberName} — ${entry.description} (৳${entry.amount})`,
+            date: entry.date,
+            time: nowDhakaTime,
+            type: 'bazaar' as const,
+            read: false,
+          },
+          ...prev.notifications,
+        ].slice(0, 60),
+      }));
+
+      runCloudWrite(
+        (async () => {
+          if (nextMonthKey !== state.activeMonth.monthKey) {
+            await updateActiveMonthKeyInCloud(nextMonthKey);
+          }
+          await addBazaarToCloud({
+            ownerId: ownerIdRef.current,
+            submittedByUid: DEFAULT_ACTOR_ID,
+            monthKey: nextMonthKey,
+            bazaarId,
+            date: entry.date,
+            memberId: entry.memberId,
+            memberName,
+            description: entry.description,
+            amount: entry.amount,
+            linkedDepositId,
+            dhakaTime: nowDhakaTime,
+          });
+        })()
+      );
+
+      showToast('✅ বাজার এন্ট্রি সফলভাবে যুক্ত হয়েছে!', 'success');
+    },
+    [
+      state.members,
+      state.activeMonth.monthKey,
+      state.activeMonth.mealsByDate,
+      state.activeMonth.bazaarEntries,
+      showToast,
+      runCloudWrite,
+    ]
+  );
+
+  const handleDeleteBazaar = useCallback(
+    (id: string) => {
+      const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          bazaarEntries: prev.activeMonth.bazaarEntries.filter((b) => b.id !== id),
+          deposits: target?.linkedDepositId
+            ? prev.activeMonth.deposits.filter((d) => d.id !== target.linkedDepositId)
+            : prev.activeMonth.deposits,
         },
       }));
+      runCloudWrite(deleteBazaarFromCloud(id, target?.linkedDepositId));
+      showToast('বাজার এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
+    },
+    [state.activeMonth.bazaarEntries, showToast, runCloudWrite]
+  );
+
+  const syncExpenseHeadOrder = useCallback(
+    (monthKey: string, head: ExpenseHead, order: number) => {
+      runCloudWrite(
+        upsertExpenseHeadToCloud({
+          ownerId: ownerIdRef.current,
+          monthKey,
+          head,
+          order,
+        })
+      );
+    },
+    [runCloudWrite]
+  );
+
+  const handleUpdateExpenseHeadAmount = useCallback(
+    (headId: string, amount: number) => {
+      const idx = state.activeMonth.expenseHeads.findIndex((h) => h.id === headId);
+      const current = idx >= 0 ? state.activeMonth.expenseHeads[idx] : undefined;
+      if (!current) return;
+      const updated: ExpenseHead = { ...current, amount };
+
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: prev.activeMonth.expenseHeads.map((h) =>
+            h.id === headId ? updated : h
+          ),
+        },
+      }));
+      syncExpenseHeadOrder(state.activeMonth.monthKey, updated, idx + 1);
+    },
+    [state.activeMonth.monthKey, state.activeMonth.expenseHeads, syncExpenseHeadOrder]
+  );
+
+  const handleAddExpenseHead = useCallback(
+    (name: string, amount: number, splitMode: 'equal' | 'meal_eaters' | 'custom' = 'equal') => {
+      const newHead: ExpenseHead = {
+        id: `exp_${Date.now()}`,
+        name,
+        amount,
+        isDefault: false,
+        splitMode,
+        excludedMemberIds: [],
+        includedMemberIds: [],
+        customMemberAmounts: {},
+      };
+      const nextOrder = state.activeMonth.expenseHeads.length + 1;
+
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: [...prev.activeMonth.expenseHeads, newHead],
+        },
+      }));
+      syncExpenseHeadOrder(state.activeMonth.monthKey, newHead, nextOrder);
       showToast(`✅ নতুন খরচের খাত "${name}" যুক্ত হয়েছে!`, 'success');
     },
-    [showToast]
+    [state.activeMonth.monthKey, state.activeMonth.expenseHeads.length, syncExpenseHeadOrder, showToast]
   );
 
   const handleDeleteExpenseHead = useCallback(
@@ -591,109 +799,123 @@ export default function App() {
           expenseHeads: prev.activeMonth.expenseHeads.filter((h) => h.id !== headId),
         },
       }));
+      runCloudWrite(deleteExpenseHeadFromCloud(state.activeMonth.monthKey, headId));
       showToast('খরচের খাত মুছে ফেলা হয়েছে।', 'info');
     },
-    [showToast]
+    [state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleToggleExpenseMember = useCallback(
     (headId: string, memberId: string, currentlyParticipating?: boolean) => {
+      const idx = state.activeMonth.expenseHeads.findIndex((h) => h.id === headId);
+      const h = idx >= 0 ? state.activeMonth.expenseHeads[idx] : undefined;
+      if (!h) return;
+
+      const prevExcluded = h.excludedMemberIds || [];
+      const prevIncluded = h.includedMemberIds || [];
+      let updated: ExpenseHead;
+
+      if (currentlyParticipating === true) {
+        updated = {
+          ...h,
+          excludedMemberIds: prevExcluded.includes(memberId)
+            ? prevExcluded
+            : [...prevExcluded, memberId],
+          includedMemberIds: prevIncluded.filter((id) => id !== memberId),
+        };
+      } else if (currentlyParticipating === false) {
+        updated = {
+          ...h,
+          excludedMemberIds: prevExcluded.filter((id) => id !== memberId),
+          includedMemberIds: prevIncluded.includes(memberId)
+            ? prevIncluded
+            : [...prevIncluded, memberId],
+        };
+      } else {
+        const exists = prevExcluded.includes(memberId);
+        updated = {
+          ...h,
+          excludedMemberIds: exists
+            ? prevExcluded.filter((id) => id !== memberId)
+            : [...prevExcluded, memberId],
+        };
+      }
+
       setState((prev) => ({
         ...prev,
         activeMonth: {
           ...prev.activeMonth,
-          expenseHeads: prev.activeMonth.expenseHeads.map((h) => {
-            if (h.id !== headId) return h;
-            const prevExcluded = h.excludedMemberIds || [];
-            const prevIncluded = h.includedMemberIds || [];
-
-            if (currentlyParticipating === true) {
-              return {
-                ...h,
-                excludedMemberIds: prevExcluded.includes(memberId)
-                  ? prevExcluded
-                  : [...prevExcluded, memberId],
-                includedMemberIds: prevIncluded.filter((id) => id !== memberId),
-              };
-            }
-
-            if (currentlyParticipating === false) {
-              return {
-                ...h,
-                excludedMemberIds: prevExcluded.filter((id) => id !== memberId),
-                includedMemberIds: prevIncluded.includes(memberId)
-                  ? prevIncluded
-                  : [...prevIncluded, memberId],
-              };
-            }
-
-            const exists = prevExcluded.includes(memberId);
-            return {
-              ...h,
-              excludedMemberIds: exists
-                ? prevExcluded.filter((id) => id !== memberId)
-                : [...prevExcluded, memberId],
-            };
-          }),
+          expenseHeads: prev.activeMonth.expenseHeads.map((item) =>
+            item.id === headId ? updated : item
+          ),
         },
       }));
+      syncExpenseHeadOrder(state.activeMonth.monthKey, updated, idx + 1);
     },
-    []
+    [state.activeMonth.monthKey, state.activeMonth.expenseHeads, syncExpenseHeadOrder]
   );
 
   const handleToggleExpenseSplitMode = useCallback(
     (headId: string, nextMode?: 'equal' | 'meal_eaters' | 'custom') => {
+      const idx = state.activeMonth.expenseHeads.findIndex((h) => h.id === headId);
+      const h = idx >= 0 ? state.activeMonth.expenseHeads[idx] : undefined;
+      if (!h) return;
+
+      const resolved =
+        nextMode ??
+        (h.splitMode === 'meal_eaters'
+          ? 'equal'
+          : h.splitMode === 'equal'
+          ? 'custom'
+          : 'meal_eaters');
+      const updated: ExpenseHead = { ...h, splitMode: resolved };
+
       setState((prev) => ({
         ...prev,
         activeMonth: {
           ...prev.activeMonth,
-          expenseHeads: prev.activeMonth.expenseHeads.map((h) => {
-            if (h.id !== headId) return h;
-            const resolved =
-              nextMode ??
-              (h.splitMode === 'meal_eaters'
-                ? 'equal'
-                : h.splitMode === 'equal'
-                ? 'custom'
-                : 'meal_eaters');
-            return {
-              ...h,
-              splitMode: resolved,
-            };
-          }),
+          expenseHeads: prev.activeMonth.expenseHeads.map((item) =>
+            item.id === headId ? updated : item
+          ),
         },
       }));
+      syncExpenseHeadOrder(state.activeMonth.monthKey, updated, idx + 1);
     },
-    []
+    [state.activeMonth.monthKey, state.activeMonth.expenseHeads, syncExpenseHeadOrder]
   );
 
   const handleSetExpenseCustomAmount = useCallback(
     (headId: string, memberId: string, amount: number | null) => {
+      const idx = state.activeMonth.expenseHeads.findIndex((h) => h.id === headId);
+      const h = idx >= 0 ? state.activeMonth.expenseHeads[idx] : undefined;
+      if (!h) return;
+
+      const nextCustom = { ...(h.customMemberAmounts || {}) };
+      if (amount === null) {
+        delete nextCustom[memberId];
+      } else {
+        nextCustom[memberId] = amount;
+      }
+      const updated: ExpenseHead = { ...h, customMemberAmounts: nextCustom };
+
       setState((prev) => ({
         ...prev,
         activeMonth: {
           ...prev.activeMonth,
-          expenseHeads: prev.activeMonth.expenseHeads.map((h) => {
-            if (h.id !== headId) return h;
-            const nextCustom = { ...(h.customMemberAmounts || {}) };
-            if (amount === null) {
-              delete nextCustom[memberId];
-            } else {
-              nextCustom[memberId] = amount;
-            }
-            return {
-              ...h,
-              customMemberAmounts: nextCustom,
-            };
-          }),
+          expenseHeads: prev.activeMonth.expenseHeads.map((item) =>
+            item.id === headId ? updated : item
+          ),
         },
       }));
+      syncExpenseHeadOrder(state.activeMonth.monthKey, updated, idx + 1);
     },
-    []
+    [state.activeMonth.monthKey, state.activeMonth.expenseHeads, syncExpenseHeadOrder]
   );
 
   const handleAddDeposit = useCallback(
     (entry: { date: string; memberId: string; amount: number; note?: string }) => {
+      const nowMs = Date.now();
+      const depositId = `dep_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
       setState((prev) => ({
         ...prev,
         activeMonth: {
@@ -701,20 +923,32 @@ export default function App() {
           deposits: [
             ...prev.activeMonth.deposits,
             {
-              id: `dep_${Date.now()}`,
+              id: depositId,
               date: entry.date,
               memberId: entry.memberId,
               amount: entry.amount,
               note: entry.note,
               source: 'manual',
-              createdAt: new Date().toISOString(),
+              createdAt: new Date(nowMs).toISOString(),
             },
           ],
         },
       }));
+      runCloudWrite(
+        addDepositToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: DEFAULT_ACTOR_ID,
+          monthKey: state.activeMonth.monthKey,
+          depositId,
+          date: entry.date,
+          memberId: entry.memberId,
+          amount: entry.amount,
+          note: entry.note,
+        })
+      );
       showToast('✅ টাকা জমা সফলভাবে যুক্ত হয়েছে!', 'success');
     },
-    [showToast]
+    [state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleDeleteDeposit = useCallback(
@@ -726,81 +960,305 @@ export default function App() {
           deposits: prev.activeMonth.deposits.filter((d) => d.id !== id),
         },
       }));
+      runCloudWrite(deleteDepositFromCloud(id));
       showToast('জমা এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
     },
-    [showToast]
+    [showToast, runCloudWrite]
   );
 
-  // Tab 5: Settings & Member Management Handlers
+  // Recurring Monthly Default Expense Head Templates (Settings Control)
+  const handleAddExpenseTemplate = useCallback(
+    (name: string, splitMode: 'equal' | 'meal_eaters' | 'custom') => {
+      const maxOrder = state.expenseTemplates.reduce((max, t) => Math.max(max, t.order), 0);
+      const newTpl: DefaultExpenseTemplate = {
+        id: `tpl_${Date.now()}`,
+        name,
+        enabled: true,
+        isDefault: true,
+        splitMode,
+        excludedMemberIds: [],
+        order: maxOrder + 1,
+      };
+      const newHead: ExpenseHead = {
+        id: newTpl.id,
+        name: newTpl.name,
+        amount: 0,
+        isDefault: true,
+        splitMode: newTpl.splitMode,
+        excludedMemberIds: [],
+        includedMemberIds: [],
+        customMemberAmounts: {},
+      };
+
+      setState((prev) => ({
+        ...prev,
+        expenseTemplates: [...prev.expenseTemplates, newTpl],
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: [...prev.activeMonth.expenseHeads, newHead],
+        },
+      }));
+
+      runCloudWrite(
+        Promise.all([
+          upsertExpenseTemplateToCloud({ ownerId: ownerIdRef.current, template: newTpl }),
+          upsertExpenseHeadToCloud({
+            ownerId: ownerIdRef.current,
+            monthKey: state.activeMonth.monthKey,
+            head: newHead,
+            order: state.activeMonth.expenseHeads.length + 1,
+          }),
+        ]).then(() => undefined)
+      );
+      showToast(`✅ "${name}" প্রতি মাসের ডিফল্ট খাতে যুক্ত হয়েছে!`, 'success');
+    },
+    [
+      state.expenseTemplates,
+      state.activeMonth.monthKey,
+      state.activeMonth.expenseHeads.length,
+      showToast,
+      runCloudWrite,
+    ]
+  );
+
+  const handleToggleExpenseTemplate = useCallback(
+    (id: string) => {
+      const target = state.expenseTemplates.find((t) => t.id === id);
+      if (!target) return;
+      const updatedTpl: DefaultExpenseTemplate = { ...target, enabled: !target.enabled };
+      const mk = state.activeMonth.monthKey;
+      const existingHead = state.activeMonth.expenseHeads.find((h) => h.id === id);
+
+      const addedHead: ExpenseHead | null =
+        updatedTpl.enabled && !existingHead
+          ? {
+              id: updatedTpl.id,
+              name: updatedTpl.name,
+              amount: 0,
+              isDefault: updatedTpl.isDefault,
+              splitMode: updatedTpl.splitMode,
+              excludedMemberIds: [...(updatedTpl.excludedMemberIds || [])],
+              includedMemberIds: [],
+              customMemberAmounts: {},
+            }
+          : null;
+
+      setState((prev) => ({
+        ...prev,
+        expenseTemplates: prev.expenseTemplates.map((t) =>
+          t.id === id ? updatedTpl : t
+        ),
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: updatedTpl.enabled
+            ? addedHead
+              ? [...prev.activeMonth.expenseHeads, addedHead]
+              : prev.activeMonth.expenseHeads
+            : prev.activeMonth.expenseHeads.filter((h) => h.id !== id),
+        },
+      }));
+
+      runCloudWrite(
+        (async () => {
+          await upsertExpenseTemplateToCloud({
+            ownerId: ownerIdRef.current,
+            template: updatedTpl,
+          });
+          if (updatedTpl.enabled && addedHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: mk,
+              head: addedHead,
+              order: updatedTpl.order,
+            });
+          } else if (!updatedTpl.enabled) {
+            await deleteExpenseHeadFromCloud(mk, id);
+          }
+        })()
+      );
+
+      showToast(
+        updatedTpl.enabled
+          ? `✅ "${updatedTpl.name}" চালু করা হয়েছে।`
+          : `"${updatedTpl.name}" মাসিক শিট থেকে বন্ধ করা হয়েছে।`,
+        'info'
+      );
+    },
+    [
+      state.expenseTemplates,
+      state.activeMonth.monthKey,
+      state.activeMonth.expenseHeads,
+      showToast,
+      runCloudWrite,
+    ]
+  );
+
+  const handleUpdateExpenseTemplate = useCallback(
+    (id: string, name: string, splitMode: 'equal' | 'meal_eaters' | 'custom') => {
+      const target = state.expenseTemplates.find((t) => t.id === id);
+      if (!target) return;
+      const updatedTpl: DefaultExpenseTemplate = { ...target, name, splitMode };
+      const headIdx = state.activeMonth.expenseHeads.findIndex((h) => h.id === id);
+      const updatedHead: ExpenseHead | null =
+        headIdx >= 0
+          ? { ...state.activeMonth.expenseHeads[headIdx], name, splitMode }
+          : null;
+
+      setState((prev) => ({
+        ...prev,
+        expenseTemplates: prev.expenseTemplates.map((t) =>
+          t.id === id ? updatedTpl : t
+        ),
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: updatedHead
+            ? prev.activeMonth.expenseHeads.map((h) =>
+                h.id === id ? updatedHead : h
+              )
+            : prev.activeMonth.expenseHeads,
+        },
+      }));
+
+      runCloudWrite(
+        (async () => {
+          await upsertExpenseTemplateToCloud({
+            ownerId: ownerIdRef.current,
+            template: updatedTpl,
+          });
+          if (updatedHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: state.activeMonth.monthKey,
+              head: updatedHead,
+              order: headIdx + 1,
+            });
+          }
+        })()
+      );
+      showToast('✅ খরচের খাত আপডেট হয়েছে!', 'success');
+    },
+    [
+      state.expenseTemplates,
+      state.activeMonth.monthKey,
+      state.activeMonth.expenseHeads,
+      showToast,
+      runCloudWrite,
+    ]
+  );
+
+  const handleDeleteExpenseTemplate = useCallback(
+    (id: string) => {
+      setState((prev) => ({
+        ...prev,
+        expenseTemplates: prev.expenseTemplates.filter((t) => t.id !== id),
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: prev.activeMonth.expenseHeads.filter((h) => h.id !== id),
+        },
+      }));
+      runCloudWrite(
+        Promise.all([
+          deleteExpenseTemplateFromCloud(id),
+          deleteExpenseHeadFromCloud(state.activeMonth.monthKey, id),
+        ]).then(() => undefined)
+      );
+      showToast('ডিফল্ট খরচের খাত ডিলিট করা হয়েছে।', 'info');
+    },
+    [state.activeMonth.monthKey, showToast, runCloudWrite]
+  );
+
+  // Settings & Member Management Handlers
   const handleUpdateSettings = useCallback(
     (next: AppSettings) => {
       setState((prev) => ({ ...prev, settings: next }));
+      runCloudWrite(
+        saveWorkspaceSettingsToCloud({
+          ownerId: ownerIdRef.current,
+          activeMonthKey: state.activeMonth.monthKey,
+          settings: next,
+        })
+      );
       showToast('✅ সেটিংস সফলভাবে সংরক্ষিত হয়েছে!', 'success');
     },
-    [showToast]
+    [state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleAddMember = useCallback(
     (name: string, phone?: string) => {
-      setState((prev) => {
-        const maxOrder = prev.members.reduce((max, m) => Math.max(max, m.order), 0);
-        return {
-          ...prev,
-          members: [
-            ...prev.members,
-            {
-              id: `m_${Date.now()}`,
-              name,
-              phone: phone || '',
-              enabled: true,
-              order: maxOrder + 1,
-            },
-          ],
-        };
-      });
+      const maxOrder = state.members.reduce((max, m) => Math.max(max, m.order), 0);
+      const newMember: Member = {
+        id: `m_${Date.now()}`,
+        name,
+        phone: phone || '',
+        enabled: true,
+        order: maxOrder + 1,
+      };
+      setState((prev) => ({
+        ...prev,
+        members: [...prev.members, newMember],
+      }));
+      runCloudWrite(
+        upsertMemberToCloud({ ownerId: ownerIdRef.current, member: newMember })
+      );
       showToast(`✅ নতুন বর্ডার "${name}" যুক্ত হয়েছে!`, 'success');
     },
-    [showToast]
+    [state.members, showToast, runCloudWrite]
   );
 
   const handleUpdateMember = useCallback(
     (id: string, name: string, phone?: string) => {
+      const existing = state.members.find((m) => m.id === id);
+      if (!existing) return;
+      const updated: Member = { ...existing, name, phone: phone || '' };
       setState((prev) => ({
         ...prev,
-        members: prev.members.map((m) =>
-          m.id === id ? { ...m, name, phone: phone || '' } : m
-        ),
+        members: prev.members.map((m) => (m.id === id ? updated : m)),
       }));
+      runCloudWrite(
+        upsertMemberToCloud({ ownerId: ownerIdRef.current, member: updated })
+      );
       showToast('✅ মেম্বারের তথ্য আপডেট হয়েছে!', 'success');
     },
-    [showToast]
+    [state.members, showToast, runCloudWrite]
   );
 
   const handleToggleMemberEnabled = useCallback(
     (id: string) => {
+      const existing = state.members.find((m) => m.id === id);
+      if (!existing) return;
+      const updated: Member = { ...existing, enabled: !existing.enabled };
       setState((prev) => ({
         ...prev,
-        members: prev.members.map((m) =>
-          m.id === id ? { ...m, enabled: !m.enabled } : m
-        ),
+        members: prev.members.map((m) => (m.id === id ? updated : m)),
       }));
+      runCloudWrite(
+        upsertMemberToCloud({ ownerId: ownerIdRef.current, member: updated })
+      );
       showToast('বর্ডারের স্ট্যাটাস পরিবর্তন করা হয়েছে।', 'info');
     },
-    [showToast]
+    [state.members, showToast, runCloudWrite]
   );
 
   const handleSetManager = useCallback(
     (id: string) => {
+      const updatedMembers = state.members.map((m) => ({
+        ...m,
+        isManager: m.id === id,
+      }));
       setState((prev) => ({
         ...prev,
-        members: prev.members.map((m) => ({
-          ...m,
-          isManager: m.id === id,
-        })),
+        members: updatedMembers,
       }));
+      runCloudWrite(
+        setManagerMemberInCloud({
+          ownerId: ownerIdRef.current,
+          members: updatedMembers,
+          managerId: id,
+        })
+      );
       showToast('👑 নতুন মেস ম্যানেজার নির্ধারণ করা হয়েছে!', 'success');
     },
-    [showToast]
+    [state.members, showToast, runCloudWrite]
   );
 
   const handleDeleteMember = useCallback(
@@ -809,32 +1267,26 @@ export default function App() {
         ...prev,
         members: prev.members.filter((m) => m.id !== id),
       }));
+      runCloudWrite(deleteMemberFromCloud(id));
       showToast('মেম্বার তালিকা থেকে মুছে ফেলা হয়েছে।', 'info');
     },
-    [showToast]
+    [showToast, runCloudWrite]
   );
 
   const handleResetAndArchiveMonth = useCallback(
     (nextMonthKey: string) => {
+      const oldMonthKey = state.activeMonth.monthKey;
+      const nextExpenseHeads = createExpenseHeadsFromTemplates(state.expenseTemplates);
+
       setState((prev) => {
-        const currentKey = prev.activeMonth.monthKey;
         const archiveEntry: MonthlyArchive = {
           ...prev.activeMonth,
           archivedAt: new Date().toISOString(),
           membersSnapshot: prev.members.map((m) => ({ ...m })),
         };
-        // Carry forward custom expense heads with amount & custom member amounts reset to 0
-        const nextExpenseHeads =
-          prev.activeMonth.expenseHeads.length > 0
-            ? prev.activeMonth.expenseHeads.map((h) => ({
-                ...h,
-                amount: 0,
-                customMemberAmounts: {},
-              }))
-            : createDefaultExpenseHeads();
 
         const freshMonth = {
-          ...createEmptyMonthData(nextMonthKey),
+          ...createEmptyMonthData(nextMonthKey, prev.expenseTemplates),
           expenseHeads: nextExpenseHeads,
         };
 
@@ -842,11 +1294,22 @@ export default function App() {
           ...prev,
           archives: {
             ...prev.archives,
-            [currentKey]: archiveEntry,
+            [oldMonthKey]: archiveEntry,
           },
           activeMonth: freshMonth,
         };
       });
+
+      runCloudWrite(
+        archiveAndResetMonthInCloud({
+          ownerId: ownerIdRef.current,
+          archivedByUid: DEFAULT_ACTOR_ID,
+          oldMonthKey,
+          nextMonthKey,
+          settings: state.settings,
+          expenseTemplates: state.expenseTemplates,
+        })
+      );
 
       // Keep Meal Entry selectedDate aligned with the newly chosen month
       const todayDhaka = getDhakaDateString();
@@ -861,7 +1324,7 @@ export default function App() {
         'success'
       );
     },
-    [showToast]
+    [state.activeMonth.monthKey, state.expenseTemplates, state.settings, showToast, runCloudWrite]
   );
 
   const handleDeleteArchive = useCallback(
@@ -874,20 +1337,38 @@ export default function App() {
           archives: nextArchives,
         };
       });
+      runCloudWrite(deleteArchiveFromCloud(monthKey));
       showToast(
         `🗑️ ${formatBengaliMonth(monthKey)} এর ব্যাকআপ স্থায়ীভাবে ডিলিট করা হয়েছে।`,
         'info'
       );
     },
-    [showToast]
+    [showToast, runCloudWrite]
   );
 
   const handleImportFullState = useCallback(
     (imported: AppState) => {
-      setState(imported);
+      const normalized: AppState = {
+        ...imported,
+        expenseTemplates:
+          Array.isArray(imported.expenseTemplates) && imported.expenseTemplates.length > 0
+            ? imported.expenseTemplates
+            : state.expenseTemplates,
+      };
+      setState(normalized);
+      runCloudWrite(
+        (async () => {
+          await saveWorkspaceSettingsToCloud({
+            ownerId: ownerIdRef.current,
+            activeMonthKey: normalized.activeMonth.monthKey,
+            settings: normalized.settings,
+          });
+          await migrateStateToCloud(normalized, ownerIdRef.current, DEFAULT_ACTOR_ID);
+        })()
+      );
       showToast('✅ ব্যাকআপ ডাটা সফলভাবে রিস্টোর হয়েছে!', 'success');
     },
-    [showToast]
+    [state.expenseTemplates, showToast, runCloudWrite]
   );
 
   const handleTriggerTestReminder = useCallback(() => {
@@ -951,7 +1432,7 @@ export default function App() {
             {state.settings.messName}
           </button>
 
-          {/* Zone 2: 5 Clean Single-Line Nav Links */}
+          {/* Zone 2: 4 Clean Single-Line Nav Links */}
           <nav className="flex items-center gap-6" aria-label="মূল নেভিগেশন">
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
@@ -1100,7 +1581,12 @@ export default function App() {
             members={state.members}
             activeMonth={state.activeMonth}
             settings={state.settings}
+            expenseTemplates={state.expenseTemplates}
             onUpdateSettings={handleUpdateSettings}
+            onAddExpenseTemplate={handleAddExpenseTemplate}
+            onToggleExpenseTemplate={handleToggleExpenseTemplate}
+            onUpdateExpenseTemplate={handleUpdateExpenseTemplate}
+            onDeleteExpenseTemplate={handleDeleteExpenseTemplate}
             onAddMember={handleAddMember}
             onUpdateMember={handleUpdateMember}
             onToggleMemberEnabled={handleToggleMemberEnabled}
@@ -1149,18 +1635,26 @@ export default function App() {
         onClose={() => setNotifOpen(false)}
         notifications={state.notifications}
         settings={state.settings}
-        onMarkAllRead={() =>
+        onMarkAllRead={() => {
+          const unreadIds = state.notifications.filter((n) => !n.read).map((n) => n.id);
           setState((prev) => ({
             ...prev,
             notifications: prev.notifications.map((n) => ({ ...n, read: true })),
-          }))
-        }
-        onClearAll={() =>
+          }));
+          if (unreadIds.length > 0) {
+            runCloudWrite(markAllNotificationsReadInCloud(unreadIds));
+          }
+        }}
+        onClearAll={() => {
+          const allIds = state.notifications.map((n) => n.id);
           setState((prev) => ({
             ...prev,
             notifications: [],
-          }))
-        }
+          }));
+          if (allIds.length > 0) {
+            runCloudWrite(clearAllNotificationsInCloud(allIds));
+          }
+        }}
         onOpenReportForDate={(date) => {
           setSelectedDate(date);
           setActiveTab('entry');
