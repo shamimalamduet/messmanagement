@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import {
   AlertTriangle,
   Archive,
+  BarChart3,
   ChevronDown,
   ChevronUp,
   Download,
@@ -21,6 +22,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AppSettings, Member, MonthData, MonthlyArchive } from '../types';
+import { MonthlyAnalyticsCharts } from './MonthlyAnalyticsCharts';
 import { buildMonthlyPdfSheetData, calculateMonthlySummary } from '../utils/calculations';
 import {
   BN_MONTHS,
@@ -63,7 +65,7 @@ interface MonthlySummaryTabProps {
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
-type ViewMode = 'pdf_sheet' | 'archive_vault';
+type ViewMode = 'pdf_sheet' | 'analytics' | 'archive_vault';
 
 /** Strip leading numeric prefix like "১. " for compact PDF table column headers */
 function compactMemberLabel(name: string): string {
@@ -261,18 +263,35 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
       // Allow React to commit clean export-only table view (hiding toggles/inputs) before snapshotting
       await new Promise((r) => window.setTimeout(r, 90));
 
+      const stripTailwindV4Colors = (clonedDoc: Document) => {
+        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+          const text = styleEl.textContent || '';
+          if (/oklch|oklab|color-mix|@property/i.test(text)) {
+            styleEl.remove();
+          }
+        });
+        clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
+          const href = linkEl.getAttribute('href') || '';
+          if (!href.includes('fonts.googleapis.com')) {
+            linkEl.remove();
+          }
+        });
+      };
+
       const [canvas1, canvas2] = await Promise.all([
         html2canvas(refs.p1, {
           scale: 2,
           useCORS: true,
           backgroundColor: '#ffffff',
           logging: false,
+          onclone: stripTailwindV4Colors,
         }),
         html2canvas(refs.p2, {
           scale: 2,
           useCORS: true,
           backgroundColor: '#ffffff',
           logging: false,
+          onclone: stripTailwindV4Colors,
         }),
       ]);
 
@@ -347,6 +366,20 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
         useCORS: true,
         backgroundColor: '#ffffff',
         logging: false,
+        onclone: (clonedDoc) => {
+          clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+            const text = styleEl.textContent || '';
+            if (/oklch|oklab|color-mix|@property/i.test(text)) {
+              styleEl.remove();
+            }
+          });
+          clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
+            const href = linkEl.getAttribute('href') || '';
+            if (!href.includes('fonts.googleapis.com')) {
+              linkEl.remove();
+            }
+          });
+        },
       });
       const url = canvas.toDataURL('image/png', 1.0);
       const a = document.createElement('a');
@@ -464,12 +497,12 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
           </div>
         </div>
 
-        {/* Clean 2-Mode View Switcher */}
+        {/* Clean 3-Mode View Switcher */}
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-fit overflow-x-auto">
           <button
             type="button"
             onClick={() => setViewMode('pdf_sheet')}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition ${
               viewMode === 'pdf_sheet'
                 ? 'bg-white text-teal-800 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -480,8 +513,20 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setViewMode('analytics')}
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+              viewMode === 'analytics'
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <BarChart3 className="w-4 h-4" />
+            গ্রাফ ও চার্ট বিশ্লেষণ
+          </button>
+          <button
+            type="button"
             onClick={() => setViewMode('archive_vault')}
-            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition ${
               viewMode === 'archive_vault'
                 ? 'bg-white text-teal-800 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -2109,6 +2154,19 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
             </div>
           </section>
         </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 2: ANALYTICS & CHARTS TAB (MULTI-MONTH + EXPENSE + MEALS)    */}
+      {/* ================================================================= */}
+      {viewMode === 'analytics' && (
+        <MonthlyAnalyticsCharts
+          activeMonth={activeMonth}
+          archives={archives}
+          members={members}
+          selectedMonthKey={selectedMonthKey}
+          onSelectMonthKey={setSelectedMonthKey}
+        />
       )}
 
       {/* ================================================================= */}
