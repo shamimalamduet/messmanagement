@@ -674,26 +674,58 @@ export function subscribeToMessData(
     )
   );
 
+  // 4B. Update Logs (both Manager & Border Portal daily report)
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'messes', MESS_ID, 'updateLogs'),
+        where('messId', '==', MESS_ID)
+      ),
+      (snap) => {
+        allUpdateLogs = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            monthKey: String(d.monthKey || ''),
+            log: {
+              id: docSnap.id,
+              date: String(d.date || ''),
+              memberId: String(d.memberId || ''),
+              memberName: String(d.memberName || ''),
+              type:
+                d.type === 'late' || d.type === 'late_update' ? d.type : 'update',
+              changes: Array.isArray(d.changes) ? d.changes : [],
+              timestamp: tsToIso(d.createdAt),
+              dhakaTime: String(d.dhakaTime || ''),
+              emailPrompted: Boolean(d.emailPrompted),
+            },
+          };
+        });
+        emitState();
+      },
+      onSubErr(`messes/${MESS_ID}/updateLogs`)
+    )
+  );
+
+  // 4C. Manager Config (for manager WhatsApp & email share links in both views)
+  unsubs.push(
+    onSnapshot(
+      doc(db, 'messes', MESS_ID, 'private', 'managerConfig'),
+      (snap) => {
+        if (snap.exists()) {
+          const d = snap.data();
+          privateConfig = {
+            managerEmails: String(d.managerEmails || ''),
+            managerWhatsApp: String(d.managerWhatsApp || ''),
+          };
+          emitState();
+        }
+      },
+      onSubErr(`messes/${MESS_ID}/private/managerConfig`)
+    )
+  );
+
   // Full workspace collections (loaded in Manager panel; skipped in lightweight Border Portal)
   if (isManager) {
-    // 5. Manager Config
-    unsubs.push(
-      onSnapshot(
-        doc(db, 'messes', MESS_ID, 'private', 'managerConfig'),
-        (snap) => {
-          if (snap.exists()) {
-            const d = snap.data();
-            privateConfig = {
-              managerEmails: String(d.managerEmails || ''),
-              managerWhatsApp: String(d.managerWhatsApp || ''),
-            };
-            emitState();
-          }
-        },
-        onSubErr(`messes/${MESS_ID}/private/managerConfig`)
-      )
-    );
-
     // 6. Member Phones
     unsubs.push(
       onSnapshot(
@@ -813,38 +845,6 @@ export function subscribeToMessData(
           emitState();
         },
         onSubErr(`messes/${MESS_ID}/expenseTemplates`)
-      )
-    );
-
-    // 10. Update Logs
-    unsubs.push(
-      onSnapshot(
-        query(
-          collection(db, 'messes', MESS_ID, 'updateLogs'),
-          where('messId', '==', MESS_ID)
-        ),
-        (snap) => {
-          allUpdateLogs = snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            return {
-              monthKey: String(d.monthKey || ''),
-              log: {
-                id: docSnap.id,
-                date: String(d.date || ''),
-                memberId: String(d.memberId || ''),
-                memberName: String(d.memberName || ''),
-                type:
-                  d.type === 'late' || d.type === 'late_update' ? d.type : 'update',
-                changes: Array.isArray(d.changes) ? d.changes : [],
-                timestamp: tsToIso(d.createdAt),
-                dhakaTime: String(d.dhakaTime || ''),
-                emailPrompted: Boolean(d.emailPrompted),
-              },
-            };
-          });
-          emitState();
-        },
-        onSubErr(`messes/${MESS_ID}/updateLogs`)
       )
     );
 

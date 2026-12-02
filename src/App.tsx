@@ -320,6 +320,7 @@ export default function App() {
       night: number | null;
       depositAmount: number | null;
       depositNote?: string;
+      forceUpdateLog?: boolean;
     }) => {
       const member = state.members.find((m) => m.id === payload.memberId);
       if (!member) return { saved: false, shouldOfferEmail: false };
@@ -403,9 +404,12 @@ export default function App() {
         : { isLate: false };
 
       let createdUpdateLog: MealUpdateLog | undefined;
-      if (hasMealSubmission && (modifiedChanges.length > 0 || lateCheck.isLate)) {
+      if (
+        hasMealSubmission &&
+        (modifiedChanges.length > 0 || lateCheck.isLate || payload.forceUpdateLog)
+      ) {
         const logType: MealUpdateLog['type'] =
-          modifiedChanges.length > 0 && lateCheck.isLate
+          (modifiedChanges.length > 0 || payload.forceUpdateLog) && lateCheck.isLate
             ? 'late_update'
             : lateCheck.isLate
             ? 'late'
@@ -1386,10 +1390,12 @@ export default function App() {
         <BorderPortalView
           members={state.members}
           mealsByDate={state.activeMonth.mealsByDate}
+          updateLogsByDate={state.activeMonth.updateLogsByDate}
           bazaarEntries={state.activeMonth.bazaarEntries}
           settings={state.settings}
           isPreviewFromManager={!isBorderUrlMode && isBorderPreview}
           onExitPreview={() => setIsBorderPreview(false)}
+          onToast={showToast}
           onSaveMealAndDeposit={handleSaveMealAndDeposit}
           onAddBazaar={handleAddBazaar}
         />

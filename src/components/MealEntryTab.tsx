@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import html2canvas from 'html2canvas';
 import {
   Calendar,
   Check,
@@ -39,6 +38,7 @@ import {
   buildDailyReportText,
   buildMailtoUrl,
   buildWhatsAppShareUrl,
+  captureReportCardPng,
   copyTextToClipboard,
   formatUpdateLogSentence,
   getBorderPortalUrl,
@@ -290,26 +290,16 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     }
   };
 
-  const captureReportCanvas = useCallback(async (): Promise<{
-    blob: Blob;
-    dataUrl: string;
-    fileName: string;
-  } | null> => {
-    if (!reportCardRef.current) return null;
-    const canvas = await html2canvas(reportCardRef.current, {
-      scale: 2.5,
-      useCORS: true,
-      backgroundColor: '#ffffff',
-      logging: false,
+  const captureReportCanvas = useCallback(async () => {
+    return captureReportCardPng(reportCardRef.current, {
+      dateStr: selectedDate,
+      summary: dailySummary,
+      updateLogs: dayLogs,
+      settings,
+      isUpdateMode,
+      clockDisplay: nowClock,
     });
-    const fileName = `${isUpdateMode ? 'update-meal-report' : 'daily-meal-report'}-${selectedDate}.png`;
-    const dataUrl = canvas.toDataURL('image/png', 1.0);
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/png', 1.0)
-    );
-    if (!blob) return null;
-    return { blob, dataUrl, fileName };
-  }, [isUpdateMode, selectedDate]);
+  }, [selectedDate, dailySummary, dayLogs, settings, isUpdateMode, nowClock]);
 
   const triggerPngDownload = (dataUrl: string, fileName: string) => {
     const link = document.createElement('a');

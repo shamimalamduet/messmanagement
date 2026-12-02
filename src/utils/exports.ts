@@ -408,3 +408,271 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
   }
 }
 
+export interface DailyReportPngPayload {
+  dateStr: string;
+  summary: DailySummary;
+  updateLogs: MealUpdateLog[];
+  settings: AppSettings;
+  isUpdateMode: boolean;
+  clockDisplay: string;
+}
+
+export interface CapturedReportPng {
+  blob: Blob;
+  dataUrl: string;
+  fileName: string;
+}
+
+function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCanvasElement {
+  const { dateStr, summary, updateLogs, settings, isUpdateMode, clockDisplay } = payload;
+  const scale = 2;
+  const width = 680;
+  const latestLogs = isUpdateMode ? updateLogs.slice(-4).reverse() : [];
+  const logBoxHeight = latestLogs.length > 0 ? 44 + latestLogs.length * 24 : 0;
+  const rowHeight = 36;
+  const headerHeight = 82;
+  const statsHeight = 72;
+  const tableHeaderHeight = 38;
+  const tableFooterHeight = 40;
+  const footerStampHeight = 34;
+  const pad = 20;
+  const totalHeight =
+    headerHeight +
+    pad +
+    (logBoxHeight > 0 ? logBoxHeight + 14 : 0) +
+    statsHeight +
+    14 +
+    tableHeaderHeight +
+    summary.rows.length * rowHeight +
+    tableFooterHeight +
+    footerStampHeight +
+    pad;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = totalHeight * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('Canvas 2D context unavailable');
+  }
+  ctx.scale(scale, scale);
+
+  const font = "'Hind Siliguri', sans-serif";
+  // Background
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, totalHeight);
+
+  // Header Banner
+  ctx.fillStyle = isUpdateMode ? '#d93025' : '#1a73e8';
+  ctx.fillRect(0, 0, width, headerHeight);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `700 20px ${font}`;
+  ctx.textBaseline = 'top';
+  ctx.fillText(isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট', 20, 16);
+
+  ctx.font = `400 13px ${font}`;
+  ctx.fillText(settings.messName, 20, 46);
+
+  ctx.textAlign = 'right';
+  ctx.font = `600 14px ${font}`;
+  ctx.fillText(formatBengaliDate(dateStr), width - 20, 18);
+  ctx.font = `400 12px ${font}`;
+  ctx.fillText(
+    `এন্ট্রি: ${formatMealNum(summary.enteredCount)}/${formatMealNum(summary.activeMemberCount)} জন`,
+    width - 20,
+    44
+  );
+  ctx.textAlign = 'left';
+
+  let y = headerHeight + pad;
+
+  // Update logs box
+  if (latestLogs.length > 0) {
+    ctx.fillStyle = '#fef2f2';
+    ctx.strokeStyle = '#fecaca';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(20, y, width - 40, logBoxHeight, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#991b1b';
+    ctx.font = `700 13px ${font}`;
+    ctx.fillText('⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:', 32, y + 10);
+
+    ctx.font = `400 12px ${font}`;
+    latestLogs.forEach((log, i) => {
+      const line = `• ${formatUpdateLogSentence(log)}`;
+      ctx.fillText(line.slice(0, 82), 32, y + 32 + i * 24);
+    });
+    y += logBoxHeight + 14;
+  }
+
+  // 4 Summary stat boxes
+  const statGap = 10;
+  const statW = (width - 40 - statGap * 3) / 4;
+  const stats = [
+    { label: 'সকাল', val: formatMealNum(summary.totalMorning), bg: '#fffbeb', bd: '#fde68a', lc: '#92400e', vc: '#b45309' },
+    { label: 'দুপুর', val: formatMealNum(summary.totalNoon), bg: '#ecfdf5', bd: '#a7f3d0', lc: '#065f46', vc: '#047857' },
+    { label: 'রাত', val: formatMealNum(summary.totalNight), bg: '#eef2ff', bd: '#c7d2fe', lc: '#3730a3', vc: '#4338ca' },
+    {
+      label: 'সর্বমোট',
+      val: formatMealNum(summary.grandTotal),
+      bg: isUpdateMode ? '#fef2f2' : '#eff6ff',
+      bd: isUpdateMode ? '#fca5a5' : '#bfdbfe',
+      lc: isUpdateMode ? '#991b1b' : '#1e40af',
+      vc: isUpdateMode ? '#d93025' : '#1a73e8',
+    },
+  ];
+  stats.forEach((st, idx) => {
+    const sx = 20 + idx * (statW + statGap);
+    ctx.fillStyle = st.bg;
+    ctx.strokeStyle = st.bd;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(sx, y, statW, statsHeight, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = st.lc;
+    ctx.font = `600 12px ${font}`;
+    ctx.fillText(st.label, sx + statW / 2, y + 12);
+    ctx.fillStyle = st.vc;
+    ctx.font = `700 22px ${font}`;
+    ctx.fillText(st.val, sx + statW / 2, y + 34);
+  });
+  ctx.textAlign = 'left';
+  y += statsHeight + 14;
+
+  // Table
+  const tableX = 20;
+  const tableW = width - 40;
+  const colNameW = tableW - 240;
+  const colSlotW = 80;
+
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(tableX, y, tableW, tableHeaderHeight);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeRect(tableX, y, tableW, tableHeaderHeight);
+
+  ctx.fillStyle = '#334155';
+  ctx.font = `700 13px ${font}`;
+  ctx.fillText('মেম্বারের নাম', tableX + 12, y + 11);
+  ctx.textAlign = 'center';
+  ctx.fillText('সকাল', tableX + colNameW + colSlotW * 0.5, y + 11);
+  ctx.fillText('দুপুর', tableX + colNameW + colSlotW * 1.5, y + 11);
+  ctx.fillText('রাত', tableX + colNameW + colSlotW * 2.5, y + 11);
+  ctx.textAlign = 'left';
+  y += tableHeaderHeight;
+
+  summary.rows.forEach((row, idx) => {
+    ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+    ctx.fillRect(tableX, y, tableW, rowHeight);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeRect(tableX, y, tableW, rowHeight);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `500 13px ${font}`;
+    const nameLabel = row.isLate ? `${row.member.name} (⏰ লেট)` : row.member.name;
+    ctx.fillText(nameLabel, tableX + 12, y + 10);
+
+    ctx.textAlign = 'center';
+    const slots = [row.morning, row.noon, row.night];
+    slots.forEach((val, sIdx) => {
+      ctx.fillStyle = val !== null ? '#0f172a' : '#94a3b8';
+      ctx.font = `${val !== null ? 600 : 400} 13px ${font}`;
+      ctx.fillText(formatMealNum(val), tableX + colNameW + colSlotW * (sIdx + 0.5), y + 10);
+    });
+    ctx.textAlign = 'left';
+    y += rowHeight;
+  });
+
+  // Footer totals row
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(tableX, y, tableW, tableFooterHeight);
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.strokeRect(tableX, y, tableW, tableFooterHeight);
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 13px ${font}`;
+  ctx.fillText('সর্বমোট মিল', tableX + 12, y + 12);
+  ctx.textAlign = 'center';
+  ctx.fillText(formatMealNum(summary.totalMorning), tableX + colNameW + colSlotW * 0.5, y + 12);
+  ctx.fillText(formatMealNum(summary.totalNoon), tableX + colNameW + colSlotW * 1.5, y + 12);
+  ctx.fillText(formatMealNum(summary.totalNight), tableX + colNameW + colSlotW * 2.5, y + 12);
+  ctx.textAlign = 'left';
+  y += tableFooterHeight;
+
+  // Footer stamp
+  ctx.fillStyle = '#64748b';
+  ctx.font = `400 11.5px ${font}`;
+  ctx.fillText(`তৈরির সময়: ${clockDisplay} (ঢাকা)`, 20, y + 12);
+  ctx.textAlign = 'right';
+  ctx.fillText(`মোট মিল: ${formatMealNum(summary.grandTotal)}`, width - 20, y + 12);
+  ctx.textAlign = 'left';
+
+  return canvas;
+}
+
+export async function captureReportCardPng(
+  element: HTMLElement | null,
+  fallbackPayload: DailyReportPngPayload
+): Promise<CapturedReportPng> {
+  const fileName = `${
+    fallbackPayload.isUpdateMode ? 'update-meal-report' : 'daily-meal-report'
+  }-${fallbackPayload.dateStr}.png`;
+
+  let canvas: HTMLCanvasElement | null = null;
+
+  if (element) {
+    try {
+      const { default: html2canvas } = await import('html2canvas');
+      canvas = await html2canvas(element, {
+        scale: 2.5,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+        onclone: (clonedDoc) => {
+          // Strip Tailwind v4 stylesheets using oklch/oklab/color-mix so html2canvas 1.4.1 never crashes.
+          // The report card uses 100% self-contained inline hex styles.
+          clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+            const text = styleEl.textContent || '';
+            if (/oklch|oklab|color-mix|@property/i.test(text)) {
+              styleEl.remove();
+            }
+          });
+          clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
+            const href = linkEl.getAttribute('href') || '';
+            if (!href.includes('fonts.googleapis.com')) {
+              linkEl.remove();
+            }
+          });
+          clonedDoc.body.style.backgroundColor = '#ffffff';
+          clonedDoc.body.style.color = '#0f172a';
+          clonedDoc.body.style.fontFamily = "'Hind Siliguri', sans-serif";
+        },
+      });
+    } catch (err) {
+      console.warn('html2canvas capture failed, using Canvas 2D fallback:', err);
+      canvas = null;
+    }
+  }
+
+  if (!canvas) {
+    canvas = renderDailyReportCanvasFallback(fallbackPayload);
+  }
+
+  const dataUrl = canvas.toDataURL('image/png', 1.0);
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob((b) => resolve(b), 'image/png', 1.0)
+  );
+  if (!blob) {
+    throw new Error('Failed to encode PNG blob');
+  }
+
+  return { blob, dataUrl, fileName };
+}
+
+
