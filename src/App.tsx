@@ -1283,13 +1283,19 @@ export default function App() {
       const isSameMonthReset = oldMonthKey === nextMonthKey;
       const nextExpenseHeads = createExpenseHeadsFromTemplates(state.expenseTemplates);
 
-      setState((prev) => {
-        const archiveEntry: MonthlyArchive = {
-          ...prev.activeMonth,
-          archivedAt: new Date().toISOString(),
-          membersSnapshot: prev.members.map((m) => ({ ...m })),
-        };
+      const archiveId =
+        isSameMonthReset || Boolean(state.archives[oldMonthKey])
+          ? `${oldMonthKey}__reset_${Date.now()}`
+          : oldMonthKey;
 
+      const archiveEntry: MonthlyArchive = {
+        ...state.activeMonth,
+        archivedAt: new Date().toISOString(),
+        backupType: isSameMonthReset ? 'current_reset' : 'month_close',
+        membersSnapshot: state.members.map((m) => ({ ...m })),
+      };
+
+      setState((prev) => {
         const freshMonth = {
           ...createEmptyMonthData(nextMonthKey, prev.expenseTemplates),
           expenseHeads: nextExpenseHeads,
@@ -1297,12 +1303,10 @@ export default function App() {
 
         return {
           ...prev,
-          archives: isSameMonthReset
-            ? prev.archives
-            : {
-                ...prev.archives,
-                [oldMonthKey]: archiveEntry,
-              },
+          archives: {
+            ...prev.archives,
+            [archiveId]: archiveEntry,
+          },
           activeMonth: freshMonth,
         };
       });
@@ -1313,6 +1317,8 @@ export default function App() {
           archivedByUid: DEFAULT_ACTOR_ID,
           oldMonthKey,
           nextMonthKey,
+          archiveId,
+          archiveSnapshot: archiveEntry,
           settings: state.settings,
           expenseTemplates: state.expenseTemplates,
         })
@@ -1328,33 +1334,42 @@ export default function App() {
 
       showToast(
         isSameMonthReset
-          ? `🔄 ${formatBengaliMonth(nextMonthKey)} ব্যাকআপসহ রিসেট করে নতুনভাবে শুরু হয়েছে!`
-          : `🔄 ${formatBengaliMonth(oldMonthKey)} আর্কাইভ হয়েছে এবং ${formatBengaliMonth(
+          ? `🔄 ${formatBengaliMonth(nextMonthKey)} এর ব্যাকআপ আর্কাইভ ভল্টে সংরক্ষণ করে রিসেট করা হয়েছে!`
+          : `🔄 ${formatBengaliMonth(oldMonthKey)} আর্কাইভ ভল্টে ব্যাকআপ হয়েছে এবং ${formatBengaliMonth(
               nextMonthKey
             )} শুরু হয়েছে!`,
         'success'
       );
     },
-    [state.activeMonth.monthKey, state.expenseTemplates, state.settings, showToast, runCloudWrite]
+    [
+      state.activeMonth,
+      state.archives,
+      state.members,
+      state.expenseTemplates,
+      state.settings,
+      showToast,
+      runCloudWrite,
+    ]
   );
 
   const handleDeleteArchive = useCallback(
-    (monthKey: string) => {
+    (archiveKey: string) => {
+      const targetMonthKey = state.archives[archiveKey]?.monthKey || archiveKey.slice(0, 7);
       setState((prev) => {
         const nextArchives = { ...prev.archives };
-        delete nextArchives[monthKey];
+        delete nextArchives[archiveKey];
         return {
           ...prev,
           archives: nextArchives,
         };
       });
-      runCloudWrite(deleteArchiveFromCloud(monthKey));
+      runCloudWrite(deleteArchiveFromCloud(archiveKey));
       showToast(
-        `🗑️ ${formatBengaliMonth(monthKey)} এর ব্যাকআপ স্থায়ীভাবে ডিলিট করা হয়েছে।`,
+        `🗑️ ${formatBengaliMonth(targetMonthKey)} এর ব্যাকআপ স্থায়ীভাবে ডিলিট করা হয়েছে।`,
         'info'
       );
     },
-    [showToast, runCloudWrite]
+    [state.archives, showToast, runCloudWrite]
   );
 
   const handleImportFullState = useCallback(

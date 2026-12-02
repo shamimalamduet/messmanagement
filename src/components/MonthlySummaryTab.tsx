@@ -144,6 +144,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
 
   // Month-Start System Reset Modal
   const [showResetModal, setShowResetModal] = useState<boolean>(false);
+  const [resetModalMode, setResetModalMode] = useState<'reset_current' | 'start_new_month'>(
+    'start_new_month'
+  );
   const [downloadExcelBeforeReset, setDownloadExcelBeforeReset] = useState<boolean>(true);
   const [downloadJsonBeforeReset, setDownloadJsonBeforeReset] = useState<boolean>(true);
   const [nextMonthInput, setNextMonthInput] = useState<string>(() =>
@@ -155,9 +158,21 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   const expenseHeadsSectionRef = useRef<HTMLTableElement>(null);
 
   const archiveKeys = useMemo(
-    () => Object.keys(archives).sort((a, b) => b.localeCompare(a)),
+    () =>
+      Object.keys(archives).sort((a, b) => {
+        const atA = archives[a]?.archivedAt || a;
+        const atB = archives[b]?.archivedAt || b;
+        return atB.localeCompare(atA);
+      }),
     [archives]
   );
+
+  const getArchiveDisplayLabel = (key: string, arch?: MonthlyArchive): string => {
+    const mk = arch?.monthKey || key.slice(0, 7);
+    const base = formatBengaliMonth(mk);
+    const isResetBackup = arch?.backupType === 'current_reset' || key.includes('__reset_');
+    return isResetBackup ? `${base} (রিসেট ব্যাকআপ)` : `${base} (${mk})`;
+  };
 
   const isViewingArchive = selectedMonthKey !== 'ACTIVE' && Boolean(archives[selectedMonthKey]);
   const isExportingCapture = exportingPdf || capturingPage !== null;
@@ -340,6 +355,18 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     void handleDownloadPdf();
   };
 
+  const openCurrentMonthResetModal = () => {
+    setResetModalMode('reset_current');
+    setNextMonthInput(activeMonth.monthKey);
+    setShowResetModal(true);
+  };
+
+  const openStartNewMonthModal = () => {
+    setResetModalMode('start_new_month');
+    setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
+    setShowResetModal(true);
+  };
+
   const handleConfirmSystemReset = () => {
     if (downloadExcelBeforeReset) {
       exportMonthlyExcel(activeCalc, activeMonth, members, settings.messName);
@@ -347,9 +374,12 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     if (downloadJsonBeforeReset) {
       downloadArchiveJson(activeMonth, members, activeMonth.monthKey);
     }
-    const cleanNext = /^\d{4}-\d{2}$/.test(nextMonthInput)
-      ? nextMonthInput
-      : getNextMonthKey(activeMonth.monthKey);
+    const cleanNext =
+      resetModalMode === 'reset_current'
+        ? activeMonth.monthKey
+        : /^\d{4}-\d{2}$/.test(nextMonthInput)
+          ? nextMonthInput
+          : getNextMonthKey(activeMonth.monthKey);
     onResetAndArchiveMonth(cleanNext);
     setSelectedMonthKey('ACTIVE');
     setShowResetModal(false);
@@ -435,7 +465,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               </option>
               {archiveKeys.map((key) => (
                 <option key={key} value={key}>
-                  সংরক্ষিত ব্যাকআপ — {formatBengaliMonth(key)} ({key})
+                  সংরক্ষিত ব্যাকআপ — {getArchiveDisplayLabel(key, archives[key])}
                 </option>
               ))}
             </select>
@@ -485,14 +515,20 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
 
             <button
               type="button"
-              onClick={() => {
-                setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
-                setShowResetModal(true);
-              }}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              onClick={openCurrentMonthResetModal}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
             >
               <RefreshCw className="w-4 h-4" />
               বর্তমান মাস রিসেট করুন
+            </button>
+
+            <button
+              type="button"
+              onClick={openStartNewMonthModal}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <Archive className="w-4 h-4" />
+              নতুন মাস শুরু করুন ও ব্যাকআপ নিন
             </button>
           </div>
         </div>
@@ -2184,30 +2220,37 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   পূর্বের মাসের ব্যাকআপ ও আর্কাইভ ভল্ট (চ্যালেঞ্জ প্রুফ)
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                  প্রতি মাসে <strong>“বর্তমান মাস রিসেট করুন”</strong> করলে পূর্বের মাসের সম্পূর্ণ হিসাব (প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস, ফিক্সড বিল ও জমা) এখানে স্থায়ী ব্যাকআপ হিসেবে সংরক্ষিত হয় — পরবর্তীতে কেউ চ্যালেঞ্জ করলে সাথে সাথে দেখানো যাবে।
+                  <strong>“বর্তমান মাস রিসেট করুন”</strong> অথবা <strong>“নতুন মাস শুরু করুন ও ব্যাকআপ নিন”</strong> — যেকোনো বাটনে রিসেট করলেই পূর্বের সম্পূর্ণ হিসাব (প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস, ফিক্সড বিল ও জমা) এখানে স্থায়ী ব্যাকআপ হিসেবে সংরক্ষিত হয় — পরবর্তীতে কেউ চ্যালেঞ্জ করলে সাথে সাথে দেখানো যাবে।
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
-                setShowResetModal(true);
-              }}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
-            >
-              <RefreshCw className="w-4 h-4" />
-              বর্তমান মাস রিসেট করুন
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={openCurrentMonthResetModal}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              >
+                <RefreshCw className="w-4 h-4" />
+                বর্তমান মাস রিসেট করুন
+              </button>
+              <button
+                type="button"
+                onClick={openStartNewMonthModal}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              >
+                <Archive className="w-4 h-4" />
+                নতুন মাস শুরু করুন ও ব্যাকআপ নিন
+              </button>
+            </div>
           </div>
 
           {archiveKeys.length === 0 ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
               <div className="text-sm font-semibold text-slate-700">
-                এখনো কোনো পূর্বের মাসের ব্যাকআপ সংরক্ষিত হয়নি
+                এখনো কোনো ব্যাকআপ সংরক্ষিত হয়নি
               </div>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                “বর্তমান মাস রিসেট করুন” বাটনে ক্লিক করে নতুন মাস শুরু করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) সম্পূর্ণ হিসাব স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হয়ে যাবে।
+                “বর্তমান মাস রিসেট করুন” অথবা “নতুন মাস শুরু করুন ও ব্যাকআপ নিন” বাটনে ক্লিক করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) সম্পূর্ণ হিসাব স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হয়ে যাবে।
               </p>
             </div>
           ) : (
@@ -2217,7 +2260,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 const archCalc = calculateMonthlySummary(arch, arch.membersSnapshot);
                 const archDateStr = arch.archivedAt
                   ? formatBengaliDate(arch.archivedAt.slice(0, 10))
-                  : key;
+                  : arch.monthKey || key;
+                const archLabel = getArchiveDisplayLabel(key, arch);
+                const isResetBackup =
+                  arch.backupType === 'current_reset' || key.includes('__reset_');
 
                 return (
                   <div
@@ -2226,14 +2272,25 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   >
                     <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
                       <div>
-                        <h4 className="text-base font-bold text-slate-900">
-                          {formatBengaliMonth(key)} ({key})
-                        </h4>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h4 className="text-base font-bold text-slate-900">
+                            {archLabel}
+                          </h4>
+                          <span
+                            className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
+                              isResetBackup
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-teal-50 text-teal-800 border border-teal-200'
+                            }`}
+                          >
+                            {isResetBackup ? 'রিসেট ব্যাকআপ' : 'মাসিক আর্কাইভ'}
+                          </span>
+                        </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           ব্যাকআপ সংরক্ষিত: {archDateStr}
                         </p>
                       </div>
-                      <span className="text-xs font-semibold text-teal-800 font-mono-num">
+                      <span className="text-xs font-semibold text-teal-800 font-mono-num shrink-0">
                         মিল রেট ৳{toBnDigits(archCalc.mealRate.toFixed(2))}
                       </span>
                     </div>
@@ -2280,7 +2337,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             arch.membersSnapshot,
                             settings.messName
                           );
-                          onToast(`📥 ${formatBengaliMonth(key)} Excel ডাউনলোড হয়েছে!`, 'success');
+                          onToast(`📥 ${archLabel} Excel ডাউনলোড হয়েছে!`, 'success');
                         }}
                         className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                       >
@@ -2291,7 +2348,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                         type="button"
                         onClick={() => {
                           downloadArchiveJson(arch, arch.membersSnapshot, key);
-                          onToast(`💾 ${formatBengaliMonth(key)} JSON ব্যাকআপ ডাউনলোড হয়েছে!`, 'success');
+                          onToast(`💾 ${archLabel} JSON ব্যাকআপ ডাউনলোড হয়েছে!`, 'success');
                         }}
                         className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                       >
@@ -2301,7 +2358,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       <button
                         type="button"
                         onClick={() => setPendingDeleteArchiveKey(key)}
-                        title={`${formatBengaliMonth(key)} ব্যাকআপ ডিলিট করুন`}
+                        title={`${archLabel} ব্যাকআপ ডিলিট করুন`}
                         className="min-h-[40px] px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2337,18 +2394,31 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   id="summary-reset-modal-title"
                   className="text-lg font-bold text-slate-900"
                 >
-                  বর্তমান মাস রিসেট ও ব্যাকআপ
+                  {resetModalMode === 'reset_current'
+                    ? 'বর্তমান মাস রিসেট করুন'
+                    : 'নতুন মাস শুরু করুন ও ব্যাকআপ নিন'}
                 </h3>
                 <p className="text-xs text-slate-600 mt-1 leading-relaxed">
-                  নতুন মাস বেছে নিয়ে রিসেট করলে চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সম্পূর্ণ হিসাব{' '}
-                  <strong>ব্যাকআপ আর্কাইভ ভল্টে</strong> স্থায়ীভাবে জমা থাকবে এবং নিচের অপশন অনুযায়ী Excel ও JSON ব্যাকআপ ডাউনলোড হয়ে নতুন মাস শুরু হবে।
+                  {resetModalMode === 'reset_current' ? (
+                    <>
+                      বর্তমান মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সম্পূর্ণ হিসাব প্রথমে{' '}
+                      <strong>ব্যাকআপ আর্কাইভ ভল্টে</strong> স্থায়ীভাবে সংরক্ষিত হবে এবং নিচের অপশন অনুযায়ী Excel ও JSON ব্যাকআপ ডাউনলোড হয়ে বর্তমান মাসটি শূন্য থেকে নতুনভাবে শুরু হবে।
+                    </>
+                  ) : (
+                    <>
+                      চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সম্পূর্ণ হিসাব{' '}
+                      <strong>ব্যাকআপ আর্কাইভ ভল্টে</strong> স্থায়ীভাবে জমা থাকবে এবং নিচের অপশন অনুযায়ী Excel ও JSON ব্যাকআপ ডাউনলোড হয়ে নতুন মাস শুরু হবে।
+                    </>
+                  )}
                 </p>
               </div>
             </div>
 
             <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5 text-slate-700">
               <div className="flex justify-between">
-                <span>ব্যাকআপ হবে:</span>
+                <span>
+                  {resetModalMode === 'reset_current' ? 'রিসেট ও ব্যাকআপ হবে:' : 'ব্যাকআপ হবে:'}
+                </span>
                 <strong className="font-mono-num">
                   {formatBengaliMonth(activeMonth.monthKey)} ({activeMonth.monthKey})
                 </strong>
@@ -2374,70 +2444,76 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               </div>
             </div>
 
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                কোন মাস থেকে নতুন হিসাব শুরু করবেন?
-              </label>
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  aria-label="নতুন মাস নির্বাচন"
-                  value={nextMonthInput.split('-')[1] || '01'}
-                  onChange={(e) => {
-                    const yr = nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4);
-                    setNextMonthInput(`${yr}-${e.target.value}`);
-                  }}
-                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-                >
-                  {BN_MONTHS.map((mName, idx) => {
-                    const mm = String(idx + 1).padStart(2, '0');
-                    return (
-                      <option key={mm} value={mm}>
-                        {mName}
+            {resetModalMode === 'reset_current' ? (
+              <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 text-[11px] text-teal-900 leading-relaxed">
+                <strong>নিরাপদ ব্যাকআপ:</strong> বর্তমান মাস ({formatBengaliMonth(activeMonth.monthKey)}) রিসেট করার আগে এর সম্পূর্ণ ডেটা স্বয়ংক্রিয়ভাবে <strong>ব্যাকআপ ও আর্কাইভ ভল্টে</strong> সংরক্ষণ করা হবে।
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  কোন মাস থেকে নতুন হিসাব শুরু করবেন?
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <select
+                    aria-label="নতুন মাস নির্বাচন"
+                    value={nextMonthInput.split('-')[1] || '01'}
+                    onChange={(e) => {
+                      const yr = nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4);
+                      setNextMonthInput(`${yr}-${e.target.value}`);
+                    }}
+                    className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                  >
+                    {BN_MONTHS.map((mName, idx) => {
+                      const mm = String(idx + 1).padStart(2, '0');
+                      return (
+                        <option key={mm} value={mm}>
+                          {mName}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <select
+                    aria-label="নতুন বছর নির্বাচন"
+                    value={nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4)}
+                    onChange={(e) => {
+                      const mm = nextMonthInput.split('-')[1] || '01';
+                      setNextMonthInput(`${e.target.value}-${mm}`);
+                    }}
+                    className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                  >
+                    {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map((yr) => (
+                      <option key={yr} value={String(yr)}>
+                        {toBnDigits(yr)}
                       </option>
-                    );
-                  })}
-                </select>
-                <select
-                  aria-label="নতুন বছর নির্বাচন"
-                  value={nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4)}
-                  onChange={(e) => {
-                    const mm = nextMonthInput.split('-')[1] || '01';
-                    setNextMonthInput(`${e.target.value}-${mm}`);
-                  }}
-                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-                >
-                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map((yr) => (
-                    <option key={yr} value={String(yr)}>
-                      {toBnDigits(yr)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setNextMonthInput(getDhakaMonthKey())}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
-                >
-                  চলতি মাস ({formatBengaliMonth(getDhakaMonthKey())})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNextMonthInput(getNextMonthKey(activeMonth.monthKey))}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
-                >
-                  পরবর্তী মাস ({formatBengaliMonth(getNextMonthKey(activeMonth.monthKey))})
-                </button>
-              </div>
-              <div className="text-[11px] font-semibold text-teal-800">
-                নির্বাচিত শুরু মাস: {formatBengaliMonth(nextMonthInput)}
-              </div>
-              {nextMonthInput === activeMonth.monthKey && (
-                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
-                  <strong>সতর্কতা:</strong> আপনি বর্তমান মাসটিই ({formatBengaliMonth(activeMonth.monthKey)}) পুনরায় শূন্য থেকে শুরু করছেন। রিসেটের আগে নিচের Excel / JSON ফাইল ডাউনলোড করে ব্যাকআপ রাখুন — কারণ একই মাসের পুরনো ডেটা ক্লাউড থেকে মুছে নতুন হিসাব শুরু হবে।
+                    ))}
+                  </select>
                 </div>
-              )}
-            </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setNextMonthInput(getDhakaMonthKey())}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                  >
+                    চলতি মাস ({formatBengaliMonth(getDhakaMonthKey())})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNextMonthInput(getNextMonthKey(activeMonth.monthKey))}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                  >
+                    পরবর্তী মাস ({formatBengaliMonth(getNextMonthKey(activeMonth.monthKey))})
+                  </button>
+                </div>
+                <div className="text-[11px] font-semibold text-teal-800">
+                  নির্বাচিত শুরু মাস: {formatBengaliMonth(nextMonthInput)}
+                </div>
+                {nextMonthInput === activeMonth.monthKey && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 leading-relaxed">
+                    <strong>সতর্কতা:</strong> আপনি বর্তমান মাসটিই ({formatBengaliMonth(activeMonth.monthKey)}) নির্বাচন করেছেন। আর্কাইভ ভল্টে সংরক্ষণের জন্য পরবর্তী বা ভিন্ন একটি মাস নির্বাচন করুন।
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="space-y-2">
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-teal-50 border border-teal-200 cursor-pointer">
@@ -2478,7 +2554,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 onClick={handleConfirmSystemReset}
                 className="flex-[1.6] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition"
               >
-                ব্যাকআপ ও বর্তমান মাস রিসেট করুন
+                {resetModalMode === 'reset_current'
+                  ? 'ব্যাকআপ নিয়ে রিসেট করুন'
+                  : 'ব্যাকআপ নিন ও নতুন মাস শুরু করুন'}
               </button>
             </div>
           </div>
@@ -2509,8 +2587,14 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   সতর্কবার্তা: ব্যাকআপ স্থায়ীভাবে ডিলিট করবেন?
                 </h3>
                 <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-                  আপনি <strong>{formatBengaliMonth(pendingDeleteArchiveKey)}</strong> (
-                  {pendingDeleteArchiveKey}) এর সংরক্ষিত ব্যাকআপ ডিলিট করতে যাচ্ছেন।
+                  আপনি{' '}
+                  <strong>
+                    {getArchiveDisplayLabel(
+                      pendingDeleteArchiveKey,
+                      archives[pendingDeleteArchiveKey]
+                    )}
+                  </strong>{' '}
+                  এর সংরক্ষিত ব্যাকআপ ডিলিট করতে যাচ্ছেন।
                 </p>
               </div>
             </div>
@@ -2526,11 +2610,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               type="button"
               onClick={() => {
                 const arch = archives[pendingDeleteArchiveKey];
+                const lbl = getArchiveDisplayLabel(pendingDeleteArchiveKey, arch);
                 downloadArchiveJson(arch, arch.membersSnapshot, pendingDeleteArchiveKey);
-                onToast(
-                  `💾 ${formatBengaliMonth(pendingDeleteArchiveKey)} JSON ব্যাকআপ ডাউনলোড হয়েছে!`,
-                  'success'
-                );
+                onToast(`💾 ${lbl} JSON ব্যাকআপ ডাউনলোড হয়েছে!`, 'success');
               }}
               className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
             >

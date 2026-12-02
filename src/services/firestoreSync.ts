@@ -469,7 +469,15 @@ export function subscribeToMessData(
   let allExpenseHeads: ExpenseHeadDocRow[] = [];
   let allUpdateLogs: UpdateLogDocRow[] = [];
   let allNotifications: ManagerNotification[] = [];
-  let archiveMetaMap: Record<string, { monthKey: string; archivedAt: string }> = {};
+  let archiveMetaMap: Record<
+    string,
+    {
+      monthKey: string;
+      archivedAt: string;
+      backupType?: 'month_close' | 'current_reset';
+      snapshot?: MonthlyArchive | null;
+    }
+  > = {};
 
   const emitState = () => {
     const activeMonthKey = workspaceSettings.activeMonthKey || fallback.activeMonth.monthKey;
@@ -529,10 +537,25 @@ export function subscribeToMessData(
 
     const archives: Record<string, MonthlyArchive> = {};
     for (const [archKey, meta] of Object.entries(archiveMetaMap)) {
+      if (meta.snapshot) {
+        archives[archKey] = {
+          ...meta.snapshot,
+          monthKey: meta.snapshot.monthKey || meta.monthKey,
+          archivedAt: meta.archivedAt || meta.snapshot.archivedAt,
+          backupType: meta.backupType || meta.snapshot.backupType,
+          membersSnapshot:
+            Array.isArray(meta.snapshot.membersSnapshot) &&
+            meta.snapshot.membersSnapshot.length > 0
+              ? meta.snapshot.membersSnapshot
+              : mergedMembers.map((m) => ({ ...m })),
+        };
+        continue;
+      }
       if (archKey === activeMonthKey) continue;
       archives[archKey] = {
-        ...buildMonthData(archKey),
+        ...buildMonthData(meta.monthKey || archKey),
         archivedAt: meta.archivedAt,
+        backupType: meta.backupType,
         membersSnapshot: mergedMembers.map((m) => ({ ...m })),
       };
     }
@@ -894,13 +917,38 @@ export function subscribeToMessData(
           where('messId', '==', MESS_ID)
         ),
         (snap) => {
-          const map: Record<string, { monthKey: string; archivedAt: string }> = {};
+          const map: Record<
+            string,
+            {
+              monthKey: string;
+              archivedAt: string;
+              backupType?: 'month_close' | 'current_reset';
+              snapshot?: MonthlyArchive | null;
+            }
+          > = {};
           snap.docs.forEach((docSnap) => {
             const d = docSnap.data();
-            const mk = String(d.monthKey || docSnap.id);
-            map[mk] = {
+            const mk = String(d.monthKey || docSnap.id.slice(0, 7));
+            let parsedSnapshot: MonthlyArchive | null = null;
+            if (typeof d.snapshotJson === 'string' && d.snapshotJson.length > 0) {
+              try {
+                const raw = JSON.parse(d.snapshotJson) as MonthlyArchive;
+                if (raw && typeof raw === 'object') {
+                  parsedSnapshot = raw;
+                }
+              } catch {
+                parsedSnapshot = null;
+              }
+            }
+            const bType =
+              d.backupType === 'current_reset' || d.backupType === 'month_close'
+                ? d.backupType
+                : undefined;
+            map[docSnap.id] = {
               monthKey: mk,
               archivedAt: tsToIso(d.archivedAt),
+              backupType: bType,
+              snapshot: parsedSnapshot,
             };
           });
           archiveMetaMap = map;
@@ -1404,15 +1452,25 @@ export async function archiveAndResetMonthInCloud(params: {
   archivedByUid: string;
   oldMonthKey: string;
   nextMonthKey: string;
+  archiveId: string;
+  archiveSnapshot: MonthlyArchive;
   settings: AppSettings;
   expenseTemplates: DefaultExpenseTemplate[];
 }): Promise<void> {
-  const path = `messes/${MESS_ID}/archives/${params.oldMonthKey}`;
+  const isSameMonthReset = params.oldMonthKey === params.nextMonthKey;
+  let targetArchiveId = safeDocId(params.archiveId || params.oldMonthKey);
+  const path = `messes/${MESS_ID}/archives/${targetArchiveId}`;
   try {
-    const isSameMonthReset = params.oldMonthKey === params.nextMonthKey;
+    // Ensure archive doc ID does not collide with an existing immutable archive doc
+    const existingArch = await getDoc(
+      doc(db, 'messes', MESS_ID, 'archives', targetArchiveId)
+    );
+    if (existingArch.exists()) {
+      targetArchiveId = safeDocId(`${params.oldMonthKey}__reset_${Date.now()}`);
+    }
 
     if (isSameMonthReset) {
-      // Clear current month's subcollection records so same-month reset starts fresh from zero
+      // Clear current month's active subcollection records so same-month reset starts fresh from zero
       const refsToDelete: ReturnType<typeof doc>[] = [];
       const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
       for (const colName of cols) {
@@ -1437,26 +1495,22 @@ export async function archiveAndResetMonthInCloud(params: {
       }
     }
 
-    let archiveExists = false;
-    if (!isSameMonthReset) {
-      const existingArch = await getDoc(
-        doc(db, 'messes', MESS_ID, 'archives', params.oldMonthKey)
-      );
-      archiveExists = existingArch.exists();
-    }
-
     const batch = writeBatch(db);
 
-    // 1. Mark old month as archived (skip if already archived or resetting same month)
-    if (!isSameMonthReset && !archiveExists) {
-      batch.set(doc(db, 'messes', MESS_ID, 'archives', params.oldMonthKey), {
-        messId: MESS_ID,
-        ownerId: params.ownerId,
-        monthKey: params.oldMonthKey,
-        archivedAt: serverTimestamp(),
-        archivedByUid: params.archivedByUid,
-      });
+    // 1. Always save a permanent backup snapshot into archives/{targetArchiveId}
+    const serializedSnapshot = JSON.stringify(params.archiveSnapshot);
+    const archivePayload: Record<string, unknown> = {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      monthKey: params.oldMonthKey,
+      archivedAt: serverTimestamp(),
+      archivedByUid: params.archivedByUid,
+      backupType: isSameMonthReset ? 'current_reset' : 'month_close',
+    };
+    if (serializedSnapshot.length <= 880000) {
+      archivePayload.snapshotJson = serializedSnapshot;
     }
+    batch.set(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
 
     // 2. Point workspace activeMonthKey to nextMonthKey
     batch.set(doc(db, 'messes', MESS_ID), {
@@ -1506,27 +1560,35 @@ export async function archiveAndResetMonthInCloud(params: {
 }
 
 export async function deleteArchiveFromCloud(
-  monthKey: string
+  archiveKey: string
 ): Promise<void> {
-  const path = `messes/${MESS_ID}/archives/${monthKey}`;
+  const path = `messes/${MESS_ID}/archives/${archiveKey}`;
   try {
     const refsToDelete: ReturnType<typeof doc>[] = [
-      doc(db, 'messes', MESS_ID, 'archives', monthKey),
+      doc(db, 'messes', MESS_ID, 'archives', archiveKey),
     ];
 
-    const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
-    for (const colName of cols) {
-      const snap = await getDocs(
-        query(
-          collection(db, 'messes', MESS_ID, colName),
-          where('messId', '==', MESS_ID)
-        )
-      );
-      snap.docs.forEach((d) => {
-        if (d.data().monthKey === monthKey) {
-          refsToDelete.push(d.ref);
+    // Only clean up legacy subcollection docs if archiveKey is a pure YYYY-MM month key
+    // AND is NOT the currently active month (snapshot reset backups never touch active docs)
+    if (/^\d{4}-\d{2}$/.test(archiveKey)) {
+      const wsSnap = await getDoc(doc(db, 'messes', MESS_ID));
+      const activeKey = wsSnap.exists() ? String(wsSnap.data().activeMonthKey || '') : '';
+      if (archiveKey !== activeKey) {
+        const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
+        for (const colName of cols) {
+          const snap = await getDocs(
+            query(
+              collection(db, 'messes', MESS_ID, colName),
+              where('messId', '==', MESS_ID)
+            )
+          );
+          snap.docs.forEach((d) => {
+            if (d.data().monthKey === archiveKey) {
+              refsToDelete.push(d.ref);
+            }
+          });
         }
-      });
+      }
     }
 
     const CHUNK = 380;
