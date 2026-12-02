@@ -1,0 +1,1368 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import html2canvas from 'html2canvas';
+import {
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Clock,
+  Copy,
+  Download,
+  Link2,
+  Loader2,
+  Mail,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  Save,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { AppSettings, DailyMealEntry, DepositEntry, MealUpdateLog, Member } from '../types';
+import { calculateDailySummary } from '../utils/calculations';
+import {
+  checkIsLateEntry,
+  formatBengaliDate,
+  formatMealNum,
+  formatTaka,
+  formatTime12Bn,
+  getDhakaClockDisplay,
+  getDhakaDateString,
+  parseBnOrEnNumber,
+  sanitizeBnNumberInput,
+  shiftDateString,
+  toBnDigits,
+} from '../utils/dateAndFormat';
+import {
+  buildDailyReportText,
+  buildMailtoUrl,
+  buildWhatsAppShareUrl,
+  copyTextToClipboard,
+  formatUpdateLogSentence,
+  getBorderPortalUrl,
+} from '../utils/exports';
+
+interface MealEntryTabProps {
+  selectedDate: string;
+  onChangeDate: (date: string) => void;
+  members: Member[];
+  mealsByDate: Record<string, Record<string, DailyMealEntry>>;
+  updateLogsByDate: Record<string, MealUpdateLog[]>;
+  deposits: DepositEntry[];
+  settings: AppSettings;
+  scrollToReportToken?: number;
+  onSaveMealAndDeposit: (payload: {
+    date: string;
+    memberId: string;
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+    depositAmount: number | null;
+    depositNote?: string;
+  }) => {
+    saved: boolean;
+    shouldOfferEmail: boolean;
+    updateLog?: MealUpdateLog;
+  };
+  onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+const QUICK_VALUES = [0, 0.5, 1, 2];
+
+export const MealEntryTab: React.FC<MealEntryTabProps> = ({
+  selectedDate,
+  onChangeDate,
+  members,
+  mealsByDate,
+  updateLogsByDate,
+  deposits,
+  settings,
+  scrollToReportToken = 0,
+  onSaveMealAndDeposit,
+  onToast,
+}) => {
+  const reportSectionRef = useRef<HTMLElement>(null);
+  const reportCardRef = useRef<HTMLDivElement>(null);
+
+  const activeMembers = useMemo(
+    () => [...members].filter((m) => m.enabled).sort((a, b) => a.order - b.order),
+    [members]
+  );
+
+  // Popup Modal state for Meal Entry
+  const [isEntryModalOpen, setIsEntryModalOpen] = useState<boolean>(false);
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(
+    () => activeMembers[0]?.id || ''
+  );
+  const [morningInput, setMorningInput] = useState<string>('');
+  const [noonInput, setNoonInput] = useState<string>('');
+  const [nightInput, setNightInput] = useState<string>('');
+  const [depositInput, setDepositInput] = useState<string>('');
+  const [nowClock, setNowClock] = useState<string>(() => getDhakaClockDisplay());
+  const [borderLinkCopied, setBorderLinkCopied] = useState<boolean>(false);
+  const [lastEmailAlert, setLastEmailAlert] = useState<{
+    subject: string;
+    body: string;
+    summaryText: string;
+  } | null>(null);
+
+  // Report Card & Share State
+  const [downloading, setDownloading] = useState(false);
+  const [sharingWhatsApp, setSharingWhatsApp] = useState(false);
+  const [sendingEmailPng, setSendingEmailPng] = useState(false);
+  const [waFallbackReady, setWaFallbackReady] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
+  const [showTextPreview, setShowTextPreview] = useState(false);
+
+  const todayDhaka = getDhakaDateString();
+  const dayMeals = mealsByDate[selectedDate] || {};
+  const dayLogs = updateLogsByDate[selectedDate] || [];
+  const hasUpdates = dayLogs.length > 0;
+  // Single smart report mode: automatically displays Update Report banner when updates/late entries exist
+  const isUpdateMode = hasUpdates;
+
+  useEffect(() => {
+    if (scrollToReportToken > 0) {
+      reportSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [scrollToReportToken]);
+
+  // Close modal with Escape key
+  useEffect(() => {
+    if (!isEntryModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsEntryModalOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isEntryModalOpen]);
+
+  // Keep selectedMemberId valid if member list changes
+  useEffect(() => {
+    if (activeMembers.length > 0 && !activeMembers.some((m) => m.id === selectedMemberId)) {
+      setSelectedMemberId(activeMembers[0].id);
+    }
+  }, [activeMembers, selectedMemberId]);
+
+  // Live Asia/Dhaka clock every 30s
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowClock(getDhakaClockDisplay());
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const dailySummary = useMemo(
+    () => calculateDailySummary(members, dayMeals),
+    [members, dayMeals]
+  );
+
+  const existingEntry = selectedMemberId ? dayMeals[selectedMemberId] : undefined;
+
+  // Deposits on selectedDate mapped by memberId
+  const depositsOnDate = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const d of deposits) {
+      if (d.date === selectedDate) {
+        map[d.memberId] = (map[d.memberId] || 0) + d.amount;
+      }
+    }
+    return map;
+  }, [deposits, selectedDate]);
+
+  const totalDepositOnDate = useMemo(
+    () => Object.values(depositsOnDate).reduce((sum, amt) => sum + amt, 0),
+    [depositsOnDate]
+  );
+
+  // Check deadline status for today
+  const lateStatus = useMemo(
+    () =>
+      checkIsLateEntry(selectedDate, settings.cutoffTimes, settings.morningDeadline, {
+        morning: true,
+        noon: true,
+        night: true,
+      }),
+    [selectedDate, settings.cutoffTimes, settings.morningDeadline, nowClock]
+  );
+
+  const reportText = useMemo(
+    () => buildDailyReportText(selectedDate, dailySummary, dayLogs, settings, isUpdateMode),
+    [selectedDate, dailySummary, dayLogs, settings, isUpdateMode]
+  );
+
+  const whatsappUrl = useMemo(() => buildWhatsAppShareUrl(reportText), [reportText]);
+  const directManagerWaUrl = useMemo(
+    () =>
+      settings.managerWhatsApp.trim()
+        ? buildWhatsAppShareUrl(reportText, settings.managerWhatsApp)
+        : null,
+    [reportText, settings.managerWhatsApp]
+  );
+
+  const emailSubject = isUpdateMode
+    ? `🔄 আপডেট রিপোর্ট (${formatBengaliDate(selectedDate)}) — ${settings.messName}`
+    : `🍽️ দৈনিক মিল রিপোর্ট (${formatBengaliDate(selectedDate)}) — ${settings.messName}`;
+
+  const mailtoUrl = useMemo(
+    () => buildMailtoUrl(settings.managerEmails, emailSubject, reportText),
+    [settings.managerEmails, emailSubject, reportText]
+  );
+
+  const handleCopyBorderLink = async () => {
+    const url = getBorderPortalUrl();
+    const ok = await copyTextToClipboard(url);
+    if (ok) {
+      setBorderLinkCopied(true);
+      onToast('🔗 বর্ডার এন্ট্রি লিংক কপি হয়েছে!', 'success');
+      window.setTimeout(() => setBorderLinkCopied(false), 2200);
+    } else {
+      onToast('লিংক কপি করা যায়নি। সেটিংস থেকে ম্যানুয়ালি কপি করুন।', 'error');
+    }
+  };
+
+  const parseOptionalMeal = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (trimmed === '') return null;
+    const num = parseBnOrEnNumber(trimmed);
+    if (Number.isNaN(num) || num < 0) return null;
+    return Math.round(num * 100) / 100;
+  };
+
+  const handleClearFields = () => {
+    setMorningInput('');
+    setNoonInput('');
+    setNightInput('');
+    setDepositInput('');
+  };
+
+  const handleOpenEntryModal = (memberId?: string) => {
+    if (memberId) {
+      setSelectedMemberId(memberId);
+    }
+    handleClearFields();
+    setIsEntryModalOpen(true);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMemberId) return;
+
+    const mVal = parseOptionalMeal(morningInput);
+    const nVal = parseOptionalMeal(noonInput);
+    const niVal = parseOptionalMeal(nightInput);
+    const depVal = parseOptionalMeal(depositInput);
+
+    if (mVal === null && nVal === null && niVal === null && (depVal === null || depVal <= 0)) {
+      return;
+    }
+
+    const result = onSaveMealAndDeposit({
+      date: selectedDate,
+      memberId: selectedMemberId,
+      morning: mVal,
+      noon: nVal,
+      night: niVal,
+      depositAmount: depVal && depVal > 0 ? depVal : null,
+      depositNote: 'হোম পেজ থেকে দৈনিক জমা',
+    });
+
+    if (result.saved) {
+      handleClearFields();
+      setIsEntryModalOpen(false);
+      if (result.shouldOfferEmail && result.updateLog) {
+        const sentence = formatUpdateLogSentence(result.updateLog);
+        const subject = `🔄 মিল আপডেট অ্যালার্ট (${formatBengaliDate(selectedDate)}) — ${settings.messName}`;
+        const waLine = settings.managerWhatsApp.trim()
+          ? `\n• ম্যানেজার WhatsApp: ${settings.managerWhatsApp.trim()}`
+          : '';
+        const body = `সম্মানিত ম্যানেজার,\n\nসময়সীমা পার হওয়ার পর নিচের মিল এন্ট্রি/আপডেট সম্পন্ন হয়েছে:\n\n• ${sentence}\n• তারিখ: ${formatBengaliDate(
+          selectedDate
+        )}${waLine}\n\n(সংযুক্ত PNG রিপোর্ট ছবিটি দেখুন)\n\n— ${settings.messName}`;
+        setLastEmailAlert({
+          subject,
+          body,
+          summaryText: sentence,
+        });
+      }
+    }
+  };
+
+  const captureReportCanvas = useCallback(async (): Promise<{
+    blob: Blob;
+    dataUrl: string;
+    fileName: string;
+  } | null> => {
+    if (!reportCardRef.current) return null;
+    const canvas = await html2canvas(reportCardRef.current, {
+      scale: 2.5,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+    });
+    const fileName = `${isUpdateMode ? 'update-meal-report' : 'daily-meal-report'}-${selectedDate}.png`;
+    const dataUrl = canvas.toDataURL('image/png', 1.0);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png', 1.0)
+    );
+    if (!blob) return null;
+    return { blob, dataUrl, fileName };
+  }, [isUpdateMode, selectedDate]);
+
+  const triggerPngDownload = (dataUrl: string, fileName: string) => {
+    const link = document.createElement('a');
+    link.download = fileName;
+    link.href = dataUrl;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const triggerMailtoHref = (href: string) => {
+    const link = document.createElement('a');
+    link.href = href;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const copyBlobToClipboard = async (blob: Blob): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && 'ClipboardItem' in window) {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  };
+
+  const handleDownloadImage = useCallback(async () => {
+    setDownloading(true);
+    try {
+      const captured = await captureReportCanvas();
+      if (!captured) return;
+      triggerPngDownload(captured.dataUrl, captured.fileName);
+      onToast('🖼️ রিপোর্ট কার্ড PNG ইমেজ ডাউনলোড হয়েছে!', 'success');
+    } catch (err) {
+      console.error('html2canvas capture failed:', err);
+      onToast('ইমেজ তৈরি করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setDownloading(false);
+    }
+  }, [captureReportCanvas, onToast]);
+
+  const handleShareWhatsAppPng = async () => {
+    setSharingWhatsApp(true);
+    setWaFallbackReady(false);
+    try {
+      const captured = await captureReportCanvas();
+      if (!captured) return;
+
+      const pngFile = new File([captured.blob], captured.fileName, { type: 'image/png' });
+
+      // 1. Mobile & supported browsers: Native Web Share API with PNG image file attached
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+      if (typeof nav.share === 'function' && nav.canShare?.({ files: [pngFile] })) {
+        try {
+          await nav.share({
+            files: [pngFile],
+            title: emailSubject,
+            text: `${isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট'} — ${formatBengaliDate(
+              selectedDate
+            )}`,
+          });
+          onToast('📲 PNG ইমেজ শেয়ার সম্পন্ন হয়েছে!', 'success');
+          return;
+        } catch (shareErr) {
+          if (shareErr instanceof DOMException && shareErr.name === 'AbortError') {
+            return;
+          }
+        }
+      }
+
+      // 2. Desktop / iframe fallback: copy PNG image to clipboard AND download PNG cleanly
+      const copiedImageToClipboard = await copyBlobToClipboard(captured.blob);
+      triggerPngDownload(captured.dataUrl, captured.fileName);
+      setWaFallbackReady(true);
+
+      if (copiedImageToClipboard) {
+        onToast(
+          '🖼️ PNG ইমেজ কপি ও ডাউনলোড হয়েছে! WhatsApp-এ গিয়ে Paste (Ctrl+V) করে পাঠান।',
+          'success'
+        );
+      } else {
+        onToast(
+          '🖼️ PNG ইমেজ ডাউনলোড হয়েছে! এখন WhatsApp খুলে ছবিটি অ্যাটাচ করে পাঠান।',
+          'info'
+        );
+      }
+    } catch (err) {
+      console.error('WhatsApp PNG share failed:', err);
+      onToast('PNG ইমেজ শেয়ার করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setSharingWhatsApp(false);
+    }
+  };
+
+  const handleSendEmailWithPng = async (customMailto?: string) => {
+    setSendingEmailPng(true);
+    try {
+      const captured = await captureReportCanvas();
+      if (captured) {
+        const copiedImg = await copyBlobToClipboard(captured.blob);
+        triggerPngDownload(captured.dataUrl, captured.fileName);
+        onToast(
+          copiedImg
+            ? '📧 PNG ইমেজ কপি ও ডাউনলোড হয়েছে এবং Gmail ওপেন হচ্ছে — ছবিটি Paste/Attach করে পাঠান!'
+            : '📧 PNG ইমেজ ডাউনলোড হয়েছে এবং Gmail ওপেন হচ্ছে — ছবিটি Attach করে পাঠান!',
+          'success'
+        );
+      }
+      triggerMailtoHref(customMailto || mailtoUrl);
+    } catch (err) {
+      console.error('Email PNG dispatch failed:', err);
+      triggerMailtoHref(customMailto || mailtoUrl);
+    } finally {
+      setSendingEmailPng(false);
+    }
+  };
+
+  const handleCopyText = async () => {
+    const ok = await copyTextToClipboard(reportText);
+    if (ok) {
+      setCopiedText(true);
+      onToast('📋 রিপোর্ট টেক্সট কপি হয়েছে! এখন WhatsApp-এ পেস্ট করতে পারবেন।', 'success');
+      window.setTimeout(() => setCopiedText(false), 2000);
+    } else {
+      onToast('টেক্সট কপি করা যায়নি।', 'error');
+    }
+  };
+
+  const hasAnyInput =
+    morningInput.trim() !== '' ||
+    noonInput.trim() !== '' ||
+    nightInput.trim() !== '' ||
+    (depositInput.trim() !== '' && parseBnOrEnNumber(depositInput) > 0);
+
+  const latestLogsToShow = dayLogs.slice(-5).reverse();
+
+  return (
+    <div className="space-y-5">
+      {/* Top Context & Action Bar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500">
+            <span className="inline-flex items-center gap-1.5 text-teal-700 font-semibold">
+              <Clock className="w-3.5 h-3.5" />
+              ঢাকা সময়: {nowClock}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')}</span>
+            <span aria-hidden="true">·</span>
+            <span>
+              এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
+              {toBnDigits(dailySummary.activeMemberCount)} জন
+            </span>
+            {totalDepositOnDate > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-teal-700 font-semibold">
+                  আজকের জমা: {formatTaka(totalDepositOnDate)}
+                </span>
+              </>
+            )}
+          </div>
+          <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+            {formatBengaliDate(selectedDate)}
+          </h2>
+          {selectedDate === todayDhaka && lateStatus.isLate && (
+            <p className="text-xs sm:text-sm text-amber-700 font-medium">
+              ⏰ নির্ধারিত সময় ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) অতিক্রম করেছে — এখন এন্ট্রি বা পরিবর্তন করলে লেট এন্ট্রি হিসেবে আপডেট রিপোর্টে যুক্ত হবে।
+            </p>
+          )}
+        </div>
+
+        {/* Right Controls: মিল এন্ট্রি (Popup Trigger) BEFORE বর্ডার লিংক কপি + Date Picker */}
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-center">
+          <button
+            type="button"
+            onClick={() => handleOpenEntryModal()}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 shadow-xs"
+          >
+            <Plus className="w-4 h-4" />
+            <span>মিল এন্ট্রি</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCopyBorderLink}
+            className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
+              borderLinkCopied
+                ? 'bg-emerald-600 border-emerald-600 text-white'
+                : 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
+            }`}
+          >
+            {borderLinkCopied ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+            <span>{borderLinkCopied ? 'লিংক কপি হয়েছে' : 'বর্ডার লিংক কপি'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onChangeDate(shiftDateString(selectedDate, -1))}
+            aria-label="পূর্বের দিন"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <div className="relative">
+            <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="date"
+              value={selectedDate}
+              onChange={(e) => e.target.value && onChangeDate(e.target.value)}
+              aria-label="তারিখ নির্বাচন"
+              className="min-h-[42px] pl-9 pr-3 rounded-xl border border-slate-200 bg-white text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 tabular-nums"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onChangeDate(shiftDateString(selectedDate, 1))}
+            aria-label="পরের দিন"
+            className="min-h-[42px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 active:scale-95 transition"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+
+          {selectedDate !== todayDhaka && (
+            <button
+              type="button"
+              onClick={() => onChangeDate(todayDhaka)}
+              className="min-h-[42px] px-3 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 whitespace-nowrap shrink-0 transition"
+            >
+              আজ
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Post-Cutoff Late Update Email Alert Banner */}
+      {lastEmailAlert && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs font-bold text-rose-800">
+              সময়সীমা পার হওয়ার পর আপডেট শনাক্ত হয়েছে
+            </div>
+            <p className="text-xs text-rose-700 leading-relaxed">{lastEmailAlert.summaryText}</p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                handleSendEmailWithPng(
+                  buildMailtoUrl(
+                    settings.managerEmails,
+                    lastEmailAlert.subject,
+                    lastEmailAlert.body
+                  )
+                )
+              }
+              className="min-h-[38px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              ম্যানেজারকে Gmail-এ PNG পাঠান
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastEmailAlert(null)}
+              aria-label="বন্ধ করুন"
+              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-rose-700 hover:bg-rose-100 transition"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Single-Page Layout: Live Daily Report Card (Left) + Share & PNG Dispatch Actions (Right) */}
+      <section ref={reportSectionRef} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* LEFT COLUMN: Single Live Interactive Daily Report Card */}
+        <div className="lg:col-span-7 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
+              লাইভ দৈনিক মিল রিপোর্ট
+              {hasUpdates && (
+                <span className="ml-2 text-xs font-semibold text-rose-700">
+                  · {toBnDigits(dayLogs.length)} টি আপডেট
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-slate-500">
+              সদস্যের নামের উপর ক্লিক করে মিল আপডেট করুন
+            </p>
+          </div>
+
+          {/* Shareable Report Graphic (Explicit hex/rgb inline styles for html2canvas safety) */}
+          <div className="flex justify-center">
+            <div
+              ref={reportCardRef}
+              style={{
+                width: '100%',
+                backgroundColor: '#ffffff',
+                borderRadius: '18px',
+                border: '1px solid #e2e8f0',
+                overflow: 'hidden',
+                color: '#0f172a',
+                fontFamily: "'Hind Siliguri', sans-serif",
+              }}
+            >
+              {/* Header Banner: Blue (#1a73e8) or Red (#d93025) */}
+              <div
+                style={{
+                  backgroundColor: isUpdateMode ? '#d93025' : '#1a73e8',
+                  color: '#ffffff',
+                  padding: '18px 20px',
+                }}
+              >
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '21px', fontWeight: 700, lineHeight: 1.25 }}>
+                      {isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট'}
+                    </div>
+                    <div style={{ fontSize: '13px', opacity: 0.92, marginTop: '3px' }}>
+                      {settings.messName}
+                    </div>
+                  </div>
+                  <div style={{ textAlign: 'right' }}>
+                    <div style={{ fontSize: '14.5px', fontWeight: 600 }}>
+                      {formatBengaliDate(selectedDate)}
+                    </div>
+                    <div style={{ fontSize: '12px', opacity: 0.88, marginTop: '2px' }}>
+                      এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
+                      {toBnDigits(dailySummary.activeMemberCount)} জন
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Body */}
+              <div style={{ padding: '16px 18px 18px 18px', backgroundColor: '#ffffff' }}>
+                {/* Highlighted Update / Late Entry Alert Box (only in Update Mode) */}
+                {isUpdateMode && (
+                  <div
+                    style={{
+                      backgroundColor: '#fef2f2',
+                      border: '1px solid #fecaca',
+                      borderRadius: '12px',
+                      padding: '11px 14px',
+                      marginBottom: '15px',
+                      color: '#991b1b',
+                    }}
+                  >
+                    <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '5px' }}>
+                      ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
+                    </div>
+                    {latestLogsToShow.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        {latestLogsToShow.map((log) => (
+                          <div key={log.id} style={{ fontSize: '13px', lineHeight: 1.45 }}>
+                            • {formatUpdateLogSentence(log)}
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: '13px', color: '#b91c1c' }}>
+                        এই তারিখে কোনো লেট এন্ট্রি বা মিল পরিবর্তনের লগ পাওয়া যায়নি।
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* 4 Summary Stat Boxes */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: '9px',
+                    marginBottom: '15px',
+                  }}
+                >
+                  <div
+                    style={{
+                      backgroundColor: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: '12px',
+                      padding: '9px 6px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#92400e' }}>সকাল</div>
+                    <div
+                      style={{
+                        fontSize: '21px',
+                        fontWeight: 700,
+                        color: '#b45309',
+                        marginTop: '2px',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {formatMealNum(dailySummary.totalMorning)}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      backgroundColor: '#ecfdf5',
+                      border: '1px solid #a7f3d0',
+                      borderRadius: '12px',
+                      padding: '9px 6px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#065f46' }}>দুপুর</div>
+                    <div
+                      style={{
+                        fontSize: '21px',
+                        fontWeight: 700,
+                        color: '#047857',
+                        marginTop: '2px',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {formatMealNum(dailySummary.totalNoon)}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      backgroundColor: '#eef2ff',
+                      border: '1px solid #c7d2fe',
+                      borderRadius: '12px',
+                      padding: '9px 6px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: '12px', fontWeight: 600, color: '#3730a3' }}>রাত</div>
+                    <div
+                      style={{
+                        fontSize: '21px',
+                        fontWeight: 700,
+                        color: '#4338ca',
+                        marginTop: '2px',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {formatMealNum(dailySummary.totalNight)}
+                    </div>
+                  </div>
+
+                  <div
+                    style={{
+                      backgroundColor: isUpdateMode ? '#fef2f2' : '#eff6ff',
+                      border: isUpdateMode ? '1px solid #fca5a5' : '1px solid #bfdbfe',
+                      borderRadius: '12px',
+                      padding: '9px 6px',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div
+                      style={{
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: isUpdateMode ? '#991b1b' : '#1e40af',
+                      }}
+                    >
+                      সর্বমোট
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '21px',
+                        fontWeight: 700,
+                        color: isUpdateMode ? '#d93025' : '#1a73e8',
+                        marginTop: '2px',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {formatMealNum(dailySummary.grandTotal)}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Detailed Member Striped Table (Clicking a row opens Meal Entry Popup for that member) */}
+                <div
+                  style={{
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'collapse',
+                      fontSize: '13.5px',
+                    }}
+                  >
+                    <thead>
+                      <tr
+                        style={{
+                          backgroundColor: '#f1f5f9',
+                          color: '#334155',
+                          borderBottom: '1px solid #cbd5e1',
+                        }}
+                      >
+                        <th
+                          style={{
+                            textAlign: 'left',
+                            padding: '10px 12px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          মেম্বারের নাম
+                        </th>
+                        <th style={{ textAlign: 'center', padding: '10px 8px', fontWeight: 700 }}>
+                          সকাল
+                        </th>
+                        <th style={{ textAlign: 'center', padding: '10px 8px', fontWeight: 700 }}>
+                          দুপুর
+                        </th>
+                        <th style={{ textAlign: 'center', padding: '10px 8px', fontWeight: 700 }}>
+                          রাত
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {dailySummary.rows.map((row, index) => (
+                        <tr
+                          key={row.member.id}
+                          onClick={() => handleOpenEntryModal(row.member.id)}
+                          title="মিল আপডেট করতে ক্লিক করুন"
+                          style={{
+                            backgroundColor: index % 2 === 0 ? '#ffffff' : '#f8fafc',
+                            borderBottom:
+                              index < dailySummary.rows.length - 1
+                                ? '1px solid #e2e8f0'
+                                : 'none',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          <td
+                            style={{
+                              padding: '9px 12px',
+                              fontWeight: 500,
+                              color: '#0f172a',
+                            }}
+                          >
+                            {row.member.name}
+                            {row.isLate ? (
+                              <span
+                                style={{
+                                  marginLeft: '6px',
+                                  fontSize: '11px',
+                                  color: '#b45309',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                (⏰ লেট)
+                              </span>
+                            ) : null}
+                          </td>
+                          <td
+                            style={{
+                              textAlign: 'center',
+                              padding: '9px 8px',
+                              color: row.morning !== null ? '#0f172a' : '#94a3b8',
+                              fontWeight: row.morning !== null ? 600 : 400,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {formatMealNum(row.morning)}
+                          </td>
+                          <td
+                            style={{
+                              textAlign: 'center',
+                              padding: '9px 8px',
+                              color: row.noon !== null ? '#0f172a' : '#94a3b8',
+                              fontWeight: row.noon !== null ? 600 : 400,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {formatMealNum(row.noon)}
+                          </td>
+                          <td
+                            style={{
+                              textAlign: 'center',
+                              padding: '9px 8px',
+                              color: row.night !== null ? '#0f172a' : '#94a3b8',
+                              fontWeight: row.night !== null ? 600 : 400,
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {formatMealNum(row.night)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr
+                        style={{
+                          backgroundColor: '#f1f5f9',
+                          borderTop: '2px solid #cbd5e1',
+                          fontWeight: 700,
+                          color: '#0f172a',
+                        }}
+                      >
+                        <td style={{ padding: '10px 12px' }}>সর্বমোট মিল</td>
+                        <td
+                          style={{
+                            textAlign: 'center',
+                            padding: '10px 8px',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {formatMealNum(dailySummary.totalMorning)}
+                        </td>
+                        <td
+                          style={{
+                            textAlign: 'center',
+                            padding: '10px 8px',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {formatMealNum(dailySummary.totalNoon)}
+                        </td>
+                        <td
+                          style={{
+                            textAlign: 'center',
+                            padding: '10px 8px',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {formatMealNum(dailySummary.totalNight)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+
+                {/* Card Footer Stamp */}
+                <div
+                  style={{
+                    marginTop: '12px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: '11.5px',
+                    color: '#64748b',
+                  }}
+                >
+                  <span>তৈরির সময়: {nowClock} (ঢাকা)</span>
+                  <span>মোট মিল: {formatMealNum(dailySummary.grandTotal)}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* RIGHT COLUMN: Report Share, PNG Download & Email/WhatsApp Dispatch Panel */}
+        <div className="lg:col-span-5 space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3.5">
+            <div>
+              <h3 className="text-base font-bold text-slate-900">রিপোর্ট শেয়ার ও ডাউনলোড</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                PNG ইমেজ তৈরি করে এক ক্লিকে WhatsApp বা ম্যানেজার ইমেইলে পাঠান
+              </p>
+            </div>
+
+            {/* 1. PNG Download */}
+            <button
+              type="button"
+              onClick={handleDownloadImage}
+              disabled={downloading}
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+            >
+              {downloading ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              🖼️ ইমেজ ডাউনলোড (PNG)
+            </button>
+
+            {/* 2. WhatsApp PNG Image Share */}
+            <button
+              type="button"
+              onClick={handleShareWhatsAppPng}
+              disabled={sharingWhatsApp}
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+            >
+              {sharingWhatsApp ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <MessageCircle className="w-4 h-4" />
+              )}
+              📲 WhatsApp-এ শেয়ার করুন (PNG ইমেজ)
+            </button>
+
+            {waFallbackReady && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                <p className="text-xs text-emerald-900 leading-relaxed">
+                  🖼️ PNG ইমেজটি কপি ও ডাউনলোড হয়েছে। নিচের বাটনে ক্লিক করে WhatsApp খুলে সরাসরি{' '}
+                  <strong>Paste (Ctrl+V)</strong> বা ডাউনলোড করা ছবি অ্যাটাচ করুন:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <a
+                    href={directManagerWaUrl || 'https://web.whatsapp.com/'}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    {settings.managerWhatsApp.trim()
+                      ? `ম্যানেজার WhatsApp (${settings.managerWhatsApp})`
+                      : 'WhatsApp খুলুন'}
+                  </a>
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  >
+                    টেক্সটসহ খুলুন
+                  </a>
+                </div>
+              </div>
+            )}
+
+            {/* 3. Gmail Send with PNG Download/Copy + Manager WhatsApp Number */}
+            <button
+              type="button"
+              onClick={() => handleSendEmailWithPng()}
+              disabled={sendingEmailPng}
+              className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+            >
+              {sendingEmailPng ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Mail className="w-4 h-4" />
+              )}
+              📧 Gmail-এ পাঠান (PNG ও WhatsApp নম্বরসহ)
+            </button>
+
+            {/* Manager Contact Summary */}
+            <div className="text-xs text-slate-500 space-y-0.5 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+              <div>
+                <span className="font-semibold text-slate-700">ম্যানেজার ইমেইল:</span>{' '}
+                {settings.managerEmails.trim() || 'সেটিংস থেকে যুক্ত করুন'}
+              </div>
+              <div>
+                <span className="font-semibold text-slate-700">ম্যানেজার WhatsApp:</span>{' '}
+                <span className="font-mono-num">
+                  {settings.managerWhatsApp.trim() || 'সেটিংস থেকে যুক্ত করুন'}
+                </span>
+              </div>
+            </div>
+
+            {/* 4. Copy Text */}
+            <button
+              type="button"
+              onClick={handleCopyText}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm flex items-center justify-center gap-2 transition"
+            >
+              {copiedText ? (
+                <Check className="w-4 h-4 text-teal-600" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+              {copiedText ? 'টেক্সট কপি হয়েছে' : '📋 রিপোর্ট টেক্সট কপি করুন'}
+            </button>
+
+            {/* Collapsible Text Preview Toggle */}
+            <div className="pt-1 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowTextPreview((v) => !v)}
+                className="text-xs font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1.5 py-1 transition"
+              >
+                {showTextPreview ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+                WhatsApp ও ইমেইল টেক্সট প্রিভিউ {showTextPreview ? 'লুকান' : 'দেখুন'}
+              </button>
+
+              {showTextPreview && (
+                <pre className="mt-2 text-xs text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 whitespace-pre-wrap font-sans leading-relaxed max-h-60 overflow-y-auto">
+                  {reportText}
+                </pre>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* POPUP MODAL: Daily Meal Entry Form */}
+      {isEntryModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="meal-entry-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsEntryModalOpen(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-white">
+              <div>
+                <h3 id="meal-entry-modal-title" className="text-lg font-bold text-slate-900">
+                  দৈনিক মিল এন্ট্রি
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {formatBengaliDate(selectedDate)} · খালি ঘর আগের মান ধরে রাখবে
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {hasAnyInput && (
+                  <button
+                    type="button"
+                    onClick={handleClearFields}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 whitespace-nowrap transition"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    মুছুন
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setIsEntryModalOpen(false)}
+                  aria-label="পপআপ বন্ধ করুন"
+                  className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Scrollable Form Body */}
+            <div className="p-5 overflow-y-auto">
+              {activeMembers.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-500">
+                  কোনো সক্রিয় বর্ডার নেই। অনুগ্রহ করে সেটিংস থেকে মেম্বার সক্রিয় বা যুক্ত করুন।
+                </div>
+              ) : (
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  {/* Member Dropdown */}
+                  <div>
+                    <label
+                      htmlFor="modal-member-select"
+                      className="block text-sm font-semibold text-slate-800 mb-1.5"
+                    >
+                      মেম্বার নির্বাচন করুন
+                    </label>
+                    <select
+                      id="modal-member-select"
+                      value={selectedMemberId}
+                      onChange={(e) => {
+                        setSelectedMemberId(e.target.value);
+                        handleClearFields();
+                      }}
+                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    >
+                      {activeMembers.map((m) => {
+                        const entry = dayMeals[m.id];
+                        const hasEntry =
+                          entry &&
+                          (entry.morning !== null || entry.noon !== null || entry.night !== null);
+                        return (
+                          <option key={m.id} value={m.id}>
+                            {m.name} {m.isManager ? '(ম্যানেজার)' : ''} {hasEntry ? '✓' : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+
+                    {/* Current saved state */}
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
+                      <span className="font-medium text-slate-600">বর্তমান সংরক্ষিত:</span>
+                      <span>
+                        সকাল{' '}
+                        <strong className="text-slate-900 font-mono-num">
+                          {formatMealNum(existingEntry?.morning)}
+                        </strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        দুপুর{' '}
+                        <strong className="text-slate-900 font-mono-num">
+                          {formatMealNum(existingEntry?.noon)}
+                        </strong>
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>
+                        রাত{' '}
+                        <strong className="text-slate-900 font-mono-num">
+                          {formatMealNum(existingEntry?.night)}
+                        </strong>
+                      </span>
+                      {(depositsOnDate[selectedMemberId] || 0) > 0 && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-teal-700 font-semibold">
+                            আজকের জমা {formatTaka(depositsOnDate[selectedMemberId])}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3 Meal Numeric Inputs with Quick-Tap Buttons */}
+                  <div className="space-y-3">
+                    {(
+                      [
+                        {
+                          key: 'morning',
+                          label: 'সকাল (Breakfast)',
+                          value: morningInput,
+                          setter: setMorningInput,
+                          saved: existingEntry?.morning,
+                        },
+                        {
+                          key: 'noon',
+                          label: 'দুপুর (Lunch)',
+                          value: noonInput,
+                          setter: setNoonInput,
+                          saved: existingEntry?.noon,
+                        },
+                        {
+                          key: 'night',
+                          label: 'রাত (Dinner)',
+                          value: nightInput,
+                          setter: setNightInput,
+                          saved: existingEntry?.night,
+                        },
+                      ] as const
+                    ).map((field) => (
+                      <div
+                        key={field.key}
+                        className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor={`modal-meal-${field.key}`}
+                            className="text-sm font-semibold text-slate-800"
+                          >
+                            {field.label}
+                          </label>
+                          <span className="text-xs text-slate-500 tabular-nums">
+                            আগের মান: {formatMealNum(field.saved)}
+                          </span>
+                        </div>
+
+                        <input
+                          id={`modal-meal-${field.key}`}
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="ঐচ্ছিক (০, ০.৫, ১, ২ বা 0, 0.5, 1, 2)"
+                          value={field.value}
+                          onChange={(e) =>
+                            field.setter(sanitizeBnNumberInput(e.target.value, true))
+                          }
+                          className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-semibold text-slate-900 font-mono-num placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 placeholder:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                        />
+
+                        <div className="grid grid-cols-4 gap-2">
+                          {QUICK_VALUES.map((qv) => {
+                            const isSelected =
+                              field.value !== '' && parseBnOrEnNumber(field.value) === qv;
+                            return (
+                              <button
+                                key={qv}
+                                type="button"
+                                onClick={() =>
+                                  field.setter(isSelected ? '' : toBnDigits(String(qv)))
+                                }
+                                className={`min-h-[38px] rounded-lg text-sm font-semibold font-mono-num transition active:scale-95 ${
+                                  isSelected
+                                    ? 'bg-teal-700 text-white border border-teal-700 shadow-xs'
+                                    : 'bg-white text-slate-700 border border-slate-200 hover:border-teal-400 hover:text-teal-800'
+                                }`}
+                              >
+                                {toBnDigits(String(qv))}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Optional Daily Deposit Input */}
+                  <div className="p-3 rounded-xl bg-teal-50/50 border border-teal-200/70 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <label
+                        htmlFor="modal-daily-deposit"
+                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-900"
+                      >
+                        <Wallet className="w-4 h-4 text-teal-700" />
+                        আজকের টাকা জমা (ঐচ্ছিক)
+                      </label>
+                      <span className="text-xs text-teal-700">৳ টাকায়</span>
+                    </div>
+                    <input
+                      id="modal-daily-deposit"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="যদি আজ টাকা জমা দেন (যেমন: ৫০০ বা 500)"
+                      value={depositInput}
+                      onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-teal-200 bg-white text-base font-semibold text-slate-900 font-mono-num placeholder:font-sans placeholder:font-normal placeholder:text-slate-400 placeholder:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                  </div>
+
+                  {/* Modal Action Buttons */}
+                  <div className="flex items-center gap-2.5 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsEntryModalOpen(false)}
+                      className="flex-1 min-h-[46px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-semibold text-sm transition"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={!hasAnyInput}
+                      className="flex-[2] min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                    >
+                      <Save className="w-4 h-4" />
+                      মিল সেভ করুন
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

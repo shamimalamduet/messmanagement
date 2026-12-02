@@ -1,0 +1,903 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Bell,
+  BellRing,
+  Check,
+  Copy,
+  Crown,
+  Download,
+  Edit3,
+  ExternalLink,
+  FileSpreadsheet,
+  Link2,
+  Mail,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+  UserPlus,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { AppSettings, AppState, Member, MonthData } from '../types';
+import { calculateMonthlySummary } from '../utils/calculations';
+import {
+  BN_MONTHS,
+  formatBengaliMonth,
+  formatMealNum,
+  formatTaka,
+  getDhakaMonthKey,
+  getNextMonthKey,
+  toBnDigits,
+} from '../utils/dateAndFormat';
+import {
+  copyTextToClipboard,
+  exportMonthlyExcel,
+  getBorderPortalUrl,
+} from '../utils/exports';
+
+interface SettingsTabProps {
+  state: AppState;
+  members: Member[];
+  activeMonth: MonthData;
+  settings: AppSettings;
+  onUpdateSettings: (next: AppSettings) => void;
+  onAddMember: (name: string, phone?: string) => void;
+  onUpdateMember: (id: string, name: string, phone?: string) => void;
+  onToggleMemberEnabled: (id: string) => void;
+  onSetManager: (id: string) => void;
+  onDeleteMember: (id: string) => void;
+  onResetAndArchiveMonth: (nextMonthKey: string) => void;
+  onImportFullState: (imported: AppState) => void;
+  onTriggerTestReminder: () => void;
+  onPreviewBorderPortal: () => void;
+  onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+export const SettingsTab: React.FC<SettingsTabProps> = ({
+  state,
+  members,
+  activeMonth,
+  settings,
+  onUpdateSettings,
+  onAddMember,
+  onUpdateMember,
+  onToggleMemberEnabled,
+  onSetManager,
+  onDeleteMember,
+  onResetAndArchiveMonth,
+  onImportFullState,
+  onTriggerTestReminder,
+  onPreviewBorderPortal,
+  onToast,
+}) => {
+  // Local settings form draft
+  const [messName, setMessName] = useState(settings.messName);
+  const [managerEmails, setManagerEmails] = useState(settings.managerEmails);
+  const [managerWhatsApp, setManagerWhatsApp] = useState(settings.managerWhatsApp);
+  const [cutoffStr, setCutoffStr] = useState(settings.cutoffTimes.join(', '));
+  const [morningDeadline, setMorningDeadline] = useState(settings.morningDeadline || '10:00');
+  const [scheduledStr, setScheduledStr] = useState(settings.scheduledReportTimes.join(', '));
+  const [emailOnLateUpdate, setEmailOnLateUpdate] = useState(settings.emailOnLateUpdate);
+  const [reminderEnabled, setReminderEnabled] = useState(settings.reminderEnabled);
+  const [reminderStr, setReminderStr] = useState(settings.reminderTimes.join(', '));
+  const [reminderSound, setReminderSound] = useState(settings.reminderSound);
+
+  // Member add/edit state
+  const [newMemberName, setNewMemberName] = useState('');
+  const [newMemberPhone, setNewMemberPhone] = useState('');
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Month-end reset confirmation modal
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [downloadBeforeReset, setDownloadBeforeReset] = useState(true);
+  const [nextMonthInput, setNextMonthInput] = useState(() =>
+    getNextMonthKey(activeMonth.monthKey)
+  );
+
+  // Notification permission state
+  const [notifPermission, setNotifPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  const borderPortalUrl = useMemo(() => getBorderPortalUrl(), []);
+
+  const borderWhatsAppShareUrl = useMemo(() => {
+    const msg = `🍽️ ${settings.messName} — দৈনিক মিল ও বাজার এন্ট্রি লিংক:\n${borderPortalUrl}\n\nসকাল ১০:০০ টার মধ্যে আপনার মিল ও বাজার এন্ট্রি দিন।`;
+    return `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
+  }, [borderPortalUrl, settings.messName]);
+
+  const handleCopyBorderLink = async () => {
+    const ok = await copyTextToClipboard(borderPortalUrl);
+    if (ok) {
+      setLinkCopied(true);
+      onToast('🔗 বর্ডার এন্ট্রি লিংক কপি হয়েছে! এখন WhatsApp গ্রুপে শেয়ার করুন।', 'success');
+      window.setTimeout(() => setLinkCopied(false), 2200);
+    } else {
+      onToast('লিংক কপি করা যায়নি।', 'error');
+    }
+  };
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const sortedMembers = useMemo(
+    () => [...members].sort((a, b) => a.order - b.order),
+    [members]
+  );
+
+  const monthlyCalc = useMemo(
+    () => calculateMonthlySummary(activeMonth, members),
+    [activeMonth, members]
+  );
+
+  const parseTimesList = (raw: string, fallback: string[]): string[] => {
+    const valid = raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^\d{1,2}:\d{2}$/.test(s))
+      .map((s) => {
+        const [h, m] = s.split(':');
+        return `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+      });
+    return valid.length > 0 ? valid : fallback;
+  };
+
+  const handleSaveSettings = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdateSettings({
+      messName: messName.trim() || 'দৈনিক মিল ম্যানেজমেন্ট',
+      managerEmails: managerEmails.trim(),
+      managerWhatsApp: managerWhatsApp.trim(),
+      cutoffTimes: parseTimesList(cutoffStr, ['08:30', '10:00', '17:00']),
+      morningDeadline: /^\d{1,2}:\d{2}$/.test(morningDeadline) ? morningDeadline : '10:00',
+      emailOnLateUpdate,
+      scheduledReportTimes: parseTimesList(scheduledStr, ['09:30', '10:00', '17:00']),
+      reminderEnabled,
+      reminderTimes: parseTimesList(reminderStr, ['09:30', '09:50']),
+      reminderSound,
+      autoPngOnScheduledReport: false,
+    });
+  };
+
+  const handleAddMemberSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newMemberName.trim()) return;
+    onAddMember(newMemberName.trim(), newMemberPhone.trim());
+    setNewMemberName('');
+    setNewMemberPhone('');
+  };
+
+  const startEditing = (m: Member) => {
+    setEditingMemberId(m.id);
+    setEditName(m.name);
+    setEditPhone(m.phone || '');
+    setConfirmDeleteId(null);
+  };
+
+  const saveEdit = (id: string) => {
+    if (!editName.trim()) return;
+    onUpdateMember(id, editName.trim(), editPhone.trim());
+    setEditingMemberId(null);
+  };
+
+  const handleRequestBrowserNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      onToast('এই ব্রাউজারে নেটিভ নোটিফিকেশন সাপোর্ট করে না; ইন-অ্যাপ অ্যালার্ম কাজ করবে।', 'info');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        onToast('🔔 ব্রাউজার নোটিফিকেশন চালু হয়েছে!', 'success');
+      } else {
+        onToast('নোটিফিকেশন অনুমতি দেওয়া হয়নি; ইন-অ্যাপ অ্যালার্ম সক্রিয় থাকবে।', 'info');
+      }
+    } catch {
+      onToast('নোটিফিকেশন সেট করা যায়নি।', 'error');
+    }
+  };
+
+  const handleConfirmMonthReset = () => {
+    if (downloadBeforeReset) {
+      exportMonthlyExcel(monthlyCalc, activeMonth, members, settings.messName);
+    }
+    const cleanNext = /^\d{4}-\d{2}$/.test(nextMonthInput)
+      ? nextMonthInput
+      : getNextMonthKey(activeMonth.monthKey);
+    onResetAndArchiveMonth(cleanNext);
+    setShowResetModal(false);
+  };
+
+  const handleExportJsonBackup = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `meal-app-backup-${activeMonth.monthKey}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    onToast('ডাটা ব্যাকআপ ফাইল (.json) ডাউনলোড হয়েছে।', 'success');
+  };
+
+  const handleImportJsonBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result)) as AppState;
+        if (parsed && Array.isArray(parsed.members) && parsed.activeMonth) {
+          onImportFullState(parsed);
+        } else {
+          onToast('সঠিক ব্যাকআপ ফাইল নয়।', 'error');
+        }
+      } catch {
+        onToast('JSON ফাইল পড়তে সমস্যা হয়েছে।', 'error');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Dedicated Shareable Border Entry Link Banner */}
+      <section className="bg-white border border-teal-200 rounded-2xl p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div>
+            <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <Link2 className="w-5 h-5 text-teal-700" />
+              বর্ডারদের জন্য আলাদা মিল ও বাজার এন্ট্রি লিংক
+            </h3>
+            <p className="text-xs text-slate-600 mt-0.5">
+              এই লিংকে প্রবেশ করলে অন্য কোনো মেনু থাকবে না — বর্ডাররা কেবল পরিষ্কার ফর্মে তাদের দৈনিক মিল ও বাজার এন্ট্রি দিতে পারবেন।
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onPreviewBorderPortal}
+            className="min-h-[40px] px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            বর্ডার ইন্টারফেস দেখুন
+          </button>
+        </div>
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+          <input
+            type="text"
+            readOnly
+            value={borderPortalUrl}
+            aria-label="বর্ডার এন্ট্রি লিংক"
+            onFocus={(e) => e.target.select()}
+            className="flex-1 min-h-[42px] px-3.5 rounded-xl border border-slate-200 bg-slate-50 text-xs sm:text-sm font-mono-num text-slate-700"
+          />
+          <button
+            type="button"
+            onClick={handleCopyBorderLink}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            {linkCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+            {linkCopied ? 'কপি হয়েছে' : 'লিংক কপি করুন'}
+          </button>
+          <a
+            href={borderWhatsAppShareUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+          >
+            <MessageCircle className="w-4 h-4" />
+            WhatsApp-এ শেয়ার
+          </a>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Left Column: Manager, Email Trigger & Reminder Settings */}
+        <form onSubmit={handleSaveSettings} className="lg:col-span-6 space-y-6">
+          {/* Card 1: Manager & Email Trigger Settings */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Mail className="w-5 h-5 text-teal-700" />
+                ম্যানেজার ও ইমেইল ট্রিগার সেটিংস
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                রিপোর্ট পাঠানো, একাধিক ম্যানেজার ইমেইল এবং সময়সীমা (Cut-off Time) নিয়ন্ত্রণ করুন
+              </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                মেস / অ্যাপের নাম
+              </label>
+              <input
+                type="text"
+                value={messName}
+                onChange={(e) => setMessName(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                ম্যানেজার ইমেইল (একাধিক হলে কমা দিয়ে লিখুন)
+              </label>
+              <input
+                type="text"
+                placeholder="manager1@gmail.com, manager2@gmail.com"
+                value={managerEmails}
+                onChange={(e) => setManagerEmails(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                ম্যানেজার WhatsApp নম্বর (ঐচ্ছিক, দেশ কোডসহ)
+              </label>
+              <input
+                type="text"
+                placeholder="যেমন: 88017XXXXXXXX"
+                value={managerWhatsApp}
+                onChange={(e) => setManagerWhatsApp(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  সকালের মূল সময়সীমা
+                </label>
+                <input
+                  type="time"
+                  value={morningDeadline}
+                  onChange={(e) => setMorningDeadline(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  প্রতিদিন সকালে মিল এন্ট্রি দেওয়ার শেষ সময় (এর পরে দিলে লেট এন্ট্রি দেখায়)।
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                  দৈনিক Cut-off সময় (২৪ ঘণ্টা)
+                </label>
+                <input
+                  type="text"
+                  placeholder="08:30, 10:00, 17:00"
+                  value={cutoffStr}
+                  onChange={(e) => setCutoffStr(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                />
+                <p className="text-[11px] text-slate-500 mt-1">
+                  সকাল, দুপুর ও রাতের মিলের আলাদা শেষ সময় (যেমন: 08:30, 10:00, 17:00)। এর পর বদলালে আপডেট রিপোর্ট চালু হয়।
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                নির্ধারিত ইমেইল / রিপোর্ট পাঠানোর সময়সমূহ (একাধিক সময়)
+              </label>
+              <input
+                type="text"
+                placeholder="09:30, 10:00, 17:00"
+                value={scheduledStr}
+                onChange={(e) => setScheduledStr(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                দিনের এই সময়গুলোতে রিপোর্ট পাঠানোর রিমাইন্ডার অ্যালার্ম বাজবে — এরপর ১-ক্লিকে PNG রিপোর্ট WhatsApp বা ইমেইলে শেয়ার করতে পারবেন।
+              </p>
+            </div>
+
+            {/* Required Late Entry Email Trigger Checkbox */}
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={emailOnLateUpdate}
+                onChange={(e) => setEmailOnLateUpdate(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-amber-400 text-teal-700 focus:ring-teal-600"
+              />
+              <div className="text-xs sm:text-sm text-slate-800 leading-relaxed">
+                <strong className="block text-slate-900">
+                  সময়সীমা পার হওয়ার পর নতুন এন্ট্রি বা আপডেট হলে ইমেইল অ্যালার্ট চালু রাখুন
+                </strong>
+                <span className="text-slate-600 text-xs">
+                  টিক দেওয়া থাকলে Cut-off সময়ের পরে কেউ মিল দিলে বা পরিবর্তন করলে ম্যানেজারকে ইমেইল পাঠানোর অ্যালার্ট ও নোটিফিকেশন দেখাবে।
+                </span>
+              </div>
+            </label>
+          </section>
+
+          {/* Card 2: Automatic Reminder & Alarm */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <BellRing className="w-5 h-5 text-teal-700" />
+                  অটোমেটিক রিমাইন্ডার ও অ্যালার্ম
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  সকাল ১০:০০ টার আগে সবাইকে মিল এন্ট্রি মনে করিয়ে দেওয়ার অ্যালার্ম
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReminderEnabled((prev) => !prev)}
+                aria-label="রিমাইন্ডার টগল"
+                className={`w-12 h-7 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                  reminderEnabled ? 'bg-teal-600 justify-end' : 'bg-slate-300 justify-start'
+                }`}
+              >
+                <span className="w-6 h-6 rounded-full bg-white shadow-xs block" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                রিমাইন্ডার অ্যালার্মের সময় (২৪ ঘণ্টা, কমা দিয়ে একাধিক)
+              </label>
+              <input
+                type="text"
+                placeholder="09:30, 09:50"
+                value={reminderStr}
+                onChange={(e) => setReminderStr(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+            </div>
+
+            <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={reminderSound}
+                onChange={(e) => setReminderSound(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+              />
+              <Volume2 className="w-4 h-4 text-slate-500" />
+              <span>রিমাইন্ডার অ্যালার্মে শব্দ (Chime Sound) বাজান</span>
+            </label>
+
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={handleRequestBrowserNotifications}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition"
+              >
+                <Bell className="w-3.5 h-3.5" />
+                {notifPermission === 'granted'
+                  ? 'ব্রাউজার নোটিফিকেশন চালু আছে ✓'
+                  : 'ব্রাউজার নোটিফিকেশন চালু করুন'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onTriggerTestReminder}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 inline-flex items-center gap-1.5 transition"
+              >
+                <BellRing className="w-3.5 h-3.5" />
+                টেস্ট অ্যালার্ম বাজান
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm flex items-center justify-center gap-2 transition"
+            >
+              <Save className="w-4 h-4" />
+              সেটিংস সেভ করুন
+            </button>
+          </section>
+        </form>
+
+        {/* Right Column: Member Management + Month-End Reset + Backup */}
+        <div className="lg:col-span-6 space-y-6">
+          {/* Card 3: Dynamic Border / Member Manager */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <UserPlus className="w-5 h-5 text-teal-700" />
+                  বর্ডার / মেম্বার ম্যানেজমেন্ট
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  সক্রিয়: {toBnDigits(members.filter((m) => m.enabled).length)} জন · মোট:{' '}
+                  {toBnDigits(members.length)} জন (ডিজেবল করলে এন্ট্রি শিট থেকে বাদ থাকবে)
+                </p>
+              </div>
+            </div>
+
+            {/* Add New Member Form */}
+            <form onSubmit={handleAddMemberSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                required
+                placeholder="নতুন মেম্বারের নাম লিখুন..."
+                value={newMemberName}
+                onChange={(e) => setNewMemberName(e.target.value)}
+                className="sm:col-span-6 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+              <input
+                type="text"
+                placeholder="মোবাইল (ঐচ্ছিক)"
+                value={newMemberPhone}
+                onChange={(e) => setNewMemberPhone(e.target.value)}
+                className="sm:col-span-3 min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+              />
+              <button
+                type="submit"
+                className="sm:col-span-3 min-h-[42px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition"
+              >
+                <Plus className="w-4 h-4" />
+                যুক্ত করুন
+              </button>
+            </form>
+
+            {/* Members List */}
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {sortedMembers.map((member) => {
+                const isEditing = editingMemberId === member.id;
+                const isConfirmDelete = confirmDeleteId === member.id;
+
+                return (
+                  <div
+                    key={member.id}
+                    className={`p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                      member.enabled ? 'bg-white' : 'bg-slate-50/90'
+                    }`}
+                  >
+                    {isEditing ? (
+                      <div className="flex-1 flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={editName}
+                          onChange={(e) => setEditName(e.target.value)}
+                          className="flex-1 min-w-[150px] min-h-[36px] px-2.5 rounded-lg border border-teal-400 text-sm"
+                        />
+                        <input
+                          type="text"
+                          value={editPhone}
+                          placeholder="ফোন"
+                          onChange={(e) => setEditPhone(e.target.value)}
+                          className="w-32 min-h-[36px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono-num"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => saveEdit(member.id)}
+                          className="min-h-[36px] px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          সেভ
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingMemberId(null)}
+                          className="min-h-[36px] px-2.5 rounded-lg border border-slate-200 text-slate-600 text-xs"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span
+                              className={`text-sm font-semibold truncate ${
+                                member.enabled
+                                  ? 'text-slate-900'
+                                  : 'text-slate-400 line-through'
+                              }`}
+                            >
+                              {member.name}
+                            </span>
+                            {member.isManager && (
+                              <span className="text-[11px] font-semibold text-amber-700 inline-flex items-center gap-0.5">
+                                <Crown className="w-3 h-3" />
+                                ম্যানেজার
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {member.enabled ? 'সক্রিয় বর্ডার' : 'নিষ্ক্রিয় (এন্ট্রি শিট থেকে বাদ)'}
+                            {member.phone ? ` · ${member.phone}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {/* Enable/Disable Switch */}
+                          <button
+                            type="button"
+                            onClick={() => onToggleMemberEnabled(member.id)}
+                            title={member.enabled ? 'নিষ্ক্রিয় করুন' : 'সক্রিয় করুন'}
+                            aria-label={`${member.name} সক্রিয়/নিষ্ক্রিয় টগল`}
+                            className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                              member.enabled
+                                ? 'bg-teal-600 justify-end'
+                                : 'bg-slate-300 justify-start'
+                            }`}
+                          >
+                            <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+                          </button>
+
+                          {!member.isManager && member.enabled && (
+                            <button
+                              type="button"
+                              onClick={() => onSetManager(member.id)}
+                              title="ম্যানেজার নির্ধারণ করুন"
+                              className="p-2 rounded-lg text-slate-400 hover:text-amber-600 hover:bg-amber-50 transition"
+                            >
+                              <Crown className="w-4 h-4" />
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => startEditing(member)}
+                            title="সম্পাদনা করুন"
+                            aria-label={`${member.name} এডিট`}
+                            className="p-2 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
+
+                          {isConfirmDelete ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onDeleteMember(member.id);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold"
+                              >
+                                নিশ্চিত?
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(member.id)}
+                              title="ডিলিট করুন"
+                              aria-label={`${member.name} ডিলিট`}
+                              className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Card 4: Month-End Archive & Reset */}
+          <section className="bg-white border border-rose-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-50 text-rose-600 shrink-0">
+                <RefreshCw className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  মাস শেষে আর্কাইভ ও নতুন মাসের রিসেট
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সকল মিল, বাজার ও জমার হিসাব{' '}
+                  <strong>{activeMonth.monthKey}</strong> আর্কাইভে সংরক্ষিত থাকবে এবং নতুন মাসের জন্য পরিষ্কার শিট চালু হবে।
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
+                setShowResetModal(true);
+              }}
+              className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-semibold text-sm flex items-center justify-center gap-2 transition"
+            >
+              <RefreshCw className="w-4 h-4" />
+              🔄 নতুন মাসের জন্য রিসেট
+            </button>
+          </section>
+
+          {/* Card 5: JSON Backup & Restore */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+            <h4 className="text-sm font-bold text-slate-900">ডাটা ব্যাকআপ ও রিস্টোর</h4>
+            <p className="text-xs text-slate-500">
+              সব ডাটা আপনার ব্রাউজারে স্বয়ংক্রিয়ভাবে সংরক্ষিত থাকে। চাইলে নিরাপদ ব্যাকআপ ডাউনলোড বা অন্য ডিভাইসে রিস্টোর করতে পারেন।
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={handleExportJsonBackup}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                ব্যাকআপ ডাউনলোড (.json)
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                ব্যাকআপ রিস্টোর করুন
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json"
+                onChange={handleImportJsonBackup}
+                className="hidden"
+              />
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Month-End Archive & Reset Confirmation Modal */}
+      {showResetModal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="reset-modal-title"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-50 text-rose-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 id="reset-modal-title" className="text-lg font-bold text-slate-900">
+                  নতুন মাসের জন্য রিসেট নিশ্চিত করুন
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) ডাটা আর্কাইভ হয়ে যাবে — কোনো হিসাব হারাবে না।
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1 text-slate-700">
+              <div className="flex justify-between">
+                <span>আর্কাইভ লেবেল:</span>
+                <strong className="font-mono-num">{activeMonth.monthKey}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>মোট মিল:</span>
+                <strong className="font-mono-num">{formatMealNum(monthlyCalc.grandMeals)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>মোট বাজার খরচ:</span>
+                <strong className="font-mono-num">{formatTaka(monthlyCalc.totalBazaarCost)}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>মোট টাকা জমা:</span>
+                <strong className="font-mono-num">
+                  {formatTaka(monthlyCalc.grandTotalDeposits)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                কোন মাস থেকে নতুন হিসাব শুরু করবেন?
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="মাস নির্বাচন"
+                  value={nextMonthInput.split('-')[1] || '01'}
+                  onChange={(e) => {
+                    const yr = nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4);
+                    setNextMonthInput(`${yr}-${e.target.value}`);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                >
+                  {BN_MONTHS.map((mName, idx) => {
+                    const mm = String(idx + 1).padStart(2, '0');
+                    return (
+                      <option key={mm} value={mm}>
+                        {mName}
+                      </option>
+                    );
+                  })}
+                </select>
+                <select
+                  aria-label="বছর নির্বাচন"
+                  value={nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4)}
+                  onChange={(e) => {
+                    const mm = nextMonthInput.split('-')[1] || '01';
+                    setNextMonthInput(`${e.target.value}-${mm}`);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                >
+                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map((yr) => (
+                    <option key={yr} value={String(yr)}>
+                      {toBnDigits(yr)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setNextMonthInput(getDhakaMonthKey())}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                >
+                  চলতি মাস ({formatBengaliMonth(getDhakaMonthKey())})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNextMonthInput(getNextMonthKey(activeMonth.monthKey))}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                >
+                  পরবর্তী মাস ({formatBengaliMonth(getNextMonthKey(activeMonth.monthKey))})
+                </button>
+              </div>
+              <div className="text-[11px] font-semibold text-teal-800">
+                নির্বাচিত শুরু মাস: {formatBengaliMonth(nextMonthInput)}
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-teal-50 border border-teal-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={downloadBeforeReset}
+                onChange={(e) => setDownloadBeforeReset(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-700"
+              />
+              <span className="text-xs text-teal-900 leading-relaxed flex items-center gap-1.5">
+                <FileSpreadsheet className="w-4 h-4 shrink-0 text-teal-700" />
+                <span>রিসেট করার আগে চলতি মাসের Excel রিপোর্ট (.xlsx) ডাউনলোড করুন</span>
+              </span>
+            </label>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmMonthReset}
+                className="flex-1 min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition"
+              >
+                আর্কাইভ ও রিসেট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

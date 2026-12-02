@@ -1,0 +1,2507 @@
+import React, { useMemo, useRef, useState } from 'react';
+import html2canvas from 'html2canvas';
+import { jsPDF } from 'jspdf';
+import {
+  AlertTriangle,
+  Archive,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Eye,
+  FileJson,
+  FileSpreadsheet,
+  FileText,
+  ImageDown,
+  Loader2,
+  Plus,
+  Printer,
+  Receipt,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import { AppSettings, Member, MonthData, MonthlyArchive } from '../types';
+import { buildMonthlyPdfSheetData, calculateMonthlySummary } from '../utils/calculations';
+import {
+  BN_MONTHS,
+  formatBengaliDate,
+  formatBengaliMonth,
+  formatMealNum,
+  formatTaka,
+  getDhakaMonthKey,
+  getNextMonthKey,
+  parseBnOrEnNumber,
+  sanitizeBnNumberInput,
+  toBnDigits,
+} from '../utils/dateAndFormat';
+import { exportMonthlyCsv, exportMonthlyExcel } from '../utils/exports';
+
+interface MonthlySummaryTabProps {
+  activeMonth: MonthData;
+  archives: Record<string, MonthlyArchive>;
+  members: Member[];
+  settings: AppSettings;
+  onUpdateExpenseHeadAmount: (headId: string, amount: number) => void;
+  onAddExpenseHead: (
+    name: string,
+    amount: number,
+    splitMode?: 'equal' | 'meal_eaters' | 'custom'
+  ) => void;
+  onDeleteExpenseHead: (headId: string) => void;
+  onToggleExpenseMember: (
+    headId: string,
+    memberId: string,
+    currentlyParticipating?: boolean
+  ) => void;
+  onToggleExpenseSplitMode: (
+    headId: string,
+    nextMode?: 'equal' | 'meal_eaters' | 'custom'
+  ) => void;
+  onSetExpenseCustomAmount: (headId: string, memberId: string, amount: number | null) => void;
+  onResetAndArchiveMonth: (nextMonthKey: string) => void;
+  onDeleteArchive: (monthKey: string) => void;
+  onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
+}
+
+type ViewMode = 'pdf_sheet' | 'archive_vault';
+
+/** Strip leading numeric prefix like "১. " for compact PDF table column headers */
+function compactMemberLabel(name: string): string {
+  return name.replace(/^[০-৯0-9]+\.\s*/, '').trim() || name;
+}
+
+/** Format rounded integer in Bengali digits */
+function toBnRound(n: number): string {
+  const r = Math.round(n);
+  return toBnDigits(r);
+}
+
+/** Format meal value in Bengali digits */
+function toBnMeal(n: number | null | undefined): string {
+  if (n === null || n === undefined) return '';
+  return toBnDigits(formatMealNum(n));
+}
+
+/** Format YYYY-MM-DD into compact Bengali date e.g. "০১/১২/২৬" */
+function formatCompactBnDate(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  return toBnDigits(`${parts[2]}/${parts[1]}/${parts[0].slice(2)}`);
+}
+
+function downloadArchiveJson(monthData: MonthData, membersSnapshot: Member[], label: string): void {
+  const payload = {
+    type: 'monthly_meal_archive_proof',
+    exportedAt: new Date().toISOString(),
+    monthKey: monthData.monthKey,
+    membersSnapshot,
+    monthData,
+  };
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `meal-backup-proof-${label}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
+  activeMonth,
+  archives,
+  members,
+  settings,
+  onUpdateExpenseHeadAmount,
+  onAddExpenseHead,
+  onDeleteExpenseHead,
+  onToggleExpenseMember,
+  onToggleExpenseSplitMode,
+  onSetExpenseCustomAmount,
+  onResetAndArchiveMonth,
+  onDeleteArchive,
+  onToast,
+}) => {
+  const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ACTIVE');
+  const [viewMode, setViewMode] = useState<ViewMode>('pdf_sheet');
+  const [capturingPage, setCapturingPage] = useState<null | 1 | 2>(null);
+  const [exportingPdf, setExportingPdf] = useState<boolean>(false);
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
+  const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
+  const [customDrafts, setCustomDrafts] = useState<Record<string, string>>({});
+  const [pendingDeleteArchiveKey, setPendingDeleteArchiveKey] = useState<string | null>(null);
+
+  // Inline "+ নতুন খরচ" quick-add form inside Table 3A (মোট খরচের হিসাব)
+  const [showExtraForm, setShowExtraForm] = useState<boolean>(false);
+  const [extraName, setExtraName] = useState<string>('');
+  const [extraAmount, setExtraAmount] = useState<string>('');
+  const [extraSplitMode, setExtraSplitMode] = useState<'equal' | 'meal_eaters' | 'custom'>(
+    'equal'
+  );
+
+  // Month-Start System Reset Modal
+  const [showResetModal, setShowResetModal] = useState<boolean>(false);
+  const [downloadExcelBeforeReset, setDownloadExcelBeforeReset] = useState<boolean>(true);
+  const [downloadJsonBeforeReset, setDownloadJsonBeforeReset] = useState<boolean>(true);
+  const [nextMonthInput, setNextMonthInput] = useState<string>(() =>
+    getNextMonthKey(activeMonth.monthKey)
+  );
+
+  const page1Ref = useRef<HTMLDivElement>(null);
+  const page2Ref = useRef<HTMLDivElement>(null);
+  const expenseHeadsSectionRef = useRef<HTMLTableElement>(null);
+
+  const archiveKeys = useMemo(
+    () => Object.keys(archives).sort((a, b) => b.localeCompare(a)),
+    [archives]
+  );
+
+  const isViewingArchive = selectedMonthKey !== 'ACTIVE' && Boolean(archives[selectedMonthKey]);
+  const isExportingCapture = exportingPdf || capturingPage !== null;
+  const targetMonthData: MonthData = isViewingArchive
+    ? archives[selectedMonthKey]
+    : activeMonth;
+  const targetMembers: Member[] = isViewingArchive
+    ? archives[selectedMonthKey].membersSnapshot
+    : members;
+
+  const calc = useMemo(
+    () => calculateMonthlySummary(targetMonthData, targetMembers),
+    [targetMonthData, targetMembers]
+  );
+
+  const activeCalc = useMemo(
+    () => calculateMonthlySummary(activeMonth, members),
+    [activeMonth, members]
+  );
+
+  const pdfSheetData = useMemo(
+    () => buildMonthlyPdfSheetData(targetMonthData, calc, 0),
+    [targetMonthData, calc]
+  );
+
+  const activeMembersCount = useMemo(
+    () => targetMembers.filter((m) => m.enabled).length,
+    [targetMembers]
+  );
+
+  const maxMealsInMonth = useMemo(
+    () => Math.max(1, ...calc.rows.map((r) => r.totalMeals)),
+    [calc.rows]
+  );
+
+  const handleAddExtraSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!extraName.trim()) return;
+    const parsedAmt = parseBnOrEnNumber(extraAmount);
+    const amt = extraSplitMode === 'custom' || Number.isNaN(parsedAmt) ? 0 : parsedAmt;
+    onAddExpenseHead(
+      toBnDigits(extraName.trim()),
+      Math.max(0, Math.round(amt * 100) / 100),
+      extraSplitMode
+    );
+    setExtraName('');
+    setExtraAmount('');
+    setExtraSplitMode('equal');
+    setShowExtraForm(false);
+  };
+
+  const handleJumpToExpenseHeads = () => {
+    if (viewMode !== 'pdf_sheet') {
+      setViewMode('pdf_sheet');
+      window.setTimeout(() => {
+        expenseHeadsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 120);
+    } else {
+      expenseHeadsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleExcelExport = () => {
+    exportMonthlyExcel(calc, targetMonthData, targetMembers, settings.messName);
+    onToast('📥 ২-পাতার Excel ফাইল (.xlsx) ডাউনলোড হয়েছে!', 'success');
+  };
+
+  const handleCsvExport = () => {
+    exportMonthlyCsv(calc);
+    onToast('📄 বাংলা UTF-8 CSV ফাইল ডাউনলোড হয়েছে!', 'success');
+  };
+
+  const waitForPdfRefs = (): Promise<{ p1: HTMLDivElement; p2: HTMLDivElement } | null> =>
+    new Promise((resolve) => {
+      let attempts = 0;
+      const check = () => {
+        if (page1Ref.current && page2Ref.current) {
+          resolve({ p1: page1Ref.current, p2: page2Ref.current });
+          return;
+        }
+        attempts += 1;
+        if (attempts > 25) {
+          resolve(null);
+          return;
+        }
+        window.setTimeout(check, 60);
+      };
+      check();
+    });
+
+  /** Generates and downloads a crisp real 2-page A4 Landscape PDF (works everywhere including iframes) */
+  const handleDownloadPdf = async () => {
+    setExportingPdf(true);
+    try {
+      if (viewMode !== 'pdf_sheet') {
+        setViewMode('pdf_sheet');
+      }
+      const refs = await waitForPdfRefs();
+      if (!refs) {
+        onToast('পিডিএফ শিট প্রস্তুত করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+        return;
+      }
+      // Allow React to commit clean export-only table view (hiding toggles/inputs) before snapshotting
+      await new Promise((r) => window.setTimeout(r, 90));
+
+      const [canvas1, canvas2] = await Promise.all([
+        html2canvas(refs.p1, {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+        }),
+        html2canvas(refs.p2, {
+          scale: 2,
+          useCORS: true,
+          backgroundColor: '#ffffff',
+          logging: false,
+        }),
+      ]);
+
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+      });
+
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const margin = 8;
+      const maxW = pageWidth - margin * 2;
+      const maxH = pageHeight - margin * 2;
+
+      const addCanvasFitted = (canvas: HTMLCanvasElement, isFirstPage: boolean) => {
+        if (!isFirstPage) pdf.addPage('a4', 'landscape');
+        const imgData = canvas.toDataURL('image/png', 1.0);
+        const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
+        const renderW = canvas.width * ratio;
+        const renderH = canvas.height * ratio;
+        const offsetX = (pageWidth - renderW) / 2;
+        const offsetY = margin;
+        pdf.addImage(imgData, 'PNG', offsetX, offsetY, renderW, renderH, undefined, 'FAST');
+      };
+
+      addCanvasFitted(canvas1, true);
+      addCanvasFitted(canvas2, false);
+
+      pdf.save(`monthly-meal-report-${calc.monthKey}.pdf`);
+      onToast(
+        '📄 ২-পাতার অফিসিয়াল PDF ডাউনলোড হয়েছে! এখন ফাইলটি খুলে প্রিন্ট বা শেয়ার করতে পারবেন।',
+        'success'
+      );
+    } catch (err) {
+      console.error('PDF export failed:', err);
+      onToast('PDF তৈরি করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
+  const handlePrintPdf = () => {
+    // Always generate & download real 2-page PDF so print/PDF works reliably even inside iframes
+    void handleDownloadPdf();
+  };
+
+  const handleConfirmSystemReset = () => {
+    if (downloadExcelBeforeReset) {
+      exportMonthlyExcel(activeCalc, activeMonth, members, settings.messName);
+    }
+    if (downloadJsonBeforeReset) {
+      downloadArchiveJson(activeMonth, members, activeMonth.monthKey);
+    }
+    const cleanNext = /^\d{4}-\d{2}$/.test(nextMonthInput)
+      ? nextMonthInput
+      : getNextMonthKey(activeMonth.monthKey);
+    onResetAndArchiveMonth(cleanNext);
+    setSelectedMonthKey('ACTIVE');
+    setShowResetModal(false);
+  };
+
+  const handleDownloadSheetPng = async (pageNum: 1 | 2) => {
+    const targetEl = pageNum === 1 ? page1Ref.current : page2Ref.current;
+    if (!targetEl) return;
+    setCapturingPage(pageNum);
+    try {
+      await new Promise((r) => window.setTimeout(r, 90));
+      const canvas = await html2canvas(targetEl, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
+      });
+      const url = canvas.toDataURL('image/png', 1.0);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `monthly-report-${calc.monthKey}-page${pageNum}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      onToast(`🖼️ মাসিক রিপোর্ট পাতা ${toBnDigits(pageNum)} (PNG) ডাউনলোড হয়েছে!`, 'success');
+    } catch (err) {
+      console.error('Failed to capture monthly page PNG:', err);
+      onToast('ইমেজ ডাউনলোড করতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setCapturingPage(null);
+    }
+  };
+
+  // Explicit crisp hex styles inside captured containers for html2canvas & print reliability
+  const cellBorder: React.CSSProperties = {
+    border: '1px solid #1e293b',
+    padding: '4px 6px',
+    textAlign: 'center',
+    verticalAlign: 'middle',
+  };
+
+  const headerShade: React.CSSProperties = {
+    backgroundColor: '#d9d9d9',
+    color: '#000000',
+    fontWeight: 700,
+  };
+
+  return (
+    <div className="space-y-6 print-container">
+      {/* Top Bar: Month Selector + Primary Actions + Month-Start System Reset */}
+      <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-700">
+              <Archive className="w-4 h-4 text-teal-700" />
+              <span>মাস:</span>
+            </div>
+            <select
+              value={selectedMonthKey}
+              onChange={(e) => {
+                setSelectedMonthKey(e.target.value);
+                if (viewMode === 'archive_vault') setViewMode('pdf_sheet');
+              }}
+              aria-label="মাস ও আর্কাইভ নির্বাচন"
+              className="min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+            >
+              <option value="ACTIVE">
+                চলতি মাস — {formatBengaliMonth(activeMonth.monthKey)} ({activeMonth.monthKey})
+              </option>
+              {archiveKeys.map((key) => (
+                <option key={key} value={key}>
+                  সংরক্ষিত ব্যাকআপ — {formatBengaliMonth(key)} ({key})
+                </option>
+              ))}
+            </select>
+            {isViewingArchive && (
+              <button
+                type="button"
+                onClick={() => setSelectedMonthKey('ACTIVE')}
+                className="min-h-[36px] px-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold hover:bg-amber-100 transition"
+              >
+                চলতি মাসে ফিরুন
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExcelExport}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <FileSpreadsheet className="w-4 h-4" />
+              Excel
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCsvExport}
+              className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <Download className="w-4 h-4" />
+              CSV
+            </button>
+
+            <button
+              type="button"
+              onClick={handlePrintPdf}
+              disabled={exportingPdf}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Printer className="w-4 h-4" />
+              )}
+              {exportingPdf ? 'PDF তৈরি হচ্ছে...' : 'PDF ডাউনলোড / প্রিন্ট'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
+                setShowResetModal(true);
+              }}
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <RefreshCw className="w-4 h-4" />
+              নতুন মাস শুরু (রিসেট)
+            </button>
+          </div>
+        </div>
+
+        {/* Clean 2-Mode View Switcher */}
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full sm:w-fit overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setViewMode('pdf_sheet')}
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+              viewMode === 'pdf_sheet'
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <FileText className="w-4 h-4" />
+            অফিসিয়াল পিডিএফ শিট (২ পাতা)
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('archive_vault')}
+            className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+              viewMode === 'archive_vault'
+                ? 'bg-white text-teal-800 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4" />
+            ব্যাকআপ আর্কাইভ ({toBnDigits(archiveKeys.length)})
+          </button>
+        </div>
+      </div>
+
+      {/* Locked Archive Proof Banner */}
+      {isViewingArchive && viewMode !== 'archive_vault' && (
+        <div className="no-print p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldCheck className="w-5 h-5 text-amber-800 shrink-0 mt-0.5" />
+            <div>
+              <div className="text-sm font-bold text-amber-950">
+                সংরক্ষিত পূর্বের মাসের ব্যাকআপ প্রমাণ — {formatBengaliMonth(calc.monthKey)}
+              </div>
+              <p className="text-xs text-amber-800">
+                মাস রিসেটের সময় এই হিসাবটি স্থায়ীভাবে সংরক্ষণ করা হয়েছে। নিচে যেকোনো সদস্যের নামের উপর ক্লিক করে সম্পূর্ণ প্রমাণ দেখতে পারবেন।
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              downloadArchiveJson(targetMonthData, targetMembers, calc.monthKey)
+            }
+            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-center transition"
+          >
+            <FileJson className="w-3.5 h-3.5" />
+            JSON প্রমাণ ডাউনলোড
+          </button>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 1: OFFICIAL 2-PAGE PDF SHEET VIEW (+ KPI TOP & LEDGER BELOW) */}
+      {/* ================================================================= */}
+      {viewMode === 'pdf_sheet' && (
+        <div className="space-y-6">
+          {/* Executive Financial KPI Row (Top of Official PDF Sheet Tab) */}
+          <div className="no-print grid grid-cols-2 lg:grid-cols-5 gap-3">
+            {/* Focal KPI: Meal Rate (Strictly Bazaar Cost ÷ Total Meals) */}
+            <div className="col-span-2 lg:col-span-1 bg-slate-900 border border-slate-900 rounded-2xl p-4 sm:p-5 text-white flex flex-col justify-between">
+              <div className="text-xs font-medium text-slate-300">
+                মিল রেট (শুধু বাজার ÷ মিল)
+              </div>
+              <div className="mt-2 text-3xl font-bold font-mono-num tracking-tight">
+                ৳{toBnDigits(calc.mealRate.toFixed(2))}
+              </div>
+              <div className="mt-1.5 text-[11px] text-slate-300 tabular-nums">
+                মোট মিল: {toBnMeal(calc.grandMeals)} ({toBnDigits(calc.mealEatersCount)} জন) · ফিক্সড বিল বাদে
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">মোট বাজার খরচ</div>
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono-num">
+                {formatTaka(Math.round(calc.totalBazaarCost))}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                {toBnDigits(targetMonthData.bazaarEntries.length)} টি বাজার এন্ট্রি
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">গ্যাস ও ফিক্সড বিল</div>
+              <div className="mt-2 text-2xl font-bold text-amber-700 font-mono-num">
+                {formatTaka(Math.round(calc.totalFixedExpenses))}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                {toBnDigits(calc.expenseHeadCalcs.length)} টি খরচের খাত
+              </div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">সর্বমোট মাসিক খরচ</div>
+              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono-num">
+                {formatTaka(Math.round(calc.grandTotalCost))}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">বাজার + গ্যাস + ফিক্সড</div>
+            </div>
+
+            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+              <div className="text-xs font-medium text-slate-500">মোট জমা (বাজার+এডভান্স)</div>
+              <div className="mt-2 text-2xl font-bold text-teal-700 font-mono-num">
+                {formatTaka(Math.round(calc.grandTotalCredit))}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                ফান্ড ব্যালেন্স: {formatTaka(Math.round(calc.messNetBalance))}
+              </div>
+            </div>
+          </div>
+
+          {/* -------------------- PAGE 1: দৈনিক মিল শিট -------------------- */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 print-container">
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  পাতা ১: মাসিক দৈনিক মিল শিট ({formatBengaliMonth(calc.monthKey)})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  তারিখ অনুযায়ী প্রতিটি সদস্যের দৈনিক মোট মিল ও প্রতিদিনের সর্বমোট মিল
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleJumpToExpenseHeads}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 hover:bg-teal-100 text-xs font-semibold text-teal-800 inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                >
+                  <Receipt className="w-3.5 h-3.5" />
+                  খরচের খাত ও টগল (পাতা ২) ↓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSheetPng(1)}
+                  disabled={capturingPage !== null}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {capturingPage === 1 ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ImageDown className="w-3.5 h-3.5" />
+                  )}
+                  পাতা ১ PNG ডাউনলোড
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <div
+                ref={page1Ref}
+                style={{
+                  backgroundColor: '#ffffff',
+                  color: '#000000',
+                  padding: '8px',
+                  minWidth: '860px',
+                  fontFamily: "'Hind Siliguri', sans-serif",
+                }}
+              >
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    border: '2px solid #000000',
+                    fontSize: '12px',
+                    color: '#000000',
+                  }}
+                >
+                  <thead>
+                    <tr style={headerShade}>
+                      <th style={{ ...cellBorder, width: '36px' }} rowSpan={2}>
+                        ক্রম
+                      </th>
+                      <th style={{ ...cellBorder, width: '48px' }} rowSpan={2}>
+                        দিন
+                      </th>
+                      <th style={{ ...cellBorder, width: '82px' }}>তারিখ</th>
+                      {calc.rows.map((r) => (
+                        <th
+                          key={r.member.id}
+                          style={{
+                            ...cellBorder,
+                            lineHeight: 1.25,
+                            padding: '6px 4px',
+                            minWidth: '64px',
+                          }}
+                        >
+                          {compactMemberLabel(r.member.name)}
+                        </th>
+                      ))}
+                      <th style={{ ...cellBorder, width: '76px', lineHeight: 1.25 }}>
+                        মোট মিল পার ডে
+                      </th>
+                    </tr>
+                    <tr style={headerShade}>
+                      <th style={{ ...cellBorder, padding: '3px 4px', fontSize: '11px' }}>০</th>
+                      {calc.rows.map((r, idx) => (
+                        <th
+                          key={`num-${r.member.id}`}
+                          style={{ ...cellBorder, padding: '3px 4px', fontSize: '11px' }}
+                        >
+                          {toBnDigits(idx + 1)}
+                        </th>
+                      ))}
+                      <th style={{ ...cellBorder, padding: '3px 4px' }} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pdfSheetData.dailyMatrixRows.length === 0 ? (
+                      <tr style={{ backgroundColor: '#ffffff' }}>
+                        <td
+                          colSpan={calc.rows.length + 4}
+                          style={{
+                            ...cellBorder,
+                            padding: '16px',
+                            color: '#64748b',
+                            fontWeight: 500,
+                          }}
+                        >
+                          এখনো কোনো দিনের মিল এন্ট্রি দেওয়া হয়নি — মিল এন্ট্রি দিলে এখানে তারিখ অনুযায়ী সারি স্বয়ংক্রিয়ভাবে যুক্ত হবে।
+                        </td>
+                      </tr>
+                    ) : (
+                      pdfSheetData.dailyMatrixRows.map((dRow) => {
+                        const hasDate = Boolean(dRow.dateStr);
+                        return (
+                          <tr key={dRow.serial} style={{ backgroundColor: '#ffffff' }}>
+                            <td style={{ ...cellBorder, fontWeight: 600, padding: '3px 4px' }}>
+                              {toBnDigits(dRow.serial)}
+                            </td>
+                            <td style={{ ...cellBorder, fontWeight: 600, padding: '3px 4px' }}>
+                              {dRow.dayShort}
+                            </td>
+                            <td
+                              style={{
+                                ...cellBorder,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: '#334155',
+                                padding: '3px 5px',
+                              }}
+                            >
+                              {toBnDigits(dRow.displayDate)}
+                            </td>
+                            {calc.rows.map((mRow) => {
+                              const val = dRow.mealsByMember[mRow.member.id];
+                              return (
+                                <td
+                                  key={`${dRow.serial}-${mRow.member.id}`}
+                                  style={{
+                                    ...cellBorder,
+                                    fontVariantNumeric: 'tabular-nums',
+                                    color: hasDate ? '#1e293b' : '#000000',
+                                    padding: '3px 4px',
+                                  }}
+                                >
+                                  {val !== null && val !== undefined ? formatMealNum(val) : ''}
+                                </td>
+                              );
+                            })}
+                            <td
+                              style={{
+                                ...cellBorder,
+                                backgroundColor: '#d9d9d9',
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                padding: '3px 5px',
+                              }}
+                            >
+                              {toBnMeal(dRow.dayTotal)}
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{ ...headerShade, borderTop: '2px solid #000000' }}>
+                      <td colSpan={3} style={{ ...cellBorder, padding: '6px', fontWeight: 700 }}>
+                        মোট মিল
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`tot-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            padding: '6px 4px',
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnMeal(r.totalMeals)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          padding: '6px 4px',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnMeal(calc.grandMeals)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          {/* ---- PAGE 2: বাজার হিসাব + মিল হিসাব + মোট খরচের হিসাব + দেনা পাওনার হিসাব ---- */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 print-container print-page-break">
+            <div className="no-print flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  পাতা ২: বাজার হিসাব, মোট খরচ ও দেনা পাওনার হিসাব ({formatBengaliMonth(calc.monthKey)})
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  তারিখসহ বাজার তালিকা, গ্যাস সিলিন্ডার (মিল খাওয়া বর্ডার অনুযায়ী), মোট খরচ এবং বাজার ও এডভান্স অনুযায়ী পাওনা-দেনা
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadSheetPng(2)}
+                  disabled={capturingPage !== null}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {capturingPage === 2 ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <ImageDown className="w-3.5 h-3.5" />
+                  )}
+                  পাতা ২ PNG ডাউনলোড
+                </button>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <div
+                ref={page2Ref}
+                style={{
+                  backgroundColor: '#ffffff',
+                  color: '#000000',
+                  padding: '8px',
+                  minWidth: '880px',
+                  fontFamily: "'Hind Siliguri', sans-serif",
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                }}
+              >
+                {/* TABLE 1: বাজার হিসাব (তারিখসহ) */}
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    border: '2px solid #000000',
+                    fontSize: '12px',
+                    color: '#000000',
+                  }}
+                >
+                  <thead>
+                    <tr style={headerShade}>
+                      <th
+                        colSpan={pdfSheetData.bazaarSlotCount + 3}
+                        style={{ ...cellBorder, padding: '6px', fontSize: '14px' }}
+                      >
+                        বাজার হিসাব ({formatBengaliMonth(calc.monthKey)}) — তারিখ ও টাকা
+                      </th>
+                    </tr>
+                    <tr style={headerShade}>
+                      <th style={{ ...cellBorder, width: '38px' }}>ক্রম</th>
+                      <th style={{ ...cellBorder, width: '165px' }}>সদস্য</th>
+                      {Array.from({ length: pdfSheetData.bazaarSlotCount }, (_, i) => (
+                        <th key={`baz-h-${i}`} style={{ ...cellBorder, minWidth: '64px' }}>
+                          তারিখ ও টাকা
+                        </th>
+                      ))}
+                      <th style={{ ...cellBorder, width: '82px' }}>মোট বাজার</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pdfSheetData.bazaarMemberRows.map((bRow) => (
+                      <tr key={bRow.member.id} style={{ backgroundColor: '#ffffff' }}>
+                        <td
+                          style={{
+                            ...cellBorder,
+                            backgroundColor: '#d9d9d9',
+                            fontWeight: 600,
+                            padding: '4px',
+                          }}
+                        >
+                          {toBnDigits(bRow.serial)}
+                        </td>
+                        <td
+                          style={{
+                            ...cellBorder,
+                            backgroundColor: '#d9d9d9',
+                            fontWeight: 600,
+                            padding: '4px 8px',
+                          }}
+                        >
+                          {compactMemberLabel(bRow.member.name)}
+                        </td>
+                        {Array.from({ length: pdfSheetData.bazaarSlotCount }, (_, idx) => {
+                          const entry = bRow.entries[idx];
+                          return (
+                            <td
+                              key={`${bRow.member.id}-slot-${idx}`}
+                              title={entry ? `${entry.date}: ${entry.description}` : undefined}
+                              style={{
+                                ...cellBorder,
+                                fontVariantNumeric: 'tabular-nums',
+                                padding: '3px 4px',
+                              }}
+                            >
+                              {entry ? (
+                                <div style={{ lineHeight: 1.2 }}>
+                                  <div
+                                    style={{
+                                      fontSize: '10px',
+                                      color: '#475569',
+                                      fontWeight: 500,
+                                    }}
+                                  >
+                                    {formatCompactBnDate(entry.date)}
+                                  </div>
+                                  <div
+                                    style={{
+                                      fontSize: '12px',
+                                      fontWeight: 700,
+                                      color: '#000000',
+                                    }}
+                                  >
+                                    ৳{toBnRound(entry.amount)}
+                                  </div>
+                                </div>
+                              ) : (
+                                ''
+                              )}
+                            </td>
+                          );
+                        })}
+                        <td
+                          style={{
+                            ...cellBorder,
+                            backgroundColor: '#d9d9d9',
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                            padding: '4px 6px',
+                          }}
+                        >
+                          {toBnRound(bRow.totalBazaar)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr style={{ ...headerShade, borderTop: '2px solid #000000' }}>
+                      <td
+                        colSpan={pdfSheetData.bazaarSlotCount + 2}
+                        style={{
+                          ...cellBorder,
+                          textAlign: 'right',
+                          padding: '6px 10px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        পুরো মাসে মোট বাজার
+                      </td>
+                      <td
+                        style={{
+                          ...cellBorder,
+                          padding: '6px',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.totalBazaarCost)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+
+                {/* TABLE 2: মিল হিসাব */}
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    border: '2px solid #000000',
+                    fontSize: '12px',
+                    color: '#000000',
+                  }}
+                >
+                  <thead>
+                    <tr style={headerShade}>
+                      <th
+                        colSpan={calc.rows.length + 2}
+                        style={{ ...cellBorder, padding: '6px', fontSize: '14px' }}
+                      >
+                        মিল হিসাব
+                      </th>
+                    </tr>
+                    <tr style={headerShade}>
+                      <th style={{ ...cellBorder, width: '185px' }}>খাত</th>
+                      {calc.rows.map((r) => (
+                        <th
+                          key={`mh-${r.member.id}`}
+                          style={{ ...cellBorder, padding: '5px 4px', lineHeight: 1.25 }}
+                        >
+                          {compactMemberLabel(r.member.name)}
+                        </th>
+                      ))}
+                      <th style={{ ...cellBorder, width: '78px' }}>মোট</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style={{ backgroundColor: '#ffffff' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700, padding: '5px 8px' }}>
+                        কে কত মিল খেয়েছে
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`me-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnMeal(r.totalMeals)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnMeal(calc.grandMeals)}
+                      </td>
+                    </tr>
+                    <tr style={{ backgroundColor: '#ffffff' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700, padding: '5px 8px' }}>
+                        কে কত বাজার খরচ করেছে
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`bc-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.totalBazaarSpent)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.totalBazaarCost)}
+                      </td>
+                    </tr>
+                  </tbody>
+                  <tfoot>
+                    <tr style={headerShade}>
+                      <td
+                        colSpan={calc.rows.length + 2}
+                        style={{
+                          ...cellBorder,
+                          padding: '6px',
+                          fontSize: '13.5px',
+                          fontWeight: 700,
+                        }}
+                      >
+                        মিল রেট {toBnDigits(calc.mealRate.toFixed(2))} (মিল খেয়েছে:{' '}
+                        {toBnDigits(calc.mealEatersCount)} জন)
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+
+                {/* TABLE 3A: মোট খরচের হিসাব (প্রথম কলামে দাম + ৩ ধরনের টগল + কাস্টম ইনপুট + শেষ কলামে যোগফল) */}
+                <table
+                  ref={expenseHeadsSectionRef}
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    border: '2px solid #000000',
+                    fontSize: '12px',
+                    color: '#000000',
+                  }}
+                >
+                  <thead>
+                    <tr style={headerShade}>
+                      <th
+                        colSpan={calc.rows.length + 2}
+                        style={{ ...cellBorder, padding: '6px 8px', fontSize: '14px' }}
+                      >
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                          }}
+                        >
+                          <span style={{ flex: 1, textAlign: 'center' }}>মোট খরচের হিসাব</span>
+                          {!isViewingArchive && !isExportingCapture && (
+                            <button
+                              type="button"
+                              onClick={() => setShowExtraForm((prev) => !prev)}
+                              className="no-print"
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px',
+                                padding: '4px 10px',
+                                borderRadius: '8px',
+                                backgroundColor: '#0f766e',
+                                color: '#ffffff',
+                                fontSize: '11.5px',
+                                fontWeight: 700,
+                                border: 'none',
+                                cursor: 'pointer',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              <Plus style={{ width: '13px', height: '13px' }} />
+                              <span>অতিরিক্ত খরচ</span>
+                            </button>
+                          )}
+                        </div>
+                      </th>
+                    </tr>
+                    <tr style={headerShade}>
+                      <th style={{ ...cellBorder, width: '235px', padding: '5px 6px' }}>
+                        {!isViewingArchive && !isExportingCapture
+                          ? 'খরচের খাত ও দাম'
+                          : 'খরচের খাত'}
+                      </th>
+                      {calc.rows.map((r) => (
+                        <th
+                          key={`tc-h-${r.member.id}`}
+                          style={{ ...cellBorder, padding: '5px 4px', lineHeight: 1.25 }}
+                        >
+                          {compactMemberLabel(r.member.name)}
+                        </th>
+                      ))}
+                      <th style={{ ...cellBorder, width: '78px', padding: '5px 4px' }}>মোট</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {/* Inline "+ অতিরিক্ত খরচ" Form Row inside Table 3A (Hidden on PDF/PNG/Print) */}
+                    {showExtraForm && !isViewingArchive && !isExportingCapture && (
+                      <tr className="no-print" style={{ backgroundColor: '#f0fdfa' }}>
+                        <td
+                          colSpan={calc.rows.length + 2}
+                          style={{ ...cellBorder, padding: '8px', textAlign: 'left' }}
+                        >
+                          <form
+                            onSubmit={handleAddExtraSubmit}
+                            style={{
+                              display: 'flex',
+                              flexWrap: 'wrap',
+                              alignItems: 'center',
+                              gap: '8px',
+                            }}
+                          >
+                            <input
+                              type="text"
+                              required
+                              placeholder="নতুন খাত (যেমন: হুজুরের খাবার, পানির বিল)"
+                              value={extraName}
+                              onChange={(e) => setExtraName(e.target.value)}
+                              style={{
+                                flex: '2 1 180px',
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid #94a3b8',
+                                backgroundColor: '#ffffff',
+                                fontSize: '12px',
+                                color: '#0f172a',
+                              }}
+                            />
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              required={extraSplitMode !== 'custom'}
+                              disabled={extraSplitMode === 'custom'}
+                              placeholder={
+                                extraSplitMode === 'custom'
+                                  ? 'কাস্টম (সেলে লিখুন)'
+                                  : 'টাকা (যেমন: ৫০০ বা 500)'
+                              }
+                              value={extraSplitMode === 'custom' ? '' : extraAmount}
+                              onChange={(e) =>
+                                setExtraAmount(sanitizeBnNumberInput(e.target.value, true))
+                              }
+                              style={{
+                                width: '140px',
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                border: '1px solid #94a3b8',
+                                backgroundColor:
+                                  extraSplitMode === 'custom' ? '#f1f5f9' : '#ffffff',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                color: '#0f172a',
+                              }}
+                            />
+                            <select
+                              value={extraSplitMode}
+                              onChange={(e) =>
+                                setExtraSplitMode(
+                                  e.target.value as 'equal' | 'meal_eaters' | 'custom'
+                                )
+                              }
+                              style={{
+                                padding: '6px 8px',
+                                borderRadius: '8px',
+                                border: '1px solid #94a3b8',
+                                backgroundColor: '#ffffff',
+                                fontSize: '11.5px',
+                                color: '#0f172a',
+                              }}
+                            >
+                              <option value="meal_eaters">
+                                যারা খেয়েছে ({toBnDigits(calc.mealEatersCount)} জন)
+                              </option>
+                              <option value="equal">
+                                সক্রিয় ({toBnDigits(activeMembersCount)} জন)
+                              </option>
+                              <option value="custom">কাস্টম (ম্যানুয়াল টাকা)</option>
+                            </select>
+                            <button
+                              type="submit"
+                              style={{
+                                padding: '6px 12px',
+                                borderRadius: '8px',
+                                backgroundColor: '#0f766e',
+                                color: '#ffffff',
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                border: 'none',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              যুক্ত করুন
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setShowExtraForm(false)}
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: '8px',
+                                backgroundColor: '#ffffff',
+                                color: '#475569',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                border: '1px solid #cbd5e1',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              বাতিল
+                            </button>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
+
+                    {/* Row 1: মিল খরচ পার পার্সন (Strictly Bazaar-only) */}
+                    <tr style={{ backgroundColor: '#ffffff' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700, padding: '6px 6px' }}>
+                        মিল খরচ পার পার্সন
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`mc-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.mealCost)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                          backgroundColor: '#f8fafc',
+                        }}
+                      >
+                        {toBnRound(calc.totalBazaarCost)}
+                      </td>
+                    </tr>
+
+                    {/* Rows 2+: Expense Heads (Col 1: Name + Price Input + 3 Mode Toggles | Cells: Share/Custom Input + ON/OFF Toggle | Last Col: Auto Sum) */}
+                    {calc.expenseHeadCalcs.map((eCalc) => {
+                      const participatingSet = new Set(eCalc.participatingMemberIds);
+                      const mode = eCalc.head.splitMode || 'equal';
+                      const isCustomMode = mode === 'custom';
+                      const displayedAmount =
+                        amountDrafts[eCalc.head.id] !== undefined
+                          ? amountDrafts[eCalc.head.id]
+                          : eCalc.head.amount === 0
+                          ? ''
+                          : toBnDigits(String(eCalc.head.amount));
+
+                      return (
+                        <tr key={eCalc.head.id} style={{ backgroundColor: '#ffffff' }}>
+                          {/* Column 1: Expense Name + Inline Price Input + 3 Split Mode Toggles */}
+                          <td
+                            style={{
+                              ...cellBorder,
+                              fontWeight: 700,
+                              padding: '5px 6px',
+                              textAlign:
+                                !isViewingArchive && !isExportingCapture ? 'left' : 'center',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent:
+                                  !isViewingArchive && !isExportingCapture
+                                    ? 'space-between'
+                                    : 'center',
+                                gap: '6px',
+                              }}
+                            >
+                              <div
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '4px',
+                                  minWidth: 0,
+                                }}
+                              >
+                                <span style={{ lineHeight: 1.2 }}>{eCalc.head.name}</span>
+                                {!isViewingArchive &&
+                                  !isExportingCapture &&
+                                  !eCalc.head.isDefault && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteExpenseHead(eCalc.head.id)}
+                                      title={`${eCalc.head.name} মুছুন`}
+                                      aria-label={`${eCalc.head.name} মুছুন`}
+                                      className="no-print"
+                                      style={{
+                                        border: 'none',
+                                        background: 'transparent',
+                                        color: '#dc2626',
+                                        cursor: 'pointer',
+                                        padding: '1px',
+                                        display: 'inline-flex',
+                                        flexShrink: 0,
+                                      }}
+                                    >
+                                      <Trash2 style={{ width: '12px', height: '12px' }} />
+                                    </button>
+                                  )}
+                              </div>
+
+                              {/* Inline Price Input right beside the expense head name (hidden in Custom mode & during capture) */}
+                              {!isViewingArchive && !isExportingCapture && !isCustomMode && (
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  value={displayedAmount}
+                                  placeholder="টাকা"
+                                  aria-label={`${eCalc.head.name} মোট দাম`}
+                                  className="no-print"
+                                  onChange={(e) => {
+                                    const bnStr = sanitizeBnNumberInput(e.target.value, true);
+                                    setAmountDrafts((prev) => ({
+                                      ...prev,
+                                      [eCalc.head.id]: bnStr,
+                                    }));
+                                    if (bnStr === '') {
+                                      onUpdateExpenseHeadAmount(eCalc.head.id, 0);
+                                    } else {
+                                      const val = parseBnOrEnNumber(bnStr);
+                                      if (!Number.isNaN(val) && val >= 0) {
+                                        onUpdateExpenseHeadAmount(eCalc.head.id, val);
+                                      }
+                                    }
+                                  }}
+                                  onBlur={() => {
+                                    setAmountDrafts((prev) => {
+                                      const next = { ...prev };
+                                      delete next[eCalc.head.id];
+                                      return next;
+                                    });
+                                  }}
+                                  style={{
+                                    width: '72px',
+                                    textAlign: 'center',
+                                    padding: '2px 5px',
+                                    borderRadius: '6px',
+                                    border: '1px solid #0f766e',
+                                    backgroundColor: '#f0fdfa',
+                                    color: '#0f172a',
+                                    fontWeight: 700,
+                                    fontSize: '11.5px',
+                                    flexShrink: 0,
+                                  }}
+                                />
+                              )}
+                            </div>
+
+                            {/* 3-Mode Toggle Controls (Hidden on PDF/PNG/Print) */}
+                            {!isViewingArchive && !isExportingCapture ? (
+                              <div
+                                className="no-print"
+                                style={{
+                                  display: 'flex',
+                                  flexWrap: 'wrap',
+                                  gap: '3px',
+                                  marginTop: '5px',
+                                }}
+                              >
+                                {(
+                                  [
+                                    {
+                                      id: 'meal_eaters' as const,
+                                      label: `যারা খেয়েছে (${toBnDigits(calc.mealEatersCount)})`,
+                                    },
+                                    {
+                                      id: 'equal' as const,
+                                      label: `সক্রিয় (${toBnDigits(activeMembersCount)})`,
+                                    },
+                                    {
+                                      id: 'custom' as const,
+                                      label: 'কাস্টম',
+                                    },
+                                  ] as const
+                                ).map((opt) => {
+                                  const active = mode === opt.id;
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() =>
+                                        onToggleExpenseSplitMode(eCalc.head.id, opt.id)
+                                      }
+                                      style={{
+                                        padding: '2px 5px',
+                                        borderRadius: '5px',
+                                        fontSize: '9.5px',
+                                        fontWeight: 700,
+                                        lineHeight: 1.2,
+                                        cursor: 'pointer',
+                                        border: active
+                                          ? '1px solid #0f766e'
+                                          : '1px solid #cbd5e1',
+                                        backgroundColor: active ? '#0f766e' : '#f8fafc',
+                                        color: active ? '#ffffff' : '#334155',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              <div
+                                style={{
+                                  fontSize: '10px',
+                                  fontWeight: 500,
+                                  color: '#334155',
+                                  marginTop: '2px',
+                                }}
+                              >
+                                {mode === 'meal_eaters'
+                                  ? `(যারা খেয়েছে: ${toBnDigits(
+                                      eCalc.participatingMemberIds.length
+                                    )} জন)`
+                                  : mode === 'custom'
+                                  ? `(কাস্টম: ${toBnDigits(
+                                      eCalc.participatingMemberIds.length
+                                    )} জন)`
+                                  : `(সক্রিয়: ${toBnDigits(
+                                      eCalc.participatingMemberIds.length
+                                    )} জন)`}
+                              </div>
+                            )}
+                          </td>
+
+                          {/* Member Share Cells (Auto-split or Custom Manual Input + Cell ON/OFF Toggle) */}
+                          {calc.rows.map((r) => {
+                            const isParticipating = participatingSet.has(r.member.id);
+                            const shareVal = r.fixedCostBreakdown[eCalc.head.id] ?? 0;
+                            const cellKey = `${eCalc.head.id}:${r.member.id}`;
+                            const rawCustomVal =
+                              eCalc.head.customMemberAmounts?.[r.member.id];
+                            const displayedCustom =
+                              customDrafts[cellKey] !== undefined
+                                ? customDrafts[cellKey]
+                                : rawCustomVal === undefined || rawCustomVal === 0
+                                ? ''
+                                : toBnDigits(String(rawCustomVal));
+
+                            return (
+                              <td
+                                key={`${eCalc.head.id}-${r.member.id}`}
+                                style={{
+                                  ...cellBorder,
+                                  fontWeight: 600,
+                                  fontVariantNumeric: 'tabular-nums',
+                                  backgroundColor:
+                                    !isExportingCapture && !isParticipating
+                                      ? '#f8fafc'
+                                      : '#ffffff',
+                                  color:
+                                    !isExportingCapture && !isParticipating
+                                      ? '#94a3b8'
+                                      : '#000000',
+                                  padding: '4px 3px',
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    gap: '3px',
+                                  }}
+                                >
+                                  {isCustomMode &&
+                                  isParticipating &&
+                                  !isViewingArchive &&
+                                  !isExportingCapture ? (
+                                    <input
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={displayedCustom}
+                                      placeholder="০"
+                                      aria-label={`${eCalc.head.name} - ${r.member.name} কাস্টম টাকা`}
+                                      onChange={(e) => {
+                                        const bnStr = sanitizeBnNumberInput(
+                                          e.target.value,
+                                          true
+                                        );
+                                        setCustomDrafts((prev) => ({
+                                          ...prev,
+                                          [cellKey]: bnStr,
+                                        }));
+                                        if (bnStr === '') {
+                                          onSetExpenseCustomAmount(
+                                            eCalc.head.id,
+                                            r.member.id,
+                                            0
+                                          );
+                                        } else {
+                                          const val = parseBnOrEnNumber(bnStr);
+                                          if (!Number.isNaN(val) && val >= 0) {
+                                            onSetExpenseCustomAmount(
+                                              eCalc.head.id,
+                                              r.member.id,
+                                              val
+                                            );
+                                          }
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        setCustomDrafts((prev) => {
+                                          const next = { ...prev };
+                                          delete next[cellKey];
+                                          return next;
+                                        });
+                                      }}
+                                      style={{
+                                        width: '54px',
+                                        textAlign: 'center',
+                                        padding: '2px 4px',
+                                        borderRadius: '5px',
+                                        border: '1px solid #0f766e',
+                                        backgroundColor: '#f0fdfa',
+                                        color: '#0f172a',
+                                        fontWeight: 700,
+                                        fontSize: '11.5px',
+                                      }}
+                                    />
+                                  ) : (
+                                    <span>{toBnRound(shareVal)}</span>
+                                  )}
+
+                                  {!isViewingArchive && !isExportingCapture && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onToggleExpenseMember(
+                                          eCalc.head.id,
+                                          r.member.id,
+                                          isParticipating
+                                        )
+                                      }
+                                      aria-pressed={isParticipating}
+                                      aria-label={`${eCalc.head.name} - ${r.member.name}`}
+                                      title={`${r.member.name}: ${
+                                        isParticipating
+                                          ? 'চালু আছে (বন্ধ করতে ক্লিক)'
+                                          : 'বন্ধ আছে (চালু করতে ক্লিক)'
+                                      }`}
+                                      className="no-print"
+                                      style={{
+                                        width: '28px',
+                                        height: '15px',
+                                        borderRadius: '9999px',
+                                        border: 'none',
+                                        padding: '2px',
+                                        cursor: 'pointer',
+                                        display: 'inline-flex',
+                                        alignItems: 'center',
+                                        justifyContent: isParticipating
+                                          ? 'flex-end'
+                                          : 'flex-start',
+                                        backgroundColor: isParticipating
+                                          ? '#0d9488'
+                                          : '#cbd5e1',
+                                        transition: 'background-color 150ms ease',
+                                      }}
+                                    >
+                                      <span
+                                        style={{
+                                          width: '11px',
+                                          height: '11px',
+                                          borderRadius: '9999px',
+                                          backgroundColor: '#ffffff',
+                                          display: 'block',
+                                        }}
+                                      />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            );
+                          })}
+
+                          {/* Rightmost Column: Always Read-Only Automatic Sum (যোগফল) */}
+                          <td
+                            style={{
+                              ...cellBorder,
+                              fontWeight: 700,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor: '#f8fafc',
+                              padding: '4px 5px',
+                            }}
+                          >
+                            {toBnRound(eCalc.effectiveTotal)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+
+                    <tr style={{ ...headerShade, borderTop: '2px solid #000000' }}>
+                      <td style={{ ...cellBorder, padding: '6px', fontWeight: 700 }}>
+                        মোট খরচ পার পার্সন
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`tp-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            padding: '6px 4px',
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.totalPayable)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          padding: '6px 4px',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.grandTotalCost)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                {/* TABLE 3B: দেনা পাওনার হিসাব */}
+                <table
+                  style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    border: '2px solid #000000',
+                    fontSize: '12px',
+                    color: '#000000',
+                  }}
+                >
+                  <thead>
+                    <tr style={headerShade}>
+                      <th
+                        colSpan={calc.rows.length + 2}
+                        style={{ ...cellBorder, padding: '6px', fontSize: '14px' }}
+                      >
+                        দেনা পাওনার হিসাব (মোট খরচ বনাম বাজার ও এডভান্স জমা)
+                      </th>
+                    </tr>
+                    <tr style={headerShade}>
+                      <th style={{ ...cellBorder, width: '185px' }}>হিসাবের বিবরণ</th>
+                      {calc.rows.map((r) => (
+                        <th
+                          key={`dp-h-${r.member.id}`}
+                          style={{ ...cellBorder, padding: '5px 4px', lineHeight: 1.25 }}
+                        >
+                          {compactMemberLabel(r.member.name)}
+                        </th>
+                      ))}
+                      <th style={{ ...cellBorder, width: '78px' }}>মোট</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr style={{ backgroundColor: '#ffffff' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700 }}>মোট খরচ</td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`dp-cost-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.totalPayable)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.grandTotalCost)}
+                      </td>
+                    </tr>
+
+                    <tr style={{ backgroundColor: '#ffffff' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700 }}>বাজার খরচ করেছে</td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`dp-baz-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.totalBazaarCredit)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.grandTotalBazaarCredit)}
+                      </td>
+                    </tr>
+
+                    <tr style={{ backgroundColor: '#ffffff' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700 }}>এডভান্স জমা করেছে</td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`dp-adv-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 600,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.totalAdvanceDeposit)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.grandTotalAdvanceDeposit)}
+                      </td>
+                    </tr>
+
+                    <tr style={{ backgroundColor: '#f1f5f9' }}>
+                      <td style={{ ...cellBorder, fontWeight: 700 }}>
+                        মোট জমা (বাজার + এডভান্স)
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`dp-totdep-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.totalCredit)}
+                        </td>
+                      ))}
+                      <td
+                        style={{
+                          ...cellBorder,
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.grandTotalCredit)}
+                      </td>
+                    </tr>
+
+                    <tr style={{ ...headerShade, borderTop: '2px solid #000000' }}>
+                      <td rowSpan={2} style={{ ...cellBorder, fontWeight: 700, fontSize: '13px' }}>
+                        পাওনা / দেনা
+                      </td>
+                      {calc.rows.map((r) => (
+                        <td
+                          key={`bal-${r.member.id}`}
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(r.balance)}
+                        </td>
+                      ))}
+                      <td
+                        rowSpan={2}
+                        style={{
+                          ...cellBorder,
+                          backgroundColor: '#d9d9d9',
+                          fontWeight: 700,
+                          fontVariantNumeric: 'tabular-nums',
+                        }}
+                      >
+                        {toBnRound(calc.messNetBalance)}
+                      </td>
+                    </tr>
+
+                    <tr>
+                      {calc.rows.map((r) => {
+                        const roundedBal = Math.round(r.balance);
+                        const isReceivable = roundedBal > 0;
+                        const isDue = roundedBal < 0;
+                        return (
+                          <td
+                            key={`st-${r.member.id}`}
+                            style={{
+                              ...cellBorder,
+                              padding: '7px 4px',
+                              fontWeight: 700,
+                              backgroundColor: isReceivable
+                                ? '#00b050'
+                                : isDue
+                                ? '#ff0000'
+                                : '#e2e8f0',
+                              color: isReceivable || isDue ? '#000000' : '#334155',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {isReceivable ? 'টাকা পাবে' : isDue ? 'টাকা দিবে' : 'পরিশোধিত'}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          {/* Interactive Member Ledger Table (Below Page 2 inside Official PDF Sheet Tab) */}
+          <section className="no-print bg-white border border-slate-200 rounded-2xl overflow-hidden">
+            <div className="p-5 border-b border-slate-100">
+              <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব — {formatBengaliMonth(calc.monthKey)}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                যেকোনো সদস্যের নামের উপর ক্লিক করে তার প্রতিটি খরচ, তারিখসহ বাজার ও জমার বিস্তারিত প্রমাণ দেখুন
+              </p>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-600">
+                    <th className="py-3.5 px-4">মেম্বারের নাম</th>
+                    <th className="py-3.5 px-3">মোট মিল</th>
+                    <th className="py-3.5 px-3 text-right">মিল খরচ</th>
+                    <th className="py-3.5 px-3 text-right">গ্যাস ও ফিক্সড</th>
+                    <th className="py-3.5 px-3 text-right">মোট খরচ</th>
+                    <th className="py-3.5 px-3 text-right">বাজার</th>
+                    <th className="py-3.5 px-3 text-right">এডভান্স</th>
+                    <th className="py-3.5 px-4 text-right">পাওনা / দেনা</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {calc.rows.map((row) => {
+                    const roundedBal = Math.round(row.balance);
+                    const isExpanded = expandedMemberId === row.member.id;
+                    const mealPct = Math.min(100, (row.totalMeals / maxMealsInMonth) * 100);
+                    const memberBazaars = targetMonthData.bazaarEntries
+                      .filter((b) => b.memberId === row.member.id)
+                      .sort((a, b) => a.date.localeCompare(b.date));
+                    const memberAdvances = targetMonthData.deposits
+                      .filter((d) => d.memberId === row.member.id && d.source !== 'bazaar')
+                      .sort((a, b) => a.date.localeCompare(b.date));
+
+                    return (
+                      <React.Fragment key={row.member.id}>
+                        <tr
+                          onClick={() =>
+                            setExpandedMemberId(isExpanded ? null : row.member.id)
+                          }
+                          className={`cursor-pointer transition-colors ${
+                            isExpanded ? 'bg-teal-50/50' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <td className="py-3.5 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                            <div className="flex items-center gap-1.5">
+                              {isExpanded ? (
+                                <ChevronUp className="w-4 h-4 text-teal-700 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                              )}
+                              <span>{row.member.name}</span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 min-w-[110px]">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-num font-bold text-slate-900 w-10">
+                                {toBnMeal(row.totalMeals)}
+                              </span>
+                              <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-teal-600 rounded-full"
+                                  style={{ width: `${mealPct}%` }}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {formatTaka(Math.round(row.mealCost))}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {formatTaka(Math.round(row.totalFixedCost))}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
+                            {formatTaka(Math.round(row.totalPayable))}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {formatTaka(Math.round(row.totalBazaarCredit))}
+                          </td>
+                          <td className="py-3.5 px-3 text-right font-mono-num text-slate-700 whitespace-nowrap">
+                            {formatTaka(Math.round(row.totalAdvanceDeposit))}
+                          </td>
+                          <td className="py-3.5 px-4 text-right font-mono-num font-bold whitespace-nowrap">
+                            {roundedBal > 0 ? (
+                              <span className="text-emerald-700">
+                                পাবে +{formatTaka(roundedBal)}
+                              </span>
+                            ) : roundedBal < 0 ? (
+                              <span className="text-rose-700">
+                                দিবে -{formatTaka(Math.abs(roundedBal))}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">পরিশোধিত</span>
+                            )}
+                          </td>
+                        </tr>
+
+                        {/* Expanded Challenge-Proof Breakdown */}
+                        {isExpanded && (
+                          <tr className="bg-slate-50/90">
+                            <td colSpan={8} className="p-4 sm:p-5">
+                              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                                {/* 1. Meal & Expense Head Breakdown */}
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+                                  <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                                    মিল ও খাতভিত্তিক খরচ
+                                  </div>
+                                  <div className="flex justify-between text-slate-600">
+                                    <span>সকাল / দুপুর / রাত:</span>
+                                    <span className="font-mono-num font-semibold text-slate-900">
+                                      {toBnMeal(row.totalMorning)} / {toBnMeal(row.totalNoon)} /{' '}
+                                      {toBnMeal(row.totalNight)}
+                                    </span>
+                                  </div>
+                                  <div className="flex justify-between text-slate-600">
+                                    <span>
+                                      মিল খরচ ({toBnMeal(row.totalMeals)} × ৳
+                                      {toBnDigits(calc.mealRate.toFixed(2))}):
+                                    </span>
+                                    <span className="font-mono-num font-semibold text-slate-900">
+                                      {formatTaka(Math.round(row.mealCost))}
+                                    </span>
+                                  </div>
+                                  {calc.expenseHeadCalcs.map((eCalc) => (
+                                    <div
+                                      key={eCalc.head.id}
+                                      className="flex justify-between text-slate-600"
+                                    >
+                                      <span>{eCalc.head.name}:</span>
+                                      <span className="font-mono-num font-semibold text-slate-900">
+                                        {formatTaka(
+                                          Math.round(
+                                            row.fixedCostBreakdown[eCalc.head.id] ?? 0
+                                          )
+                                        )}
+                                      </span>
+                                    </div>
+                                  ))}
+                                  <div className="flex justify-between pt-1.5 border-t border-slate-100 font-bold text-slate-900">
+                                    <span>সর্বমোট খরচ:</span>
+                                    <span className="font-mono-num">
+                                      {formatTaka(Math.round(row.totalPayable))}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {/* 2. Date-wise Bazaar Proof */}
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+                                  <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                                    তারিখসহ বাজারের প্রমাণ ({toBnDigits(memberBazaars.length)} বার)
+                                  </div>
+                                  {memberBazaars.length === 0 ? (
+                                    <p className="text-slate-400">
+                                      এই মাসে কোনো বাজার এন্ট্রি নেই।
+                                    </p>
+                                  ) : (
+                                    <ul className="space-y-1.5 max-h-36 overflow-y-auto">
+                                      {memberBazaars.map((b) => (
+                                        <li
+                                          key={b.id}
+                                          className="flex items-center justify-between gap-2 text-slate-700"
+                                        >
+                                          <span className="truncate">
+                                            <span className="font-mono-num text-slate-500">
+                                              {formatCompactBnDate(b.date)}
+                                            </span>{' '}
+                                            · {b.description}
+                                          </span>
+                                          <span className="font-mono-num font-semibold text-slate-900 shrink-0">
+                                            {formatTaka(Math.round(b.amount))}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+
+                                {/* 3. Date-wise Advance Deposit Proof */}
+                                <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
+                                  <div className="font-bold text-slate-800 border-b border-slate-100 pb-1.5">
+                                    এডভান্স জমার প্রমাণ ({toBnDigits(memberAdvances.length)} বার)
+                                  </div>
+                                  {memberAdvances.length === 0 ? (
+                                    <p className="text-slate-400">কোনো আলাদা এডভান্স জমা নেই।</p>
+                                  ) : (
+                                    <ul className="space-y-1.5 max-h-36 overflow-y-auto">
+                                      {memberAdvances.map((d) => (
+                                        <li
+                                          key={d.id}
+                                          className="flex items-center justify-between gap-2 text-slate-700"
+                                        >
+                                          <span className="truncate">
+                                            <span className="font-mono-num text-slate-500">
+                                              {formatCompactBnDate(d.date)}
+                                            </span>{' '}
+                                            · {d.note || 'জমা'}
+                                          </span>
+                                          <span className="font-mono-num font-semibold text-teal-700 shrink-0">
+                                            {formatTaka(Math.round(d.amount))}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  )}
+                                </div>
+                              </div>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+                <tfoot>
+                  <tr className="bg-slate-100 border-t-2 border-slate-300 font-bold text-slate-900">
+                    <td className="py-3.5 px-4">সর্বমোট</td>
+                    <td className="py-3.5 px-3 font-mono-num text-teal-800">
+                      {toBnMeal(calc.grandMeals)}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
+                      {formatTaka(Math.round(calc.totalBazaarCost))}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
+                      {formatTaka(Math.round(calc.totalFixedExpenses))}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
+                      {formatTaka(Math.round(calc.grandTotalCost))}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
+                      {formatTaka(Math.round(calc.grandTotalBazaarCredit))}
+                    </td>
+                    <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
+                      {formatTaka(Math.round(calc.grandTotalAdvanceDeposit))}
+                    </td>
+                    <td className="py-3.5 px-4 text-right font-mono-num whitespace-nowrap">
+                      {formatTaka(Math.round(calc.messNetBalance))}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* ================================================================= */}
+      {/* VIEW 3: ARCHIVE & BACKUP PROOF VAULT (FOR CHALLENGES)             */}
+      {/* ================================================================= */}
+      {viewMode === 'archive_vault' && (
+        <section className="no-print space-y-4">
+          <div className="bg-white border border-slate-200 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-teal-50 text-teal-700 shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  পূর্বের মাসের ব্যাকআপ ও আর্কাইভ ভল্ট (চ্যালেঞ্জ প্রুফ)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                  প্রতি মাসের শুরুতে <strong>“নতুন মাস শুরু (রিসেট)”</strong> করলে পূর্বের মাসের সম্পূর্ণ হিসাব (প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস, ফিক্সড বিল ও জমা) এখানে স্থায়ী ব্যাকআপ হিসেবে সংরক্ষিত হয় — পরবর্তীতে কেউ চ্যালেঞ্জ করলে সাথে সাথে দেখানো যাবে।
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
+                setShowResetModal(true);
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+            >
+              <RefreshCw className="w-4 h-4" />
+              মাস রিসেট ও ব্যাকআপ
+            </button>
+          </div>
+
+          {archiveKeys.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+              <div className="text-sm font-semibold text-slate-700">
+                এখনো কোনো পূর্বের মাসের ব্যাকআপ সংরক্ষিত হয়নি
+              </div>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                মাসের শুরুতে “নতুন মাস শুরু (রিসেট)” বাটনে ক্লিক করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) সম্পূর্ণ হিসাব স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হয়ে যাবে।
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {archiveKeys.map((key) => {
+                const arch = archives[key];
+                const archCalc = calculateMonthlySummary(arch, arch.membersSnapshot);
+                const archDateStr = arch.archivedAt
+                  ? formatBengaliDate(arch.archivedAt.slice(0, 10))
+                  : key;
+
+                return (
+                  <div
+                    key={key}
+                    className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4"
+                  >
+                    <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+                      <div>
+                        <h4 className="text-base font-bold text-slate-900">
+                          {formatBengaliMonth(key)} ({key})
+                        </h4>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          ব্যাকআপ সংরক্ষিত: {archDateStr}
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold text-teal-800 font-mono-num">
+                        মিল রেট ৳{toBnDigits(archCalc.mealRate.toFixed(2))}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 text-center bg-slate-50 border border-slate-200/80 rounded-xl p-3">
+                      <div>
+                        <div className="text-[11px] text-slate-500">মোট মিল</div>
+                        <div className="text-sm font-bold text-slate-900 font-mono-num">
+                          {toBnMeal(archCalc.grandMeals)}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">মোট বাজার</div>
+                        <div className="text-sm font-bold text-slate-900 font-mono-num">
+                          {formatTaka(Math.round(archCalc.totalBazaarCost))}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500">সর্বমোট খরচ</div>
+                        <div className="text-sm font-bold text-teal-800 font-mono-num">
+                          {formatTaka(Math.round(archCalc.grandTotalCost))}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedMonthKey(key);
+                          setViewMode('pdf_sheet');
+                        }}
+                        className="flex-1 min-h-[40px] px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                        সম্পূর্ণ প্রমাণ দেখুন
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          exportMonthlyExcel(
+                            archCalc,
+                            arch,
+                            arch.membersSnapshot,
+                            settings.messName
+                          );
+                          onToast(`📥 ${formatBengaliMonth(key)} Excel ডাউনলোড হয়েছে!`, 'success');
+                        }}
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        <FileSpreadsheet className="w-3.5 h-3.5" />
+                        Excel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          downloadArchiveJson(arch, arch.membersSnapshot, key);
+                          onToast(`💾 ${formatBengaliMonth(key)} JSON ব্যাকআপ ডাউনলোড হয়েছে!`, 'success');
+                        }}
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        <FileJson className="w-3.5 h-3.5" />
+                        JSON
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteArchiveKey(key)}
+                        title={`${formatBengaliMonth(key)} ব্যাকআপ ডিলিট করুন`}
+                        className="min-h-[40px] px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        ডিলিট
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* MONTH-START SYSTEM RESET & BACKUP PROOF MODAL */}
+      {showResetModal && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="summary-reset-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowResetModal(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-50 text-rose-600 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3
+                  id="summary-reset-modal-title"
+                  className="text-lg font-bold text-slate-900"
+                >
+                  মাসের শুরুতে সিস্টেম রিসেট ও ব্যাকআপ
+                </h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) এর সম্পূর্ণ হিসাব{' '}
+                  <strong>ব্যাকআপ আর্কাইভ ভল্টে</strong> স্থায়ীভাবে জমা থাকবে, যাতে পরবর্তীতে কেউ চ্যালেঞ্জ করলে সব প্রমাণ দেখানো যায়।
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5 text-slate-700">
+              <div className="flex justify-between">
+                <span>ব্যাকআপ হবে:</span>
+                <strong className="font-mono-num">
+                  {formatBengaliMonth(activeMonth.monthKey)} ({activeMonth.monthKey})
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span>মোট মিল / মিল রেট:</span>
+                <strong className="font-mono-num">
+                  {toBnMeal(activeCalc.grandMeals)} / ৳{toBnDigits(activeCalc.mealRate.toFixed(2))}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span>মোট বাজার খরচ:</span>
+                <strong className="font-mono-num">
+                  {formatTaka(Math.round(activeCalc.totalBazaarCost))}
+                </strong>
+              </div>
+              <div className="flex justify-between">
+                <span>সর্বমোট খরচ / মোট জমা:</span>
+                <strong className="font-mono-num">
+                  {formatTaka(Math.round(activeCalc.grandTotalCost))} /{' '}
+                  {formatTaka(Math.round(activeCalc.grandTotalCredit))}
+                </strong>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                কোন মাস থেকে নতুন হিসাব শুরু করবেন?
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <select
+                  aria-label="নতুন মাস নির্বাচন"
+                  value={nextMonthInput.split('-')[1] || '01'}
+                  onChange={(e) => {
+                    const yr = nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4);
+                    setNextMonthInput(`${yr}-${e.target.value}`);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                >
+                  {BN_MONTHS.map((mName, idx) => {
+                    const mm = String(idx + 1).padStart(2, '0');
+                    return (
+                      <option key={mm} value={mm}>
+                        {mName}
+                      </option>
+                    );
+                  })}
+                </select>
+                <select
+                  aria-label="নতুন বছর নির্বাচন"
+                  value={nextMonthInput.split('-')[0] || getDhakaMonthKey().slice(0, 4)}
+                  onChange={(e) => {
+                    const mm = nextMonthInput.split('-')[1] || '01';
+                    setNextMonthInput(`${e.target.value}-${mm}`);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                >
+                  {[2024, 2025, 2026, 2027, 2028, 2029, 2030].map((yr) => (
+                    <option key={yr} value={String(yr)}>
+                      {toBnDigits(yr)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setNextMonthInput(getDhakaMonthKey())}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                >
+                  চলতি মাস ({formatBengaliMonth(getDhakaMonthKey())})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNextMonthInput(getNextMonthKey(activeMonth.monthKey))}
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                >
+                  পরবর্তী মাস ({formatBengaliMonth(getNextMonthKey(activeMonth.monthKey))})
+                </button>
+              </div>
+              <div className="text-[11px] font-semibold text-teal-800">
+                নির্বাচিত শুরু মাস: {formatBengaliMonth(nextMonthInput)}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-teal-50 border border-teal-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={downloadExcelBeforeReset}
+                  onChange={(e) => setDownloadExcelBeforeReset(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-700"
+                />
+                <span className="text-xs text-teal-900 leading-relaxed">
+                  <strong>Excel প্রমাণ (.xlsx)</strong> ফাইল ডাউনলোড করে রাখুন
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={downloadJsonBeforeReset}
+                  onChange={(e) => setDownloadJsonBeforeReset(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-400 text-teal-700"
+                />
+                <span className="text-xs text-slate-800 leading-relaxed">
+                  <strong>JSON ব্যাকআপ ফাইল</strong> ডাউনলোড করে রাখুন (চ্যালেঞ্জ প্রুফ)
+                </span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmSystemReset}
+                className="flex-[1.6] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition"
+              >
+                ব্যাকআপ ও নতুন মাস শুরু
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ARCHIVE BACKUP PERMANENT DELETE WARNING MODAL */}
+      {pendingDeleteArchiveKey && archives[pendingDeleteArchiveKey] && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-archive-warning-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingDeleteArchiveKey(null);
+          }}
+        >
+          <div className="bg-white border border-rose-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-100 text-rose-700 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3
+                  id="delete-archive-warning-title"
+                  className="text-lg font-bold text-rose-900"
+                >
+                  সতর্কবার্তা: ব্যাকআপ স্থায়ীভাবে ডিলিট করবেন?
+                </h3>
+                <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                  আপনি <strong>{formatBengaliMonth(pendingDeleteArchiveKey)}</strong> (
+                  {pendingDeleteArchiveKey}) এর সংরক্ষিত ব্যাকআপ ডিলিট করতে যাচ্ছেন।
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 leading-relaxed space-y-1.5">
+              <p className="font-bold">⚠️ ডিলিট করার আগে ভালোভাবে যাচাই করুন:</p>
+              <p>
+                এই ব্যাকআপ মুছে ফেললে ওই মাসের প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস ও ফিক্সড বিল এবং জমার সমস্ত প্রমাণ স্থায়ীভাবে হারিয়ে যাবে — পরবর্তীতে আর ফেরত আনা যাবে না।
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const arch = archives[pendingDeleteArchiveKey];
+                downloadArchiveJson(arch, arch.membersSnapshot, pendingDeleteArchiveKey);
+                onToast(
+                  `💾 ${formatBengaliMonth(pendingDeleteArchiveKey)} JSON ব্যাকআপ ডাউনলোড হয়েছে!`,
+                  'success'
+                );
+              }}
+              className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+            >
+              <FileJson className="w-4 h-4 text-teal-700" />
+              ডিলিটের আগে JSON ব্যাকআপ ডাউনলোড করে রাখুন
+            </button>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteArchiveKey(null)}
+                className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const keyToDelete = pendingDeleteArchiveKey;
+                  if (selectedMonthKey === keyToDelete) {
+                    setSelectedMonthKey('ACTIVE');
+                  }
+                  onDeleteArchive(keyToDelete);
+                  setPendingDeleteArchiveKey(null);
+                }}
+                className="flex-[1.5] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+                হ্যাঁ, স্থায়ীভাবে ডিলিট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
