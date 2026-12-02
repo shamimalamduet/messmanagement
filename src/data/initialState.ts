@@ -85,7 +85,7 @@ export function createInitialState(): AppState {
     activeMonth: createEmptyMonthData(currentMonthKey),
     archives: {},
     settings: {
-      messName: 'দৈনিক মিল ম্যানেজমেন্ট',
+      messName: 'মেসখাতা',
       managerEmails: '',
       managerWhatsApp: '',
       cutoffTimes: ['08:30', '10:00', '17:00'],
@@ -173,6 +173,11 @@ export function loadAppState(): AppState {
       settings: {
         ...fallback.settings,
         ...(parsed.settings || {}),
+        messName:
+          !parsed.settings?.messName ||
+          parsed.settings.messName.trim() === 'দৈনিক মিল ম্যানেজমেন্ট'
+            ? 'মেসখাতা'
+            : parsed.settings.messName,
         cutoffTimes:
           Array.isArray(parsed.settings?.cutoffTimes) && parsed.settings.cutoffTimes.length > 0
             ? parsed.settings.cutoffTimes

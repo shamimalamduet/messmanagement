@@ -154,7 +154,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
     onUpdateSettings({
-      messName: messName.trim() || 'দৈনিক মিল ম্যানেজমেন্ট',
+      messName: messName.trim() || 'মেসখাতা',
       managerEmails: managerEmails.trim(),
       managerWhatsApp: managerWhatsApp.trim(),
       cutoffTimes: parseTimesList(cutoffStr, ['08:30', '10:00', '17:00']),
