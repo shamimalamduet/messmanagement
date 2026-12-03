@@ -702,7 +702,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
             <h3 className="text-sm sm:text-base font-bold text-slate-900">
               লাইভ দৈনিক মিল রিপোর্ট
               {hasUpdates && (
-                <span className="ml-2 text-xs font-semibold text-rose-700">
+                <span className="ml-2 text-xs font-semibold text-blue-700">
                   · {toBnDigits(dayLogs.length)} টি আপডেট
                 </span>
               )}
@@ -726,10 +726,10 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                 fontFamily: "'Hind Siliguri', sans-serif",
               }}
             >
-              {/* Header Banner: Blue (#1a73e8) or Red (#d93025) */}
+              {/* Header Banner: Always Normal Blue (#1a73e8) */}
               <div
                 style={{
-                  backgroundColor: isUpdateMode ? '#d93025' : '#1a73e8',
+                  backgroundColor: '#1a73e8',
                   color: '#ffffff',
                   padding: '18px 20px',
                 }}
@@ -765,37 +765,6 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
 
               {/* Body */}
               <div style={{ padding: '16px 18px 18px 18px', backgroundColor: '#ffffff' }}>
-                {/* Highlighted Update / Late Entry Alert Box (only in Update Mode) */}
-                {isUpdateMode && (
-                  <div
-                    style={{
-                      backgroundColor: '#fef2f2',
-                      border: '1px solid #fecaca',
-                      borderRadius: '12px',
-                      padding: '12px 14px',
-                      marginBottom: '15px',
-                      color: '#7f1d1d',
-                    }}
-                  >
-                    <div style={{ fontSize: '13.5px', fontWeight: 700, marginBottom: '5px' }}>
-                      ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
-                    </div>
-                    {latestLogsToShow.length > 0 ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                        {latestLogsToShow.map((log) => (
-                          <div key={log.id} style={{ fontSize: '13px', fontWeight: 500, lineHeight: 1.45, color: '#7f1d1d' }}>
-                            • {formatUpdateLogSentence(log)}
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div style={{ fontSize: '13px', fontWeight: 500, color: '#991b1b' }}>
-                        এই তারিখে কোনো লেট এন্ট্রি বা মিল পরিবর্তনের লগ পাওয়া যায়নি।
-                      </div>
-                    )}
-                  </div>
-                )}
-
                 {/* 4 Summary Stat Boxes */}
                 <div
                   style={{
@@ -876,8 +845,8 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
 
                   <div
                     style={{
-                      backgroundColor: isUpdateMode ? '#fef2f2' : '#eff6ff',
-                      border: isUpdateMode ? '1px solid #fca5a5' : '1px solid #bfdbfe',
+                      backgroundColor: '#eff6ff',
+                      border: '1px solid #bfdbfe',
                       borderRadius: '12px',
                       padding: '9px 6px',
                       textAlign: 'center',
@@ -887,7 +856,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                       style={{
                         fontSize: '12px',
                         fontWeight: 600,
-                        color: isUpdateMode ? '#991b1b' : '#1e40af',
+                        color: '#1e40af',
                       }}
                     >
                       সর্বমোট
@@ -896,7 +865,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                       style={{
                         fontSize: '21px',
                         fontWeight: 700,
-                        color: isUpdateMode ? '#d93025' : '#1a73e8',
+                        color: '#1a73e8',
                         marginTop: '2px',
                         fontVariantNumeric: 'tabular-nums',
                       }}
@@ -1062,6 +1031,31 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                     </tfoot>
                   </table>
                 </div>
+
+                {/* Highlighted Update / Late Entry Log Box (placed at bottom of report) */}
+                {isUpdateMode && latestLogsToShow.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: '#f8fafc',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '12px',
+                      padding: '12px 14px',
+                      marginTop: '14px',
+                      color: '#334155',
+                    }}
+                  >
+                    <div style={{ fontSize: '13.5px', fontWeight: 700, marginBottom: '5px', color: '#0f172a' }}>
+                      ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      {latestLogsToShow.map((log) => (
+                        <div key={log.id} style={{ fontSize: '13px', fontWeight: 500, lineHeight: 1.45, color: '#334155' }}>
+                          • {formatUpdateLogSentence(log)}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Card Footer Stamp */}
                 <div

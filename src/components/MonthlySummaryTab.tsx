@@ -15,12 +15,15 @@ import {
   ImageDown,
   Loader2,
   MessageCircle,
+  Pencil,
   Plus,
   Printer,
   Receipt,
   RefreshCw,
+  Save,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import { AppSettings, Member, MonthData, MonthlyArchive } from '../types';
 import { MonthlyAnalyticsCharts } from './MonthlyAnalyticsCharts';
@@ -69,6 +72,14 @@ interface MonthlySummaryTabProps {
     nextMode?: 'equal' | 'meal_eaters' | 'custom'
   ) => void;
   onSetExpenseCustomAmount: (headId: string, memberId: string, amount: number | null) => void;
+  onDeleteDayMeals?: (dateStr: string) => void;
+  onEditCellMeals?: (payload: {
+    date: string;
+    memberId: string;
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+  }) => void;
   onResetAndArchiveMonth: (nextMonthKey: string) => void;
   onDeleteArchive: (monthKey: string) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -130,6 +141,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   onToggleExpenseMember,
   onToggleExpenseSplitMode,
   onSetExpenseCustomAmount,
+  onDeleteDayMeals,
+  onEditCellMeals,
   onResetAndArchiveMonth,
   onDeleteArchive,
   onToast,
@@ -148,6 +161,51 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   const [amountDrafts, setAmountDrafts] = useState<Record<string, string>>({});
   const [customDrafts, setCustomDrafts] = useState<Record<string, string>>({});
   const [pendingDeleteArchiveKey, setPendingDeleteArchiveKey] = useState<string | null>(null);
+  const [archiveMathChallenge, setArchiveMathChallenge] = useState<{
+    question: string;
+    answer: number;
+  }>({ question: '৭ + ৫', answer: 12 });
+  const [archiveMathInput, setArchiveMathInput] = useState<string>('');
+
+  const createArchiveMathChallenge = () => {
+    const isAdd = Math.random() >= 0.5;
+    if (isAdd) {
+      const a = Math.floor(Math.random() * 9) + 3; // 3..11
+      const b = Math.floor(Math.random() * 8) + 2; // 2..9
+      return { question: `${toBnDigits(a)} + ${toBnDigits(b)}`, answer: a + b };
+    }
+    const a = Math.floor(Math.random() * 10) + 10; // 10..19
+    const b = Math.floor(Math.random() * (a - 3)) + 2; // 2..(a-2)
+    return { question: `${toBnDigits(a)} - ${toBnDigits(b)}`, answer: a - b };
+  };
+
+  const openDeleteArchiveModal = (key: string) => {
+    setArchiveMathChallenge(createArchiveMathChallenge());
+    setArchiveMathInput('');
+    setPendingDeleteArchiveKey(key);
+  };
+
+  const isArchiveMathVerified =
+    archiveMathInput.trim() !== '' &&
+    parseBnOrEnNumber(archiveMathInput.trim()) === archiveMathChallenge.answer;
+
+  // Page 1 Daily Meal Matrix: Cell Edit Modal & Date Row Delete Confirmation
+  const [editingCell, setEditingCell] = useState<{
+    dateStr: string;
+    displayDate: string;
+    memberId: string;
+    memberName: string;
+  } | null>(null);
+  const [cellMorningInput, setCellMorningInput] = useState<string>('');
+  const [cellNoonInput, setCellNoonInput] = useState<string>('');
+  const [cellNightInput, setCellNightInput] = useState<string>('');
+  const [pendingDeleteDateRow, setPendingDeleteDateRow] = useState<{
+    dateStr: string;
+    displayDate: string;
+    dayShort: string;
+    serial: number;
+    dayTotal: number;
+  } | null>(null);
 
   // Inline "+ নতুন খরচ" quick-add form inside Table 3A (মোট খরচের হিসাব)
   const [showExtraForm, setShowExtraForm] = useState<boolean>(false);
@@ -222,6 +280,68 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     () => Math.max(1, ...calc.rows.map((r) => r.totalMeals)),
     [calc.rows]
   );
+
+  const openCellEditor = (dateStr: string, displayDate: string, member: Member) => {
+    if (isViewingArchive || !onEditCellMeals || !dateStr) return;
+    const entry = targetMonthData.mealsByDate[dateStr]?.[member.id];
+    setCellMorningInput(
+      entry?.morning !== null && entry?.morning !== undefined && entry.morning > 0
+        ? toBnDigits(String(entry.morning))
+        : ''
+    );
+    setCellNoonInput(
+      entry?.noon !== null && entry?.noon !== undefined && entry.noon > 0
+        ? toBnDigits(String(entry.noon))
+        : ''
+    );
+    setCellNightInput(
+      entry?.night !== null && entry?.night !== undefined && entry.night > 0
+        ? toBnDigits(String(entry.night))
+        : ''
+    );
+    setEditingCell({
+      dateStr,
+      displayDate,
+      memberId: member.id,
+      memberName: member.name,
+    });
+  };
+
+  const parseCellOptionalMeal = (raw: string): number | null => {
+    const trimmed = raw.trim();
+    if (trimmed === '') return null;
+    const num = parseBnOrEnNumber(trimmed);
+    if (Number.isNaN(num) || num <= 0) return null;
+    return Math.round(num * 100) / 100;
+  };
+
+  const handleSaveCellEdit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCell || !onEditCellMeals) return;
+    onEditCellMeals({
+      date: editingCell.dateStr,
+      memberId: editingCell.memberId,
+      morning: parseCellOptionalMeal(cellMorningInput),
+      noon: parseCellOptionalMeal(cellNoonInput),
+      night: parseCellOptionalMeal(cellNightInput),
+    });
+    setEditingCell(null);
+  };
+
+  const handleClearCellEdit = () => {
+    if (!editingCell || !onEditCellMeals) return;
+    onEditCellMeals({
+      date: editingCell.dateStr,
+      memberId: editingCell.memberId,
+      morning: null,
+      noon: null,
+      night: null,
+    });
+    setEditingCell(null);
+  };
+
+  const canEditPage1Matrix =
+    !isViewingArchive && !exportingPdf && capturingPage === null && Boolean(onEditCellMeals);
 
   const handleAddExtraSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -731,7 +851,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   পাতা ১: মাসিক দৈনিক মিল শিট ({formatBengaliMonth(calc.monthKey)})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  তারিখ অনুযায়ী প্রতিটি সদস্যের দৈনিক মোট মিল ও প্রতিদিনের সর্বমোট মিল
+                  {!isViewingArchive && onEditCellMeals
+                    ? 'কোনো সদস্যের সেলে ক্লিক করে মিল এডিট করুন · ভুল তারিখের রো ডান পাশের ডিলিট বাটন দিয়ে মুছুন'
+                    : 'তারিখ অনুযায়ী প্রতিটি সদস্যের দৈনিক মোট মিল ও প্রতিদিনের সর্বমোট মিল'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -804,6 +926,15 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       <th style={{ ...cellBorder, width: '88px', lineHeight: 1.3 }}>
                         মোট মিল পার ডে
                       </th>
+                      {canEditPage1Matrix && onDeleteDayMeals && (
+                        <th
+                          className="no-print"
+                          rowSpan={2}
+                          style={{ ...cellBorder, width: '54px', padding: '5px 4px', fontSize: '12px' }}
+                        >
+                          মুছুন
+                        </th>
+                      )}
                     </tr>
                     <tr style={headerShade}>
                       <th style={{ ...cellBorder, padding: '4px 5px', fontSize: '12px' }}>০</th>
@@ -822,7 +953,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     {pdfSheetData.dailyMatrixRows.length === 0 ? (
                       <tr style={{ backgroundColor: '#ffffff' }}>
                         <td
-                          colSpan={calc.rows.length + 4}
+                          colSpan={calc.rows.length + 4 + (canEditPage1Matrix && onDeleteDayMeals ? 1 : 0)}
                           style={{
                             ...cellBorder,
                             padding: '18px',
@@ -835,10 +966,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       </tr>
                     ) : (
                       pdfSheetData.dailyMatrixRows.map((dRow, rowIdx) => {
-                        const hasDate = Boolean(dRow.dateStr);
+                        const rowDateStr = dRow.dateStr;
                         return (
                           <tr
-                            key={dRow.serial}
+                            key={rowDateStr || dRow.serial}
                             style={{ backgroundColor: rowIdx % 2 === 0 ? '#ffffff' : '#f8fafc' }}
                           >
                             <td style={{ ...cellBorder, fontWeight: 600, padding: '5px 5px' }}>
@@ -861,9 +992,30 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             </td>
                             {calc.rows.map((mRow) => {
                               const val = dRow.mealsByMember[mRow.member.id];
+                              const interactive = canEditPage1Matrix && Boolean(rowDateStr);
                               return (
                                 <td
-                                  key={`${dRow.serial}-${mRow.member.id}`}
+                                  key={`${rowDateStr || dRow.serial}-${mRow.member.id}`}
+                                  onClick={
+                                    canEditPage1Matrix && rowDateStr
+                                      ? () =>
+                                          openCellEditor(
+                                            rowDateStr,
+                                            dRow.displayDate,
+                                            mRow.member
+                                          )
+                                      : undefined
+                                  }
+                                  title={
+                                    interactive
+                                      ? `${mRow.member.name} (${toBnDigits(dRow.displayDate)}) — এডিট করতে ক্লিক করুন`
+                                      : undefined
+                                  }
+                                  className={
+                                    interactive
+                                      ? 'cursor-pointer hover:bg-teal-50 transition-colors'
+                                      : undefined
+                                  }
                                   style={{
                                     ...cellBorder,
                                     fontVariantNumeric: 'tabular-nums',
@@ -894,6 +1046,36 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             >
                               {toBnMeal(dRow.dayTotal)}
                             </td>
+                            {canEditPage1Matrix && onDeleteDayMeals && (
+                              <td
+                                className="no-print"
+                                style={{
+                                  ...cellBorder,
+                                  padding: '3px 4px',
+                                  textAlign: 'center',
+                                }}
+                              >
+                                {rowDateStr ? (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPendingDeleteDateRow({
+                                        dateStr: rowDateStr,
+                                        displayDate: dRow.displayDate,
+                                        dayShort: dRow.dayShort,
+                                        serial: dRow.serial,
+                                        dayTotal: dRow.dayTotal,
+                                      })
+                                    }
+                                    title={`${toBnDigits(dRow.displayDate)} তারিখের পুরো রো ডিলিট করুন`}
+                                    aria-label={`${toBnDigits(dRow.displayDate)} রো ডিলিট করুন`}
+                                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg text-rose-600 hover:bg-rose-50 hover:text-rose-700 transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                ) : null}
+                              </td>
+                            )}
                           </tr>
                         );
                       })
@@ -927,6 +1109,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       >
                         {toBnMeal(calc.grandMeals)}
                       </td>
+                      {canEditPage1Matrix && onDeleteDayMeals && (
+                        <td className="no-print" style={{ ...cellBorder, padding: '5px 4px' }} />
+                      )}
                     </tr>
                   </tfoot>
                 </table>
@@ -2524,7 +2709,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setPendingDeleteArchiveKey(key)}
+                        onClick={() => openDeleteArchiveModal(key)}
                         title={`${archLabel} ব্যাকআপ ডিলিট করুন`}
                         className="min-h-[40px] px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                       >
@@ -2787,10 +2972,263 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               ডিলিটের আগে JSON ব্যাকআপ ডাউনলোড করে রাখুন
             </button>
 
+            {/* Small Math Verification Challenge (যোগ/বিয়োগ কনফার্মেশন) */}
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="archive-delete-math-input"
+                  className="text-xs font-bold text-slate-800"
+                >
+                  ডিলিট নিশ্চিত করতে নিচের হিসাবটির উত্তর লিখুন:
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setArchiveMathChallenge(createArchiveMathChallenge());
+                    setArchiveMathInput('');
+                  }}
+                  className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 underline"
+                >
+                  নতুন প্রশ্ন
+                </button>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-base font-bold font-mono-num text-slate-900 whitespace-nowrap select-none">
+                  {archiveMathChallenge.question} = ?
+                </div>
+                <input
+                  id="archive-delete-math-input"
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="উত্তর লিখুন"
+                  value={archiveMathInput}
+                  onChange={(e) => setArchiveMathInput(sanitizeBnNumberInput(e.target.value, false))}
+                  className={`flex-1 min-h-[42px] px-3.5 rounded-xl border bg-white text-base font-bold font-mono-num text-slate-900 focus:outline-none focus:ring-2 ${
+                    isArchiveMathVerified
+                      ? 'border-emerald-500 focus:ring-emerald-500/25'
+                      : 'border-slate-300 focus:ring-rose-500/25 focus:border-rose-500'
+                  }`}
+                />
+              </div>
+              {archiveMathInput.trim() !== '' && !isArchiveMathVerified && (
+                <p className="text-[11px] font-medium text-rose-600">
+                  উত্তর সঠিক হয়নি — সঠিক সংখ্যাটি লিখলে ডিলিট বাটন চালু হবে।
+                </p>
+              )}
+              {isArchiveMathVerified && (
+                <p className="text-[11px] font-semibold text-emerald-700">
+                  ✓ উত্তর সঠিক হয়েছে — এখন ডিলিট করতে পারবেন।
+                </p>
+              )}
+            </div>
+
             <div className="flex items-center gap-2.5 pt-1">
               <button
                 type="button"
-                onClick={() => setPendingDeleteArchiveKey(null)}
+                onClick={() => {
+                  setPendingDeleteArchiveKey(null);
+                  setArchiveMathInput('');
+                }}
+                className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={!isArchiveMathVerified}
+                onClick={() => {
+                  if (!isArchiveMathVerified) return;
+                  const keyToDelete = pendingDeleteArchiveKey;
+                  if (selectedMonthKey === keyToDelete) {
+                    setSelectedMonthKey('ACTIVE');
+                  }
+                  onDeleteArchive(keyToDelete);
+                  setPendingDeleteArchiveKey(null);
+                  setArchiveMathInput('');
+                }}
+                className="flex-[1.5] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+                হ্যাঁ, স্থায়ীভাবে ডিলিট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Page 1 Daily Meal Cell Edit Modal */}
+      {editingCell && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cell-meal-edit-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEditingCell(null);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-center text-teal-700 shrink-0">
+                  <Pencil className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 id="cell-meal-edit-title" className="text-base font-bold text-slate-900">
+                    মিল এডিট করুন
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    <strong>{editingCell.memberName}</strong> · {formatBengaliDate(editingCell.dateStr)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingCell(null)}
+                aria-label="বন্ধ করুন"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveCellEdit} className="space-y-3.5">
+              {(
+                [
+                  { key: 'morning', label: 'সকাল', value: cellMorningInput, setter: setCellMorningInput },
+                  { key: 'noon', label: 'দুপুর', value: cellNoonInput, setter: setCellNoonInput },
+                  { key: 'night', label: 'রাত', value: cellNightInput, setter: setCellNightInput },
+                ] as const
+              ).map((slot) => (
+                <div
+                  key={slot.key}
+                  className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2"
+                >
+                  <div className="flex items-center justify-between">
+                    <label
+                      htmlFor={`cell-edit-${slot.key}`}
+                      className="text-sm font-semibold text-slate-800"
+                    >
+                      {slot.label}
+                    </label>
+                    <input
+                      id={`cell-edit-${slot.key}`}
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="০ বা খালি (-)"
+                      value={slot.value}
+                      onChange={(e) =>
+                        slot.setter(sanitizeBnNumberInput(e.target.value, true))
+                      }
+                      className="w-32 min-h-[38px] px-3 rounded-lg border border-slate-300 bg-white text-right text-sm font-bold font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[0, 0.5, 1, 2].map((qv) => {
+                      const isSelected =
+                        qv === 0
+                          ? slot.value.trim() === '' || parseBnOrEnNumber(slot.value) === 0
+                          : slot.value.trim() !== '' && parseBnOrEnNumber(slot.value) === qv;
+                      return (
+                        <button
+                          key={qv}
+                          type="button"
+                          onClick={() => slot.setter(qv === 0 ? '' : toBnDigits(String(qv)))}
+                          className={`min-h-[34px] rounded-lg text-xs font-semibold font-mono-num transition ${
+                            isSelected
+                              ? 'bg-teal-700 text-white border border-teal-700'
+                              : 'bg-white text-slate-700 border border-slate-300 hover:border-teal-500'
+                          }`}
+                        >
+                          {qv === 0 ? '- (০)' : toBnDigits(String(qv))}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+
+              <div className="px-3.5 py-2.5 rounded-xl bg-teal-50 border border-teal-200 flex items-center justify-between text-xs font-semibold text-teal-900">
+                <span>এই তারিখে মোট মিল:</span>
+                <span className="text-sm font-bold font-mono-num">
+                  {formatMealCount(
+                    (parseCellOptionalMeal(cellMorningInput) ?? 0) +
+                      (parseCellOptionalMeal(cellNoonInput) ?? 0) +
+                      (parseCellOptionalMeal(cellNightInput) ?? 0)
+                  )}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleClearCellEdit}
+                  className="min-h-[42px] px-3 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  মুছুন (-)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingCell(null)}
+                  className="flex-1 min-h-[42px] px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold transition"
+                >
+                  বাতিল
+                </button>
+                <button
+                  type="submit"
+                  className="flex-[1.5] min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <Save className="w-4 h-4" />
+                  আপডেট করুন
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Page 1 Delete Entire Date Row Confirmation Modal */}
+      {pendingDeleteDateRow && onDeleteDayMeals && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-date-row-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingDeleteDateRow(null);
+          }}
+        >
+          <div className="bg-white border border-rose-200 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-700 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 id="delete-date-row-title" className="text-base font-bold text-rose-900">
+                  এই তারিখের রো ডিলিট করবেন?
+                </h3>
+                <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                  তারিখ:{' '}
+                  <strong>
+                    {toBnDigits(pendingDeleteDateRow.serial)} · {pendingDeleteDateRow.dayShort} ·{' '}
+                    {toBnDigits(pendingDeleteDateRow.displayDate)}
+                  </strong>{' '}
+                  ({formatBengaliDate(pendingDeleteDateRow.dateStr)})
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 leading-relaxed">
+              এই তারিখে মোট{' '}
+              <strong>{formatMealCount(pendingDeleteDateRow.dayTotal)} টি মিল</strong> এন্ট্রি আছে।
+              ডিলিট করলে এই তারিখের সব সদস্যের মিল এন্ট্রি ও আপডেট লগ ডাটাবেস থেকে মুছে যাবে।
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteDateRow(null)}
                 className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
               >
                 বাতিল
@@ -2798,17 +3236,13 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  const keyToDelete = pendingDeleteArchiveKey;
-                  if (selectedMonthKey === keyToDelete) {
-                    setSelectedMonthKey('ACTIVE');
-                  }
-                  onDeleteArchive(keyToDelete);
-                  setPendingDeleteArchiveKey(null);
+                  onDeleteDayMeals(pendingDeleteDateRow.dateStr);
+                  setPendingDeleteDateRow(null);
                 }}
                 className="flex-[1.5] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
               >
                 <Trash2 className="w-4 h-4" />
-                হ্যাঁ, স্থায়ীভাবে ডিলিট করুন
+                হ্যাঁ, রো ডিলিট করুন
               </button>
             </div>
           </div>

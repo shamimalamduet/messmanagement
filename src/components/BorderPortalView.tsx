@@ -990,7 +990,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     onClick={() => setReportModeOverride('update')}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                       isUpdateMode
-                        ? 'bg-rose-600 text-white shadow-xs'
+                        ? 'bg-blue-600 text-white shadow-xs'
                         : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
@@ -1012,10 +1012,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   fontFamily: "'Hind Siliguri', sans-serif",
                 }}
               >
-                {/* Header Banner */}
+                {/* Header Banner: Always Normal Blue (#1a73e8) */}
                 <div
                   style={{
-                    backgroundColor: isUpdateMode ? '#d93025' : '#1a73e8',
+                    backgroundColor: '#1a73e8',
                     color: '#ffffff',
                     padding: '18px 18px',
                   }}
@@ -1051,36 +1051,6 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
                 {/* Body */}
                 <div style={{ padding: '14px 16px 16px 16px', backgroundColor: '#ffffff' }}>
-                  {isUpdateMode && (
-                    <div
-                      style={{
-                        backgroundColor: '#fef2f2',
-                        border: '1px solid #fecaca',
-                        borderRadius: '12px',
-                        padding: '11px 13px',
-                        marginBottom: '13px',
-                        color: '#7f1d1d',
-                      }}
-                    >
-                      <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '4px' }}>
-                        ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
-                      </div>
-                      {latestLogsToShow.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-                          {latestLogsToShow.map((log) => (
-                            <div key={log.id} style={{ fontSize: '12.5px', fontWeight: 500, lineHeight: 1.45, color: '#7f1d1d' }}>
-                              • {formatUpdateLogSentence(log)}
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <div style={{ fontSize: '12.5px', fontWeight: 500, color: '#991b1b' }}>
-                          সর্বশেষ মিল আপডেট অনুযায়ী পূর্ণাঙ্গ তালিকা নিচে দেওয়া হলো।
-                        </div>
-                      )}
-                    </div>
-                  )}
-
                   {/* 4 Summary Stat Boxes */}
                   <div
                     style={{
@@ -1161,8 +1131,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
                     <div
                       style={{
-                        backgroundColor: isUpdateMode ? '#fef2f2' : '#eff6ff',
-                        border: isUpdateMode ? '1px solid #fca5a5' : '1px solid #bfdbfe',
+                        backgroundColor: '#eff6ff',
+                        border: '1px solid #bfdbfe',
                         borderRadius: '12px',
                         padding: '8px 4px',
                         textAlign: 'center',
@@ -1172,7 +1142,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         style={{
                           fontSize: '11.5px',
                           fontWeight: 600,
-                          color: isUpdateMode ? '#991b1b' : '#1e40af',
+                          color: '#1e40af',
                         }}
                       >
                         সর্বমোট
@@ -1181,7 +1151,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         style={{
                           fontSize: '19px',
                           fontWeight: 700,
-                          color: isUpdateMode ? '#d93025' : '#1a73e8',
+                          color: '#1a73e8',
                           marginTop: '2px',
                           fontVariantNumeric: 'tabular-nums',
                         }}
@@ -1356,6 +1326,31 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         </tfoot>
                       </table>
                     </div>
+
+                    {/* Update / Late Entry Logs (placed at bottom of report) */}
+                    {isUpdateMode && latestLogsToShow.length > 0 && (
+                      <div
+                        style={{
+                          backgroundColor: '#f8fafc',
+                          border: '1px solid #cbd5e1',
+                          borderRadius: '12px',
+                          padding: '11px 13px',
+                          marginTop: '13px',
+                          color: '#334155',
+                        }}
+                      >
+                        <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '4px', color: '#0f172a' }}>
+                          ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                          {latestLogsToShow.map((log) => (
+                            <div key={log.id} style={{ fontSize: '12.5px', fontWeight: 500, lineHeight: 1.45, color: '#334155' }}>
+                              • {formatUpdateLogSentence(log)}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Card Footer Stamp */}
                     <div

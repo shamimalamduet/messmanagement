@@ -1018,20 +1018,28 @@ export async function saveMealAndDepositToCloud(params: {
     const mid = safeDocId(params.memberId);
 
     if (params.hasMealSubmission) {
+      const sMorning = sanitizeOptionalMeal(params.morning);
+      const sNoon = sanitizeOptionalMeal(params.noon);
+      const sNight = sanitizeOptionalMeal(params.night);
       const mealDocId = safeDocId(`${params.monthKey}__${params.date}__${mid}`);
-      batch.set(doc(db, 'messes', MESS_ID, 'meals', mealDocId), {
-        messId: MESS_ID,
-        ownerId: params.ownerId,
-        monthKey: params.monthKey,
-        date: params.date,
-        memberId: mid,
-        morning: sanitizeOptionalMeal(params.morning),
-        noon: sanitizeOptionalMeal(params.noon),
-        night: sanitizeOptionalMeal(params.night),
-        isLate: Boolean(params.isLate),
-        submittedByUid: params.submittedByUid,
-        updatedAt: serverTimestamp(),
-      });
+      const mealRef = doc(db, 'messes', MESS_ID, 'meals', mealDocId);
+      if (sMorning === null && sNoon === null && sNight === null) {
+        batch.delete(mealRef);
+      } else {
+        batch.set(mealRef, {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          monthKey: params.monthKey,
+          date: params.date,
+          memberId: mid,
+          morning: sMorning,
+          noon: sNoon,
+          night: sNight,
+          isLate: Boolean(params.isLate),
+          submittedByUid: params.submittedByUid,
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
 
     if (params.deposit && params.deposit.amount > 0) {
@@ -1089,6 +1097,83 @@ export async function saveMealAndDepositToCloud(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMemberMealFromCloud(params: {
+  monthKey: string;
+  date: string;
+  memberId: string;
+}): Promise<void> {
+  const path = `messes/${MESS_ID}/meals`;
+  try {
+    const mid = safeDocId(params.memberId);
+    const snap = await getDocs(
+      query(collection(db, 'messes', MESS_ID, 'meals'), where('messId', '==', MESS_ID))
+    );
+    const refsToDelete = snap.docs
+      .filter((docSnap) => {
+        const d = docSnap.data();
+        const docDate = typeof d.date === 'string' ? d.date : '';
+        const docMemberId = typeof d.memberId === 'string' ? d.memberId : '';
+        return (
+          (docDate === params.date && docMemberId === mid) ||
+          docSnap.id === safeDocId(`${params.monthKey}__${params.date}__${mid}`)
+        );
+      })
+      .map((docSnap) => docSnap.ref);
+
+    if (refsToDelete.length === 0) {
+      await deleteDoc(
+        doc(db, 'messes', MESS_ID, 'meals', safeDocId(`${params.monthKey}__${params.date}__${mid}`))
+      );
+      return;
+    }
+
+    const batch = writeBatch(db);
+    refsToDelete.forEach((r) => batch.delete(r));
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function deleteDayMealsFromCloud(params: {
+  monthKey: string;
+  date: string;
+}): Promise<void> {
+  const path = `messes/${MESS_ID}/meals`;
+  try {
+    const [mealsSnap, logsSnap] = await Promise.all([
+      getDocs(query(collection(db, 'messes', MESS_ID, 'meals'), where('messId', '==', MESS_ID))),
+      getDocs(
+        query(collection(db, 'messes', MESS_ID, 'updateLogs'), where('messId', '==', MESS_ID))
+      ),
+    ]);
+
+    const refsToDelete = [
+      ...mealsSnap.docs
+        .filter((docSnap) => {
+          const d = docSnap.data();
+          const docDate = typeof d.date === 'string' ? d.date : '';
+          return docDate === params.date || docSnap.id.includes(`__${params.date}__`);
+        })
+        .map((docSnap) => docSnap.ref),
+      ...logsSnap.docs
+        .filter((docSnap) => {
+          const d = docSnap.data();
+          return typeof d.date === 'string' && d.date === params.date;
+        })
+        .map((docSnap) => docSnap.ref),
+    ];
+
+    for (let i = 0; i < refsToDelete.length; i += 400) {
+      const batch = writeBatch(db);
+      refsToDelete.slice(i, i + 400).forEach((ref) => batch.delete(ref));
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

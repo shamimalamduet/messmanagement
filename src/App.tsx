@@ -29,10 +29,12 @@ import {
   DEFAULT_OWNER_ID,
   deleteArchiveFromCloud,
   deleteBazaarFromCloud,
+  deleteDayMealsFromCloud,
   deleteDepositFromCloud,
   deleteExpenseHeadFromCloud,
   deleteExpenseTemplateFromCloud,
   deleteMemberFromCloud,
+  deleteMemberMealFromCloud,
   ensureMessWorkspaceInitialized,
   markAllNotificationsReadInCloud,
   migrateStateToCloud,
@@ -61,6 +63,7 @@ import {
 } from './types';
 import {
   checkIsLateEntry,
+  formatBengaliDate,
   formatBengaliMonth,
   formatTime12Bn,
   getDhakaDateString,
@@ -425,9 +428,8 @@ export default function App() {
       let createdUpdateLog: MealUpdateLog | undefined;
       if (
         hasMealSubmission &&
-        (modifiedChanges.length > 0 ||
-          (hasEffectiveMealChange && lateCheck.isLate) ||
-          payload.forceUpdateLog)
+        hasEffectiveMealChange &&
+        (modifiedChanges.length > 0 || lateCheck.isLate || payload.forceUpdateLog)
       ) {
         const logType: MealUpdateLog['type'] =
           (modifiedChanges.length > 0 || payload.forceUpdateLog) && lateCheck.isLate
@@ -436,30 +438,13 @@ export default function App() {
             ? 'late'
             : 'update';
 
-        const fallbackAllChanges: MealChangeItem[] = [
-          payload.morning !== null || nextMorning !== null
-            ? { slot: 'morning', slotLabel: 'সকাল', from: prevMorning, to: nextMorning }
-            : null,
-          payload.noon !== null || nextNoon !== null
-            ? { slot: 'noon', slotLabel: 'দুপুর', from: prevNoon, to: nextNoon }
-            : null,
-          payload.night !== null || nextNight !== null
-            ? { slot: 'night', slotLabel: 'রাত', from: prevNight, to: nextNight }
-            : null,
-        ].filter((x): x is MealChangeItem => Boolean(x));
-
         createdUpdateLog = {
           id: `log_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
           date: payload.date,
           memberId: member.id,
           memberName: member.name,
           type: logType,
-          changes:
-            modifiedChanges.length > 0
-              ? modifiedChanges
-              : effectiveChanges.length > 0
-              ? effectiveChanges
-              : fallbackAllChanges,
+          changes: modifiedChanges.length > 0 ? modifiedChanges : effectiveChanges,
           timestamp: nowIso,
           dhakaTime: nowDhakaTime,
           emailPrompted: Boolean(state.settings.emailOnLateUpdate && lateCheck.isLate),
@@ -502,18 +487,27 @@ export default function App() {
       setState((prev) => {
         const nextMealsByDate = { ...prev.activeMonth.mealsByDate };
         if (hasMealSubmission) {
-          const prevDay = nextMealsByDate[payload.date] || {};
-          nextMealsByDate[payload.date] = {
-            ...prevDay,
-            [payload.memberId]: {
-              memberId: payload.memberId,
-              morning: nextMorning,
-              noon: nextNoon,
-              night: nextNight,
-              updatedAt: nowIso,
-              isLate: nextIsLate,
-            },
-          };
+          const prevDay = { ...(nextMealsByDate[payload.date] || {}) };
+          if (nextMorning === null && nextNoon === null && nextNight === null) {
+            delete prevDay[payload.memberId];
+            if (Object.keys(prevDay).length === 0) {
+              delete nextMealsByDate[payload.date];
+            } else {
+              nextMealsByDate[payload.date] = prevDay;
+            }
+          } else {
+            nextMealsByDate[payload.date] = {
+              ...prevDay,
+              [payload.memberId]: {
+                memberId: payload.memberId,
+                morning: nextMorning,
+                noon: nextNoon,
+                night: nextNight,
+                updatedAt: nowIso,
+                isLate: nextIsLate,
+              },
+            };
+          }
         }
 
         const nextLogsByDate = { ...prev.activeMonth.updateLogsByDate };
@@ -1410,6 +1404,116 @@ export default function App() {
     [state.archives, showToast, runCloudWrite]
   );
 
+  const handleDeleteDayMeals = useCallback(
+    (dateStr: string) => {
+      if (!dateStr) return;
+      const monthKey = state.activeMonth.monthKey;
+      setState((prev) => {
+        const nextMealsByDate = { ...prev.activeMonth.mealsByDate };
+        delete nextMealsByDate[dateStr];
+        const nextLogsByDate = { ...prev.activeMonth.updateLogsByDate };
+        delete nextLogsByDate[dateStr];
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            mealsByDate: nextMealsByDate,
+            updateLogsByDate: nextLogsByDate,
+          },
+        };
+      });
+      runCloudWrite(deleteDayMealsFromCloud({ monthKey, date: dateStr }));
+      showToast(`🗑️ ${formatBengaliDate(dateStr)} তারিখের রো ডিলিট করা হয়েছে।`, 'info');
+    },
+    [state.activeMonth.monthKey, showToast, runCloudWrite]
+  );
+
+  const handleEditCellMeals = useCallback(
+    (payload: {
+      date: string;
+      memberId: string;
+      morning: number | null;
+      noon: number | null;
+      night: number | null;
+    }) => {
+      const member = state.members.find((m) => m.id === payload.memberId);
+      if (!member || !payload.date) return;
+
+      const normPositive = (v: number | null | undefined): number | null =>
+        v !== null && v !== undefined && !Number.isNaN(v) && v > 0
+          ? Math.round(v * 100) / 100
+          : null;
+
+      const nextMorning = normPositive(payload.morning);
+      const nextNoon = normPositive(payload.noon);
+      const nextNight = normPositive(payload.night);
+      const isAllEmpty = nextMorning === null && nextNoon === null && nextNight === null;
+      const nowIso = new Date().toISOString();
+      const monthKey = state.activeMonth.monthKey;
+      const existingEntry = state.activeMonth.mealsByDate[payload.date]?.[payload.memberId];
+
+      setState((prev) => {
+        const nextMealsByDate = { ...prev.activeMonth.mealsByDate };
+        const prevDay = { ...(nextMealsByDate[payload.date] || {}) };
+        if (isAllEmpty) {
+          delete prevDay[payload.memberId];
+          if (Object.keys(prevDay).length === 0) {
+            delete nextMealsByDate[payload.date];
+          } else {
+            nextMealsByDate[payload.date] = prevDay;
+          }
+        } else {
+          nextMealsByDate[payload.date] = {
+            ...prevDay,
+            [payload.memberId]: {
+              memberId: payload.memberId,
+              morning: nextMorning,
+              noon: nextNoon,
+              night: nextNight,
+              updatedAt: nowIso,
+              isLate: existingEntry?.isLate || false,
+            },
+          };
+        }
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            mealsByDate: nextMealsByDate,
+          },
+        };
+      });
+
+      if (isAllEmpty) {
+        runCloudWrite(
+          deleteMemberMealFromCloud({
+            monthKey,
+            date: payload.date,
+            memberId: payload.memberId,
+          })
+        );
+        showToast(`🗑️ ${member.name} (${formatBengaliDate(payload.date)}) এর মিল মুছে ফেলা হয়েছে।`, 'info');
+      } else {
+        runCloudWrite(
+          saveMealAndDepositToCloud({
+            ownerId: ownerIdRef.current,
+            submittedByUid: DEFAULT_ACTOR_ID,
+            monthKey,
+            date: payload.date,
+            memberId: payload.memberId,
+            morning: nextMorning,
+            noon: nextNoon,
+            night: nextNight,
+            isLate: existingEntry?.isLate || false,
+            hasMealSubmission: true,
+          })
+        );
+        showToast(`✅ ${member.name} (${formatBengaliDate(payload.date)}) এর মিল আপডেট হয়েছে!`, 'success');
+      }
+    },
+    [state.members, state.activeMonth.monthKey, state.activeMonth.mealsByDate, showToast, runCloudWrite]
+  );
+
   const handleImportFullState = useCallback(
     (imported: AppState) => {
       const normalized: AppState = {
@@ -1637,6 +1741,8 @@ export default function App() {
             onToggleExpenseMember={handleToggleExpenseMember}
             onToggleExpenseSplitMode={handleToggleExpenseSplitMode}
             onSetExpenseCustomAmount={handleSetExpenseCustomAmount}
+            onDeleteDayMeals={handleDeleteDayMeals}
+            onEditCellMeals={handleEditCellMeals}
             onResetAndArchiveMonth={handleResetAndArchiveMonth}
             onDeleteArchive={handleDeleteArchive}
             onToast={showToast}

@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Download,
   Loader2,
   MessageCircle,
@@ -90,6 +91,13 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   const [depMemberId, setDepMemberId] = useState<string>(() => activeMembers[0]?.id || '');
   const [depAmount, setDepAmount] = useState<string>('');
   const [depNote, setDepNote] = useState<string>('');
+
+  // Delete warning confirmation state (prevents accidental 1-click deletion)
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<
+    | { kind: 'bazaar'; entry: BazaarEntry }
+    | { kind: 'deposit'; entry: DepositEntry }
+    | null
+  >(null);
 
   // PNG Download & WhatsApp Share states
   const [downloadingBazaarPng, setDownloadingBazaarPng] = useState(false);
@@ -546,7 +554,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                         <td className="py-3 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => onDeleteBazaar(item.id)}
+                            onClick={() => setPendingDeleteItem({ kind: 'bazaar', entry: item })}
                             aria-label="বাজার মুছুন"
                             className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                           >
@@ -752,7 +760,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                         <td className="py-3 px-3 text-right">
                           <button
                             type="button"
-                            onClick={() => onDeleteDeposit(dep.id)}
+                            onClick={() => setPendingDeleteItem({ kind: 'deposit', entry: dep })}
                             aria-label="জমা মুছুন"
                             className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
                           >
@@ -766,6 +774,105 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* Warning Confirmation Modal for Deleting Bazaar or Deposit Entries */}
+      {pendingDeleteItem && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bazaar-deposit-delete-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingDeleteItem(null);
+          }}
+        >
+          <div className="bg-white border border-rose-200 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-100 border border-rose-200 flex items-center justify-center text-rose-700 shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3
+                  id="bazaar-deposit-delete-title"
+                  className="text-base font-bold text-rose-900"
+                >
+                  {pendingDeleteItem.kind === 'bazaar'
+                    ? 'সতর্কবার্তা: বাজার এন্ট্রি ডিলিট করবেন?'
+                    : 'সতর্কবার্তা: জমা এন্ট্রি ডিলিট করবেন?'}
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  ডিলিট করলে এই রেকর্ডটি ডাটাবেস ও মাসিক হিসাব থেকে মুছে যাবে।
+                </p>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5 text-slate-700">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">তারিখ:</span>
+                <span className="font-semibold text-slate-900">
+                  {formatBengaliDate(pendingDeleteItem.entry.date).split(',')[0]}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">
+                  {pendingDeleteItem.kind === 'bazaar' ? 'বাজারকারী:' : 'সদস্য:'}
+                </span>
+                <span className="font-semibold text-slate-900">
+                  {memberNameMap.get(pendingDeleteItem.entry.memberId) ||
+                    pendingDeleteItem.entry.memberId}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">
+                  {pendingDeleteItem.kind === 'bazaar' ? 'বিবরণ:' : 'মন্তব্য:'}
+                </span>
+                <span className="font-semibold text-slate-900 text-right">
+                  {pendingDeleteItem.kind === 'bazaar'
+                    ? pendingDeleteItem.entry.description
+                    : pendingDeleteItem.entry.note || 'জমা'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-200">
+                <span className="text-slate-500">টাকার পরিমাণ:</span>
+                <span className="font-bold font-mono-num text-sm text-rose-700">
+                  {formatTaka(pendingDeleteItem.entry.amount)}
+                </span>
+              </div>
+            </div>
+
+            {pendingDeleteItem.kind === 'bazaar' && pendingDeleteItem.entry.linkedDepositId && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 leading-relaxed">
+                ⚠️ এই বাজার এন্ট্রির সাথে যুক্ত <strong>জমা রেকর্ডটিও</strong> একসাথে ডিলিট হয়ে যাবে।
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteItem(null)}
+                className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (pendingDeleteItem.kind === 'bazaar') {
+                    onDeleteBazaar(pendingDeleteItem.entry.id);
+                  } else {
+                    onDeleteDeposit(pendingDeleteItem.entry.id);
+                  }
+                  setPendingDeleteItem(null);
+                }}
+                className="flex-[1.5] min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <Trash2 className="w-4 h-4" />
+                হ্যাঁ, ডিলিট করুন
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

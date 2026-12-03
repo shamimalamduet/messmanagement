@@ -129,15 +129,6 @@ export function buildDailyReportText(
   lines.push(`👥 এন্ট্রি: ${toBnDigits(summary.enteredCount)}/${toBnDigits(summary.activeMemberCount)} জন`);
   lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  if (isUpdateMode && updateLogs.length > 0) {
-    lines.push('⚠️ *সর্বশেষ আপডেট:*');
-    const latestLogs = updateLogs.slice(-4).reverse();
-    for (const log of latestLogs) {
-      lines.push(`• ${formatUpdateLogSentence(log)}`);
-    }
-    lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  }
-
   lines.push('📊 *মোট মিল সামারি:*');
   lines.push(
     `• সকাল: ${formatMealCount(summary.totalMorning)}  |  দুপুর: ${formatMealCount(
@@ -208,6 +199,15 @@ export function buildDailyReportText(
       padVisualStart(formatMealCount(summary.grandTotal), totalW)
   );
   lines.push('```');
+
+  if (isUpdateMode && updateLogs.length > 0) {
+    lines.push('');
+    lines.push('⚠️ *সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:*');
+    const latestLogs = updateLogs.slice(-5).reverse();
+    for (const log of latestLogs) {
+      lines.push(`• ${formatUpdateLogSentence(log)}`);
+    }
+  }
 
   if (settings.managerWhatsApp && settings.managerWhatsApp.trim()) {
     lines.push('');
@@ -586,11 +586,11 @@ function wrapCanvasTextLines(
 function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTMLDivElement {
   const { dateStr, summary, updateLogs, settings, isUpdateMode, clockDisplay } = payload;
   const latestLogs = isUpdateMode ? updateLogs.slice(-5).reverse() : [];
-  const accentBg = isUpdateMode ? '#d93025' : '#1a73e8';
-  const totalBg = isUpdateMode ? '#fef2f2' : '#eff6ff';
-  const totalBd = isUpdateMode ? '#fca5a5' : '#bfdbfe';
-  const totalLabelColor = isUpdateMode ? '#991b1b' : '#1e40af';
-  const totalValColor = isUpdateMode ? '#d93025' : '#1a73e8';
+  const accentBg = '#1a73e8';
+  const totalBg = '#eff6ff';
+  const totalBd = '#bfdbfe';
+  const totalLabelColor = '#1e40af';
+  const totalValColor = '#1a73e8';
 
   const wrapper = document.createElement('div');
   wrapper.setAttribute('data-portrait-report-capture', 'true');
@@ -608,31 +608,26 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
   wrapper.style.border = '1px solid #cbd5e1';
   wrapper.style.overflow = 'hidden';
 
-  const logsHtml = isUpdateMode
-    ? `
-      <div style="background-color:#fef2f2;border:1px solid #fecaca;border-radius:12px;padding:12px 14px;margin-bottom:14px;color:#7f1d1d;">
-        <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;line-height:1.35;">
+  const logsHtml =
+    isUpdateMode && latestLogs.length > 0
+      ? `
+      <div style="background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:12px 14px;margin-top:14px;color:#334155;">
+        <div style="font-size:13.5px;font-weight:700;margin-bottom:6px;line-height:1.35;color:#0f172a;">
           ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
         </div>
-        ${
-          latestLogs.length > 0
-            ? `<div style="display:flex;flex-direction:column;gap:5px;">
-                ${latestLogs
-                  .map(
-                    (log) =>
-                      `<div style="font-size:13px;font-weight:500;line-height:1.45;color:#7f1d1d;">• ${escapeHtmlText(
-                        formatUpdateLogSentence(log)
-                      )}</div>`
-                  )
-                  .join('')}
-              </div>`
-            : `<div style="font-size:13px;font-weight:500;color:#991b1b;line-height:1.4;">
-                সর্বশেষ মিল আপডেট অনুযায়ী পূর্ণাঙ্গ তালিকা নিচে দেওয়া হলো।
-              </div>`
-        }
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          ${latestLogs
+            .map(
+              (log) =>
+                `<div style="font-size:13px;font-weight:500;line-height:1.45;color:#334155;">• ${escapeHtmlText(
+                  formatUpdateLogSentence(log)
+                )}</div>`
+            )
+            .join('')}
+        </div>
       </div>
     `
-    : '';
+      : '';
 
   const rowsHtml = summary.rows
     .map((row, index) => {
@@ -678,8 +673,6 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
     </div>
 
     <div style="padding:16px;background-color:#ffffff;display:flex;flex-direction:column;flex:1 1 auto;">
-      ${logsHtml}
-
       <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:16px;">
         <div style="background-color:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px 8px;text-align:center;">
           <div style="font-size:13px;font-weight:700;color:#92400e;">সকাল</div>
@@ -737,6 +730,8 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
         </table>
       </div>
 
+      ${logsHtml}
+
       <div style="margin-top:auto;padding-top:16px;display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:#475569;border-top:1px dashed #e2e8f0;margin-top:16px;">
         <span>তৈরির সময়: ${escapeHtmlText(clockDisplay)} (ঢাকা)</span>
         <span>মোট মিল: ${escapeHtmlText(formatMealCount(summary.grandTotal))}</span>
@@ -769,11 +764,7 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
 
   const headerHeight = 114;
   const logBoxHeight =
-    isUpdateMode
-      ? wrappedLogLines.length > 0
-        ? 42 + wrappedLogLines.length * 20
-        : 64
-      : 0;
+    isUpdateMode && wrappedLogLines.length > 0 ? 42 + wrappedLogLines.length * 20 : 0;
   const statsGridHeight = 72 * 2 + 10; // 2x2 grid for portrait readability
   const rowHeight = 40;
   const tableHeaderHeight = 40;
@@ -807,8 +798,8 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, totalHeight);
 
-  // Header Banner
-  ctx.fillStyle = isUpdateMode ? '#d93025' : '#1a73e8';
+  // Header Banner (Always Normal Blue #1a73e8)
+  ctx.fillStyle = '#1a73e8';
   ctx.fillRect(0, 0, width, headerHeight);
 
   ctx.fillStyle = '#ffffff';
@@ -839,31 +830,6 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
 
   let y = headerHeight + pad;
 
-  // Update logs box
-  if (isUpdateMode) {
-    ctx.fillStyle = '#fef2f2';
-    ctx.strokeStyle = '#fecaca';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.roundRect(pad, y, width - pad * 2, logBoxHeight, 12);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#7f1d1d';
-    ctx.font = `700 13.5px ${font}`;
-    ctx.fillText('⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:', pad + 12, y + 12);
-
-    ctx.font = `500 13px ${font}`;
-    if (wrappedLogLines.length > 0) {
-      wrappedLogLines.forEach((line, i) => {
-        ctx.fillText(line, pad + 12, y + 36 + i * 20);
-      });
-    } else {
-      ctx.fillText('সর্বশেষ মিল আপডেট অনুযায়ী পূর্ণাঙ্গ তালিকা নিচে দেওয়া হলো।', pad + 12, y + 36);
-    }
-    y += logBoxHeight + 14;
-  }
-
   // 2x2 Summary Stat Boxes for Mobile Portrait
   const statGap = 10;
   const statW = (width - pad * 2 - statGap) / 2;
@@ -875,10 +841,10 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
     {
       label: 'সর্বমোট মিল',
       val: formatMealCount(summary.grandTotal),
-      bg: isUpdateMode ? '#fef2f2' : '#eff6ff',
-      bd: isUpdateMode ? '#fca5a5' : '#bfdbfe',
-      lc: isUpdateMode ? '#991b1b' : '#1e40af',
-      vc: isUpdateMode ? '#d93025' : '#1a73e8',
+      bg: '#eff6ff',
+      bd: '#bfdbfe',
+      lc: '#1e40af',
+      vc: '#1a73e8',
     },
   ];
   stats.forEach((st, idx) => {
@@ -964,9 +930,33 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
   ctx.fillText(formatMealCount(summary.totalNoon), tableX + colNameW + colSlotW * 1.5, y + 12);
   ctx.fillText(formatMealCount(summary.totalNight), tableX + colNameW + colSlotW * 2.5, y + 12);
   ctx.textAlign = 'left';
+  y += tableFooterHeight;
+
+  // Update logs box placed at bottom of report (below member table)
+  if (logBoxHeight > 0) {
+    y += 14;
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(pad, y, width - pad * 2, logBoxHeight, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 13.5px ${font}`;
+    ctx.fillText('⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:', pad + 12, y + 12);
+
+    ctx.fillStyle = '#334155';
+    ctx.font = `500 13px ${font}`;
+    wrappedLogLines.forEach((line, i) => {
+      ctx.fillText(line, pad + 12, y + 36 + i * 20);
+    });
+    y += logBoxHeight;
+  }
 
   // Footer stamp pinned near bottom for balanced portrait ratio
-  const stampY = Math.max(y + tableFooterHeight + 16, totalHeight - 32);
+  const stampY = Math.max(y + 16, totalHeight - 32);
   ctx.fillStyle = '#475569';
   ctx.font = `600 12px ${font}`;
   ctx.fillText(`তৈরির সময়: ${clockDisplay} (ঢাকা)`, pad, stampY);
