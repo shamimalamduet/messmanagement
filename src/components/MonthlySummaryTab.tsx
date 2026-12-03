@@ -80,6 +80,7 @@ interface MonthlySummaryTabProps {
     noon: number | null;
     night: number | null;
   }) => void;
+  onSaveCurrentMonthBackup?: () => void;
   onResetAndArchiveMonth: (nextMonthKey: string) => void;
   onDeleteArchive: (monthKey: string) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -143,6 +144,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   onSetExpenseCustomAmount,
   onDeleteDayMeals,
   onEditCellMeals,
+  onSaveCurrentMonthBackup,
   onResetAndArchiveMonth,
   onDeleteArchive,
   onToast,
@@ -243,6 +245,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   const getArchiveDisplayLabel = (key: string, arch?: MonthlyArchive): string => {
     const mk = arch?.monthKey || key.slice(0, 7);
     const base = formatBengaliMonth(mk);
+    const isManualBackup = arch?.backupType === 'manual_backup' || key.includes('__backup_');
+    if (isManualBackup) return `${base} (বর্তমান ব্যাকআপ)`;
     const isResetBackup = arch?.backupType === 'current_reset' || key.includes('__reset_');
     return isResetBackup ? `${base} (রিসেট ব্যাকআপ)` : `${base} (${mk})`;
   };
@@ -2572,11 +2576,21 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   পূর্বের মাসের ব্যাকআপ ও আর্কাইভ ভল্ট (চ্যালেঞ্জ প্রুফ)
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  <strong>“বর্তমান মাস রিসেট করুন”</strong> অথবা <strong>“নতুন মাস শুরু করুন ও ব্যাকআপ নিন”</strong> — যেকোনো বাটনে রিসেট করলেই পূর্বের সম্পূর্ণ হিসাব (প্রতিদিনের মিল, তারিখসহ বাজার, গ্যাস, ফিক্সড বিল ও জমা) এখানে স্থায়ী ব্যাকআপ হিসেবে সংরক্ষিত হয় — পরবর্তীতে কেউ চ্যালেঞ্জ করলে সাথে সাথে দেখানো যাবে।
+                  <strong>“ব্যাকআপ রাখুন”</strong> বাটনে ক্লিক করলে চলতি মাসের কোনো ডেটা না মুছেই শুধু বর্তমান ডেটার (প্রতিদিনের মিল, বাজার, ফিক্সড বিল ও জমা) একটি স্থায়ী ব্যাকআপ সংরক্ষিত হবে। এছাড়া <strong>“বর্তমান মাস রিসেট করুন”</strong> বা <strong>“নতুন মাস শুরু করুন ও ব্যাকআপ নিন”</strong> বাটনে রিসেট করলেও পূর্বের হিসাব এখানে ব্যাকআপ থাকে।
                 </p>
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0">
+              {onSaveCurrentMonthBackup && (
+                <button
+                  type="button"
+                  onClick={onSaveCurrentMonthBackup}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                >
+                  <Save className="w-4 h-4" />
+                  ব্যাকআপ রাখুন
+                </button>
+              )}
               <button
                 type="button"
                 onClick={openCurrentMonthResetModal}
@@ -2597,13 +2611,25 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
           </div>
 
           {archiveKeys.length === 0 ? (
-            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-2">
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center space-y-3">
               <div className="text-sm font-semibold text-slate-700">
                 এখনো কোনো ব্যাকআপ সংরক্ষিত হয়নি
               </div>
               <p className="text-xs text-slate-500 max-w-md mx-auto">
-                “বর্তমান মাস রিসেট করুন” অথবা “নতুন মাস শুরু করুন ও ব্যাকআপ নিন” বাটনে ক্লিক করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) সম্পূর্ণ হিসাব স্বয়ংক্রিয়ভাবে এখানে সংরক্ষিত হয়ে যাবে।
+                “ব্যাকআপ রাখুন” বাটনে ক্লিক করলে চলতি মাসের ({formatBengaliMonth(activeMonth.monthKey)}) বর্তমান ডেটা কোনো পরিবর্তন ছাড়াই এখানে ব্যাকআপ হিসেবে সংরক্ষিত হয়ে যাবে।
               </p>
+              {onSaveCurrentMonthBackup && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={onSaveCurrentMonthBackup}
+                    className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <Save className="w-4 h-4" />
+                    ব্যাকআপ রাখুন
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -2613,9 +2639,23 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 const archDateStr = arch.archivedAt
                   ? formatBengaliDate(arch.archivedAt.slice(0, 10))
                   : arch.monthKey || key;
+                const archTimeStr = arch.archivedAt
+                  ? (() => {
+                      const dt = new Date(arch.archivedAt);
+                      if (Number.isNaN(dt.getTime())) return '';
+                      return dt.toLocaleTimeString('bn-BD', {
+                        timeZone: 'Asia/Dhaka',
+                        hour: 'numeric',
+                        minute: '2-digit',
+                      });
+                    })()
+                  : '';
                 const archLabel = getArchiveDisplayLabel(key, arch);
+                const isManualBackup =
+                  arch.backupType === 'manual_backup' || key.includes('__backup_');
                 const isResetBackup =
-                  arch.backupType === 'current_reset' || key.includes('__reset_');
+                  !isManualBackup &&
+                  (arch.backupType === 'current_reset' || key.includes('__reset_'));
 
                 return (
                   <div
@@ -2630,16 +2670,23 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                           </h4>
                           <span
                             className={`text-xs font-semibold px-2 py-0.5 rounded-md ${
-                              isResetBackup
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-teal-50 text-teal-800 border border-teal-200'
+                              isManualBackup
+                                ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                : isResetBackup
+                                  ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                  : 'bg-teal-50 text-teal-800 border border-teal-200'
                             }`}
                           >
-                            {isResetBackup ? 'রিসেট ব্যাকআপ' : 'মাসিক আর্কাইভ'}
+                            {isManualBackup
+                              ? 'বর্তমান ব্যাকআপ'
+                              : isResetBackup
+                                ? 'রিসেট ব্যাকআপ'
+                                : 'মাসিক আর্কাইভ'}
                           </span>
                         </div>
                         <p className="text-xs text-slate-500 mt-0.5">
                           ব্যাকআপ সংরক্ষিত: {archDateStr}
+                          {archTimeStr ? ` • ${archTimeStr}` : ''}
                         </p>
                       </div>
                       <span className="text-xs font-semibold text-teal-800 font-mono-num shrink-0">

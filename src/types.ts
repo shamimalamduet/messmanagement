@@ -126,7 +126,7 @@ export interface MonthData {
 export interface MonthlyArchive extends MonthData {
   archivedAt: string;
   membersSnapshot: Member[];
-  backupType?: 'month_close' | 'current_reset';
+  backupType?: 'month_close' | 'current_reset' | 'manual_backup';
 }
 
 export interface AppState {

@@ -474,7 +474,7 @@ export function subscribeToMessData(
     {
       monthKey: string;
       archivedAt: string;
-      backupType?: 'month_close' | 'current_reset';
+      backupType?: 'month_close' | 'current_reset' | 'manual_backup';
       snapshot?: MonthlyArchive | null;
     }
   > = {};
@@ -942,7 +942,7 @@ export function subscribeToMessData(
             {
               monthKey: string;
               archivedAt: string;
-              backupType?: 'month_close' | 'current_reset';
+              backupType?: 'month_close' | 'current_reset' | 'manual_backup';
               snapshot?: MonthlyArchive | null;
             }
           > = {};
@@ -961,7 +961,9 @@ export function subscribeToMessData(
               }
             }
             const bType =
-              d.backupType === 'current_reset' || d.backupType === 'month_close'
+              d.backupType === 'current_reset' ||
+              d.backupType === 'month_close' ||
+              d.backupType === 'manual_backup'
                 ? d.backupType
                 : undefined;
             map[docSnap.id] = {
@@ -1549,6 +1551,43 @@ export async function clearAllNotificationsInCloud(ids: string[]): Promise<void>
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function saveCurrentMonthBackupToCloud(params: {
+  ownerId: string;
+  archivedByUid: string;
+  monthKey: string;
+  archiveId: string;
+  archiveSnapshot: MonthlyArchive;
+}): Promise<void> {
+  let targetArchiveId = safeDocId(params.archiveId || `${params.monthKey}__backup_${Date.now()}`);
+  const path = `messes/${MESS_ID}/archives/${targetArchiveId}`;
+  try {
+    const existingArch = await getDoc(
+      doc(db, 'messes', MESS_ID, 'archives', targetArchiveId)
+    );
+    if (existingArch.exists()) {
+      targetArchiveId = safeDocId(`${params.monthKey}__backup_${Date.now()}`);
+    }
+
+    const serializedSnapshot = JSON.stringify({
+      ...params.archiveSnapshot,
+      backupType: 'manual_backup',
+    });
+    const archivePayload: Record<string, unknown> = {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      monthKey: params.monthKey,
+      archivedAt: serverTimestamp(),
+      archivedByUid: params.archivedByUid,
+    };
+    if (serializedSnapshot.length <= 880000) {
+      archivePayload.snapshotJson = serializedSnapshot;
+    }
+    await setDoc(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 

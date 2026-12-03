@@ -92,7 +92,8 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
 
     for (const [key, arch] of Object.entries(archives)) {
       const isResetBackup = arch.backupType === 'current_reset' || key.includes('__reset_');
-      if (isResetBackup) continue;
+      const isManualBackup = arch.backupType === 'manual_backup' || key.includes('__backup_');
+      if (isResetBackup || isManualBackup) continue;
       const mKey = arch.monthKey || key;
       if (mKey === activeMonth.monthKey) continue;
       const mList = arch.membersSnapshot?.length ? arch.membersSnapshot : members;

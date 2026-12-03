@@ -39,6 +39,7 @@ import {
   markAllNotificationsReadInCloud,
   migrateStateToCloud,
   pushNotificationToCloud,
+  saveCurrentMonthBackupToCloud,
   saveMealAndDepositToCloud,
   saveWorkspaceSettingsToCloud,
   setManagerMemberInCloud,
@@ -1384,6 +1385,64 @@ export default function App() {
     ]
   );
 
+  const handleSaveCurrentMonthBackup = useCallback(() => {
+    const monthKey = state.activeMonth.monthKey;
+    const archiveId = `${monthKey}__backup_${Date.now()}`;
+    const archiveEntry: MonthlyArchive = {
+      ...state.activeMonth,
+      mealsByDate: Object.fromEntries(
+        Object.entries(state.activeMonth.mealsByDate).map(([d, row]) => [
+          d,
+          Object.fromEntries(
+            Object.entries(row).map(([mid, entry]) => [mid, { ...entry }])
+          ),
+        ])
+      ),
+      updateLogsByDate: Object.fromEntries(
+        Object.entries(state.activeMonth.updateLogsByDate).map(([d, logs]) => [
+          d,
+          logs.map((l) => ({ ...l, changes: l.changes.map((c) => ({ ...c })) })),
+        ])
+      ),
+      bazaarEntries: state.activeMonth.bazaarEntries.map((b) => ({ ...b })),
+      expenseHeads: state.activeMonth.expenseHeads.map((h) => ({
+        ...h,
+        excludedMemberIds: [...(h.excludedMemberIds || [])],
+        includedMemberIds: h.includedMemberIds ? [...h.includedMemberIds] : undefined,
+        customMemberAmounts: h.customMemberAmounts
+          ? { ...h.customMemberAmounts }
+          : undefined,
+      })),
+      deposits: state.activeMonth.deposits.map((dep) => ({ ...dep })),
+      archivedAt: new Date().toISOString(),
+      backupType: 'manual_backup',
+      membersSnapshot: state.members.map((m) => ({ ...m })),
+    };
+
+    setState((prev) => ({
+      ...prev,
+      archives: {
+        ...prev.archives,
+        [archiveId]: archiveEntry,
+      },
+    }));
+
+    runCloudWrite(
+      saveCurrentMonthBackupToCloud({
+        ownerId: ownerIdRef.current,
+        archivedByUid: DEFAULT_ACTOR_ID,
+        monthKey,
+        archiveId,
+        archiveSnapshot: archiveEntry,
+      })
+    );
+
+    showToast(
+      `💾 ${formatBengaliMonth(monthKey)} এর বর্তমান ডেটা ব্যাকআপ ভল্টে সংরক্ষিত হয়েছে!`,
+      'success'
+    );
+  }, [state.activeMonth, state.members, showToast, runCloudWrite]);
+
   const handleDeleteArchive = useCallback(
     (archiveKey: string) => {
       const targetMonthKey = state.archives[archiveKey]?.monthKey || archiveKey.slice(0, 7);
@@ -1743,6 +1802,7 @@ export default function App() {
             onSetExpenseCustomAmount={handleSetExpenseCustomAmount}
             onDeleteDayMeals={handleDeleteDayMeals}
             onEditCellMeals={handleEditCellMeals}
+            onSaveCurrentMonthBackup={handleSaveCurrentMonthBackup}
             onResetAndArchiveMonth={handleResetAndArchiveMonth}
             onDeleteArchive={handleDeleteArchive}
             onToast={showToast}
