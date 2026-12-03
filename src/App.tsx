@@ -321,12 +321,19 @@ export default function App() {
       depositAmount: number | null;
       depositNote?: string;
       forceUpdateLog?: boolean;
+      isExistingEdit?: boolean;
     }) => {
       const member = state.members.find((m) => m.id === payload.memberId);
       if (!member) return { saved: false, shouldOfferEmail: false };
 
+      const existingDay = state.activeMonth.mealsByDate[payload.date] || {};
+      const existingEntry: DailyMealEntry | undefined = existingDay[payload.memberId];
+
       const hasMealSubmission =
-        payload.morning !== null || payload.noon !== null || payload.night !== null;
+        payload.morning !== null ||
+        payload.noon !== null ||
+        payload.night !== null ||
+        Boolean(payload.isExistingEdit && existingEntry);
       const hasDeposit = payload.depositAmount !== null && payload.depositAmount > 0;
 
       if (!hasMealSubmission && !hasDeposit) {
@@ -337,14 +344,24 @@ export default function App() {
       const nowIso = new Date(nowMs).toISOString();
       const nowDhakaTime = getDhakaTimeString();
 
-      const existingDay = state.activeMonth.mealsByDate[payload.date] || {};
-      const existingEntry: DailyMealEntry | undefined = existingDay[payload.memberId];
+      const normPositive = (v: number | null | undefined): number | null =>
+        v !== null && v !== undefined && !Number.isNaN(v) && v > 0 ? v : null;
 
-      // Smart Overwrite: keep existing values if submitted field is null
-      const nextMorning =
-        payload.morning !== null ? payload.morning : existingEntry?.morning ?? null;
-      const nextNoon = payload.noon !== null ? payload.noon : existingEntry?.noon ?? null;
-      const nextNight = payload.night !== null ? payload.night : existingEntry?.night ?? null;
+      const prevMorning = normPositive(existingEntry?.morning);
+      const prevNoon = normPositive(existingEntry?.noon);
+      const prevNight = normPositive(existingEntry?.night);
+
+      // Normalize 0 -> null so 0 meals are stored as null ('-' in DB and reports).
+      // When editing a pre-filled existing entry, clearing a slot or choosing 0 clears it to null.
+      const resolveSlot = (submitted: number | null, prevVal: number | null): number | null => {
+        if (submitted !== null) return submitted > 0 ? submitted : null;
+        if (payload.isExistingEdit) return null;
+        return prevVal;
+      };
+
+      const nextMorning = resolveSlot(payload.morning, prevMorning);
+      const nextNoon = resolveSlot(payload.noon, prevNoon);
+      const nextNight = resolveSlot(payload.night, prevNight);
 
       // Detect exact changes against existing saved values (ignoring unchanged pre-filled slots)
       const modifiedChanges: MealChangeItem[] = [];
@@ -353,21 +370,41 @@ export default function App() {
       const checkSlot = (
         slot: 'morning' | 'noon' | 'night',
         slotLabel: string,
-        submitted: number | null,
-        prevVal: number | null
+        nextVal: number | null,
+        prevVal: number | null,
+        wasTouched: boolean
       ) => {
-        if (submitted === null) return;
-        const item: MealChangeItem = { slot, slotLabel, from: prevVal, to: submitted };
+        if (!wasTouched) return;
+        if (prevVal === nextVal) return;
+        const item: MealChangeItem = { slot, slotLabel, from: prevVal, to: nextVal };
         if (prevVal === null) {
           newlyAddedChanges.push(item);
-        } else if (prevVal !== submitted) {
+        } else {
           modifiedChanges.push(item);
         }
       };
 
-      checkSlot('morning', 'সকাল', payload.morning, existingEntry?.morning ?? null);
-      checkSlot('noon', 'দুপুর', payload.noon, existingEntry?.noon ?? null);
-      checkSlot('night', 'রাত', payload.night, existingEntry?.night ?? null);
+      checkSlot(
+        'morning',
+        'সকাল',
+        nextMorning,
+        prevMorning,
+        payload.morning !== null || Boolean(payload.isExistingEdit)
+      );
+      checkSlot(
+        'noon',
+        'দুপুর',
+        nextNoon,
+        prevNoon,
+        payload.noon !== null || Boolean(payload.isExistingEdit)
+      );
+      checkSlot(
+        'night',
+        'রাত',
+        nextNight,
+        prevNight,
+        payload.night !== null || Boolean(payload.isExistingEdit)
+      );
 
       const effectiveChanges = [...modifiedChanges, ...newlyAddedChanges];
       const hasEffectiveMealChange = effectiveChanges.length > 0;
@@ -400,14 +437,14 @@ export default function App() {
             : 'update';
 
         const fallbackAllChanges: MealChangeItem[] = [
-          payload.morning !== null
-            ? { slot: 'morning', slotLabel: 'সকাল', from: existingEntry?.morning ?? null, to: payload.morning }
+          payload.morning !== null || nextMorning !== null
+            ? { slot: 'morning', slotLabel: 'সকাল', from: prevMorning, to: nextMorning }
             : null,
-          payload.noon !== null
-            ? { slot: 'noon', slotLabel: 'দুপুর', from: existingEntry?.noon ?? null, to: payload.noon }
+          payload.noon !== null || nextNoon !== null
+            ? { slot: 'noon', slotLabel: 'দুপুর', from: prevNoon, to: nextNoon }
             : null,
-          payload.night !== null
-            ? { slot: 'night', slotLabel: 'রাত', from: existingEntry?.night ?? null, to: payload.night }
+          payload.night !== null || nextNight !== null
+            ? { slot: 'night', slotLabel: 'রাত', from: prevNight, to: nextNight }
             : null,
         ].filter((x): x is MealChangeItem => Boolean(x));
 

@@ -20,7 +20,7 @@ export interface MealChangeItem {
   slot: 'morning' | 'noon' | 'night';
   slotLabel: string;
   from: number | null;
-  to: number;
+  to: number | null;
 }
 
 export interface MealUpdateLog {

@@ -41,9 +41,18 @@ export function calculateDailySummary(
 
   const rows: DailyReportRow[] = visibleMembers.map((member) => {
     const entry = entries[member.id];
-    const morning = entry?.morning ?? null;
-    const noon = entry?.noon ?? null;
-    const night = entry?.night ?? null;
+    const morning =
+      entry?.morning !== null && entry?.morning !== undefined && entry.morning > 0
+        ? entry.morning
+        : null;
+    const noon =
+      entry?.noon !== null && entry?.noon !== undefined && entry.noon > 0
+        ? entry.noon
+        : null;
+    const night =
+      entry?.night !== null && entry?.night !== undefined && entry.night > 0
+        ? entry.night
+        : null;
     const hasAnyEntry = morning !== null || noon !== null || night !== null;
 
     if (hasAnyEntry) enteredCount += 1;
@@ -395,7 +404,10 @@ export function buildMonthlyPdfSheetData(
     .filter((dateStr) => {
       const dayMap = monthData.mealsByDate[dateStr] || {};
       return Object.values(dayMap).some(
-        (e) => e.morning !== null || e.noon !== null || e.night !== null
+        (e) =>
+          (e.morning !== null && e.morning > 0) ||
+          (e.noon !== null && e.noon > 0) ||
+          (e.night !== null && e.night > 0)
       );
     })
     .sort((a, b) => a.localeCompare(b));
@@ -412,8 +424,11 @@ export function buildMonthlyPdfSheetData(
 
     for (const r of calc.rows) {
       const entry = dayMap[r.member.id];
-      if (entry && (entry.morning !== null || entry.noon !== null || entry.night !== null)) {
-        const sum = round2((entry.morning ?? 0) + (entry.noon ?? 0) + (entry.night ?? 0));
+      const mVal = entry?.morning && entry.morning > 0 ? entry.morning : 0;
+      const nVal = entry?.noon && entry.noon > 0 ? entry.noon : 0;
+      const niVal = entry?.night && entry.night > 0 ? entry.night : 0;
+      const sum = round2(mVal + nVal + niVal);
+      if (sum > 0) {
         mealsByMember[r.member.id] = sum;
         dayTotal += sum;
       } else {

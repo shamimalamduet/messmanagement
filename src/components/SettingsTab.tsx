@@ -29,7 +29,7 @@ import { calculateMonthlySummary } from '../utils/calculations';
 import {
   BN_MONTHS,
   formatBengaliMonth,
-  formatMealNum,
+  formatMealCount,
   formatTaka,
   getDhakaMonthKey,
   getNextMonthKey,
@@ -1066,7 +1066,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>মোট মিল:</span>
-                <strong className="font-mono-num">{formatMealNum(monthlyCalc.grandMeals)}</strong>
+                <strong className="font-mono-num">{formatMealCount(monthlyCalc.grandMeals)}</strong>
               </div>
               <div className="flex justify-between">
                 <span>মোট বাজার খরচ:</span>

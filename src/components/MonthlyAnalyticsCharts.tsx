@@ -17,7 +17,7 @@ import {
 import {
   formatBengaliDate,
   formatBengaliMonth,
-  formatMealNum,
+  formatMealCount,
   formatTaka,
   toBnDigits,
 } from '../utils/dateAndFormat';
@@ -85,12 +85,16 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
   selectedMonthKey,
   onSelectMonthKey,
 }) => {
-  // 1. Build unified chronologically sorted month snapshots (Archives + Active Month)
+  // 1. Build unified chronologically sorted month snapshots (Closed Archives + Live Active Month)
+  // Strictly exclude discarded `current_reset` backups so pre-reset data never pollutes live charts.
   const allSnapshots: MonthSnapshot[] = useMemo(() => {
     const byMonthKey = new Map<string, MonthSnapshot>();
 
     for (const [key, arch] of Object.entries(archives)) {
+      const isResetBackup = arch.backupType === 'current_reset' || key.includes('__reset_');
+      if (isResetBackup) continue;
       const mKey = arch.monthKey || key;
+      if (mKey === activeMonth.monthKey) continue;
       const mList = arch.membersSnapshot?.length ? arch.membersSnapshot : members;
       byMonthKey.set(mKey, {
         id: key,
@@ -104,7 +108,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
       });
     }
 
-    // Active month always takes precedence if same monthKey exists
+    // Active month is always the single source of truth for activeMonth.monthKey
     byMonthKey.set(activeMonth.monthKey, {
       id: 'ACTIVE',
       monthKey: activeMonth.monthKey,
@@ -172,6 +176,9 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
       const next = [...filtered, ...newAdditions];
       return next.length > 0 ? next : allSnapshots.map((s) => s.monthKey);
     });
+    setHoveredMonthIdx(null);
+    setHoveredDailyIdx(null);
+    setHoveredDonutKey(null);
   }, [allSnapshots]);
 
   const comparedSnapshots = useMemo(() => {
@@ -180,7 +187,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
     return list.length > 0 ? list : allSnapshots;
   }, [allSnapshots, includedMonthKeys]);
 
-  // Determine focus month (synced from parent selectedMonthKey or fallback to latest compared)
+  // Determine focus month (synced from parent selectedMonthKey or fallback to live active month)
   const focusSnapshot: MonthSnapshot = useMemo(() => {
     if (selectedMonthKey === 'ACTIVE') {
       const act = allSnapshots.find((s) => s.isActive);
@@ -191,7 +198,8 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
       );
       if (matched) return matched;
     }
-    return comparedSnapshots[comparedSnapshots.length - 1] || allSnapshots[0];
+    const actFallback = allSnapshots.find((s) => s.isActive);
+    return actFallback || comparedSnapshots[comparedSnapshots.length - 1] || allSnapshots[0];
   }, [allSnapshots, comparedSnapshots, selectedMonthKey]);
 
   const handleFocusMonthClick = (snap: MonthSnapshot) => {
@@ -642,7 +650,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             ) : (
               <span>
                 বাজার {formatTaka(Math.round(focusSnapshot.calc.totalBazaarCost))} ÷{' '}
-                {toBnDigits(formatMealNum(focusSnapshot.calc.grandMeals))} মিল
+                {toBnDigits(formatMealCount(focusSnapshot.calc.grandMeals))} মিল
               </span>
             )}
           </div>
@@ -653,12 +661,12 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             নির্বাচিত {toBnDigits(multiStats.count)} মাসের মোট মিল
           </div>
           <div className="mt-2 text-2xl sm:text-3xl font-bold text-slate-900 font-mono-num">
-            {toBnDigits(formatMealNum(multiStats.totalMeals))}
+            {toBnDigits(formatMealCount(multiStats.totalMeals))}
           </div>
           <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            ফোকাস মাস: সকাল {toBnDigits(formatMealNum(focusSnapshot.calc.grandMorning))} ·
-            দুপুর {toBnDigits(formatMealNum(focusSnapshot.calc.grandNoon))} · রাত{' '}
-            {toBnDigits(formatMealNum(focusSnapshot.calc.grandNight))}
+            ফোকাস মাস: সকাল {toBnDigits(formatMealCount(focusSnapshot.calc.grandMorning))} ·
+            দুপুর {toBnDigits(formatMealCount(focusSnapshot.calc.grandNoon))} · রাত{' '}
+            {toBnDigits(formatMealCount(focusSnapshot.calc.grandNight))}
           </div>
         </div>
 
@@ -861,25 +869,25 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   <span>
                     সকাল:{' '}
                     {toBnDigits(
-                      formatMealNum(comparedSnapshots[hoveredMonthIdx].calc.grandMorning)
+                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandMorning)
                     )}
                   </span>
                   <span>
                     দুপুর:{' '}
                     {toBnDigits(
-                      formatMealNum(comparedSnapshots[hoveredMonthIdx].calc.grandNoon)
+                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandNoon)
                     )}
                   </span>
                   <span>
                     রাত:{' '}
                     {toBnDigits(
-                      formatMealNum(comparedSnapshots[hoveredMonthIdx].calc.grandNight)
+                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandNight)
                     )}
                   </span>
                   <span className="text-teal-300 font-bold">
                     মোট মিল:{' '}
                     {toBnDigits(
-                      formatMealNum(comparedSnapshots[hoveredMonthIdx].calc.grandMeals)
+                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandMeals)
                     )}
                   </span>
                   <span className="text-rose-300 font-bold">
@@ -930,7 +938,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   onClick={() => setComparisonLens('meals_and_rate')}
                   className="mt-1 min-h-[38px] px-4 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold transition"
                 >
-                  বাস্তব মিলের গ্রাফ দেখুন ({toBnDigits(formatMealNum(multiStats.totalMeals))} মিল)
+                  বাস্তব মিলের গ্রাফ দেখুন ({toBnDigits(formatMealCount(multiStats.totalMeals))} মিল)
                 </button>
               )}
             </div>
@@ -1127,7 +1135,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                                 fill="#0f172a"
                                 className="font-mono-num"
                               >
-                                {toBnDigits(formatMealNum(snap.calc.grandMeals))} মিল
+                                {toBnDigits(formatMealCount(snap.calc.grandMeals))} মিল
                               </text>
                             )}
                           </g>
@@ -1485,7 +1493,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-xs text-slate-600 font-mono-num">
                 <span>
-                  সকাল {toBnDigits(formatMealNum(focusSnapshot.calc.grandMorning))} (
+                  সকাল {toBnDigits(formatMealCount(focusSnapshot.calc.grandMorning))} (
                   {toBnDigits(
                     Math.round(
                       (focusSnapshot.calc.grandMorning / focusSnapshot.calc.grandMeals) *
@@ -1495,7 +1503,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   %)
                 </span>
                 <span>
-                  দুপুর {toBnDigits(formatMealNum(focusSnapshot.calc.grandNoon))} (
+                  দুপুর {toBnDigits(formatMealCount(focusSnapshot.calc.grandNoon))} (
                   {toBnDigits(
                     Math.round(
                       (focusSnapshot.calc.grandNoon / focusSnapshot.calc.grandMeals) * 100
@@ -1504,7 +1512,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   %)
                 </span>
                 <span>
-                  রাত {toBnDigits(formatMealNum(focusSnapshot.calc.grandNight))} (
+                  রাত {toBnDigits(formatMealCount(focusSnapshot.calc.grandNight))} (
                   {toBnDigits(
                     Math.round(
                       (focusSnapshot.calc.grandNight / focusSnapshot.calc.grandMeals) * 100
@@ -1670,7 +1678,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                           <div style={{ width: `${niW}%`, backgroundColor: '#334155' }} />
                         </div>
                         <span className="text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
-                          {toBnDigits(formatMealNum(row.totalMeals))} মিল
+                          {toBnDigits(formatMealCount(row.totalMeals))} মিল
                         </span>
                       </div>
                     );
@@ -1738,7 +1746,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             <p className="text-xs text-slate-500 mt-0.5 font-mono-num">
               সক্রিয় দিন: {toBnDigits(dailyTimelineData.points.length)} দিন · দৈনিক গড় মিল:{' '}
               {toBnDigits(dailyTimelineData.avgDailyMeals.toFixed(1))} · সর্বোচ্চ মিল:{' '}
-              {toBnDigits(formatMealNum(dailyTimelineData.peakMealDay.totalMeals))} (
+              {toBnDigits(formatMealCount(dailyTimelineData.peakMealDay.totalMeals))} (
               {dailyTimelineData.peakMealDay.dayLabel} তারিখ)
             </p>
           </div>
@@ -1801,25 +1809,25 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   <span>
                     সকাল:{' '}
                     {toBnDigits(
-                      formatMealNum(dailyTimelineData.points[hoveredDailyIdx].morning)
+                      formatMealCount(dailyTimelineData.points[hoveredDailyIdx].morning)
                     )}
                   </span>
                   <span>
                     দুপুর:{' '}
                     {toBnDigits(
-                      formatMealNum(dailyTimelineData.points[hoveredDailyIdx].noon)
+                      formatMealCount(dailyTimelineData.points[hoveredDailyIdx].noon)
                     )}
                   </span>
                   <span>
                     রাত:{' '}
                     {toBnDigits(
-                      formatMealNum(dailyTimelineData.points[hoveredDailyIdx].night)
+                      formatMealCount(dailyTimelineData.points[hoveredDailyIdx].night)
                     )}
                   </span>
                   <span className="text-teal-300 font-bold">
                     মোট মিল:{' '}
                     {toBnDigits(
-                      formatMealNum(
+                      formatMealCount(
                         dailyTimelineData.points[hoveredDailyIdx].totalMeals
                       )
                     )}
@@ -2042,7 +2050,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                                   fill="#0f766e"
                                   className="font-mono-num"
                                 >
-                                  {toBnDigits(formatMealNum(c.totalMeals))}
+                                  {toBnDigits(formatMealCount(c.totalMeals))}
                                 </text>
                               )}
                             </>
@@ -2134,7 +2142,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-3 text-right font-mono-num font-semibold text-slate-900">
-                        {toBnDigits(formatMealNum(snap.calc.grandMeals))}
+                        {toBnDigits(formatMealCount(snap.calc.grandMeals))}
                       </td>
                       <td className="py-3 px-3 text-right font-mono-num font-bold text-teal-800">
                         ৳{toBnDigits(snap.calc.mealRate.toFixed(2))}
@@ -2191,7 +2199,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       {snap.label}
                     </td>
                     <td className="py-3 px-3 text-right font-mono-num font-semibold text-slate-900">
-                      {toBnDigits(formatMealNum(mRow.totalMeals))}
+                      {toBnDigits(formatMealCount(mRow.totalMeals))}
                     </td>
                     <td className="py-3 px-3 text-right font-mono-num font-bold text-teal-800">
                       ৳{toBnDigits(snap.calc.mealRate.toFixed(2))}

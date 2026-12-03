@@ -650,6 +650,14 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "backupType": {
+          "type": "string",
+          "enum": ["month_close", "current_reset"]
+        },
+        "snapshotJson": {
+          "type": "string",
+          "maxLength": 900000
         }
       },
       "required": ["messId", "ownerId", "monthKey", "archivedAt", "archivedByUid"]

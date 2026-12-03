@@ -60,8 +60,8 @@ function clampNum(val: number, min: number, max: number): number {
 }
 
 function sanitizeOptionalMeal(val: number | null | undefined): number | null {
-  if (val === null || val === undefined || Number.isNaN(val)) return null;
-  return clampNum(val, 0, 50);
+  if (val === null || val === undefined || Number.isNaN(val) || val <= 0) return null;
+  return clampNum(val, 0.01, 50);
 }
 
 function sanitizeStringList(list: string[] | undefined, maxItems: number): string[] {
@@ -522,8 +522,13 @@ export function subscribeToMessData(
           ? expenseTemplates.filter((t) => !t.enabled).map((t) => t.id)
           : []
       );
-      const monthHeads = allExpenseHeads
-        .filter((h) => h.monthKey === mk && (mk !== activeMonthKey || !disabledTemplateIds.has(h.head.id)))
+      const dedupedHeadsMap = new Map<string, { order: number; head: ExpenseHead }>();
+      for (const h of allExpenseHeads) {
+        if (h.monthKey !== mk) continue;
+        if (mk === activeMonthKey && disabledTemplateIds.has(h.head.id)) continue;
+        dedupedHeadsMap.set(h.head.id, { order: h.order, head: h.head });
+      }
+      const monthHeads = Array.from(dedupedHeadsMap.values())
         .sort((a, b) => a.order - b.order)
         .map((h) => h.head);
 
@@ -556,9 +561,10 @@ export function subscribeToMessData(
         };
         continue;
       }
-      if (archKey === activeMonthKey) continue;
+      const targetMk = meta.monthKey || archKey;
+      if (archKey === activeMonthKey || targetMk === activeMonthKey) continue;
       archives[archKey] = {
-        ...buildMonthData(meta.monthKey || archKey),
+        ...buildMonthData(targetMk),
         archivedAt: meta.archivedAt,
         backupType: meta.backupType,
         membersSnapshot: mergedMembers.map((m) => ({ ...m })),
@@ -662,9 +668,18 @@ export function subscribeToMessData(
             memberId: String(d.memberId || ''),
             entry: {
               memberId: String(d.memberId || ''),
-              morning: d.morning === null || d.morning === undefined ? null : Number(d.morning),
-              noon: d.noon === null || d.noon === undefined ? null : Number(d.noon),
-              night: d.night === null || d.night === undefined ? null : Number(d.night),
+              morning:
+                d.morning === null || d.morning === undefined || Number(d.morning) <= 0
+                  ? null
+                  : Number(d.morning),
+              noon:
+                d.noon === null || d.noon === undefined || Number(d.noon) <= 0
+                  ? null
+                  : Number(d.noon),
+              night:
+                d.night === null || d.night === undefined || Number(d.night) <= 0
+                  ? null
+                  : Number(d.night),
               isLate: Boolean(d.isLate),
               updatedAt: tsToIso(d.updatedAt),
             },
@@ -1474,35 +1489,7 @@ export async function archiveAndResetMonthInCloud(params: {
       targetArchiveId = safeDocId(`${params.oldMonthKey}__reset_${Date.now()}`);
     }
 
-    if (isSameMonthReset) {
-      // Clear current month's active subcollection records so same-month reset starts fresh from zero
-      const refsToDelete: ReturnType<typeof doc>[] = [];
-      const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
-      for (const colName of cols) {
-        const snap = await getDocs(
-          query(
-            collection(db, 'messes', MESS_ID, colName),
-            where('messId', '==', MESS_ID)
-          )
-        );
-        snap.docs.forEach((d) => {
-          if (d.data().monthKey === params.oldMonthKey) {
-            refsToDelete.push(d.ref);
-          }
-        });
-      }
-
-      const CHUNK = 380;
-      for (let i = 0; i < refsToDelete.length; i += CHUNK) {
-        const delBatch = writeBatch(db);
-        refsToDelete.slice(i, i + CHUNK).forEach((r) => delBatch.delete(r));
-        await delBatch.commit();
-      }
-    }
-
-    const batch = writeBatch(db);
-
-    // 1. Always save a permanent backup snapshot into archives/{targetArchiveId}
+    // STEP 1: Save permanent backup snapshot FIRST before deleting any active month records
     const serializedSnapshot = JSON.stringify(params.archiveSnapshot);
     const archivePayload: Record<string, unknown> = {
       messId: MESS_ID,
@@ -1515,9 +1502,53 @@ export async function archiveAndResetMonthInCloud(params: {
     if (serializedSnapshot.length <= 880000) {
       archivePayload.snapshotJson = serializedSnapshot;
     }
-    batch.set(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
+    await setDoc(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
 
-    // 2. Point workspace activeMonthKey to nextMonthKey
+    // STEP 2: For same-month reset, remove ALL subcollection records belonging to oldMonthKey
+    if (isSameMonthReset) {
+      const refsToDelete: ReturnType<typeof doc>[] = [];
+      const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
+      const monthDatePrefix = `${params.oldMonthKey}-`;
+      const monthIdPrefix = `${params.oldMonthKey}__`;
+
+      for (const colName of cols) {
+        const snap = await getDocs(
+          query(
+            collection(db, 'messes', MESS_ID, colName),
+            where('messId', '==', MESS_ID)
+          )
+        );
+        snap.docs.forEach((d) => {
+          const data = d.data();
+          const matchesMonthKey = data.monthKey === params.oldMonthKey;
+          const matchesDate =
+            typeof data.date === 'string' && data.date.startsWith(monthDatePrefix);
+          const matchesId = d.id.startsWith(monthIdPrefix);
+          if (matchesMonthKey || matchesDate || matchesId) {
+            refsToDelete.push(d.ref);
+          }
+        });
+      }
+
+      // Remove any legacy snapshot-less archive marker for the same monthKey so stale metadata never collides
+      const legacyArchRef = doc(db, 'messes', MESS_ID, 'archives', safeDocId(params.oldMonthKey));
+      if (legacyArchRef.id !== targetArchiveId) {
+        const legacyArchSnap = await getDoc(legacyArchRef);
+        if (legacyArchSnap.exists() && !legacyArchSnap.data()?.snapshotJson) {
+          refsToDelete.push(legacyArchRef);
+        }
+      }
+
+      const CHUNK = 380;
+      for (let i = 0; i < refsToDelete.length; i += CHUNK) {
+        const delBatch = writeBatch(db);
+        refsToDelete.slice(i, i + CHUNK).forEach((r) => delBatch.delete(r));
+        await delBatch.commit();
+      }
+    }
+
+    // STEP 3: Update workspace activeMonthKey & seed fresh zeroed expense heads for nextMonthKey
+    const batch = writeBatch(db);
     batch.set(doc(db, 'messes', MESS_ID), {
       messName: clipStr(params.settings.messName, 80, 'মেসখাতা'),
       activeMonthKey: params.nextMonthKey,
@@ -1533,7 +1564,6 @@ export async function archiveAndResetMonthInCloud(params: {
       updatedAt: serverTimestamp(),
     });
 
-    // 3. Seed enabled default expense templates into the new/reset month
     const freshHeads = createExpenseHeadsFromTemplates(params.expenseTemplates);
     freshHeads.forEach((h, idx) => {
       const hid = safeDocId(h.id);

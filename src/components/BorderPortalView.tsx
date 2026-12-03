@@ -30,6 +30,7 @@ import { calculateDailySummary } from '../utils/calculations';
 import {
   checkIsLateEntry,
   formatBengaliDate,
+  formatMealCount,
   formatMealNum,
   formatTaka,
   formatTime12Bn,
@@ -70,6 +71,7 @@ interface BorderPortalViewProps {
     depositAmount: number | null;
     depositNote?: string;
     forceUpdateLog?: boolean;
+    isExistingEdit?: boolean;
   }) => {
     saved: boolean;
     shouldOfferEmail: boolean;
@@ -110,7 +112,15 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const [portalMode, setPortalMode] = useState<PortalMode>('meal');
   const [date, setDate] = useState<string>(() => getDhakaDateString());
-  const [memberId, setMemberId] = useState<string>(() => activeMembers[0]?.id || '');
+  const [memberId, setMemberId] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem('messkhata_border_last_member_id');
+      if (saved && activeMembers.some((m) => m.id === saved)) return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return activeMembers[0]?.id || '';
+  });
   const [nowClock, setNowClock] = useState<string>(() => getDhakaClockDisplay());
 
   // Meal Entry state
@@ -146,7 +156,16 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   useEffect(() => {
     if (activeMembers.length > 0 && !activeMembers.some((m) => m.id === memberId)) {
-      setMemberId(activeMembers[0].id);
+      let preferredId = activeMembers[0].id;
+      try {
+        const saved = window.localStorage.getItem('messkhata_border_last_member_id');
+        if (saved && activeMembers.some((m) => m.id === saved)) {
+          preferredId = saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      setMemberId(preferredId);
     }
   }, [activeMembers, memberId]);
 
@@ -165,21 +184,34 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const isUpdateMode =
     reportModeOverride === 'update' || (reportModeOverride === 'auto' && hasUpdates);
   const existingEntry = memberId ? dayMeals[memberId] : undefined;
+  const hasExistingMealEntry = Boolean(
+    existingEntry &&
+      ((existingEntry.morning !== null && existingEntry.morning > 0) ||
+        (existingEntry.noon !== null && existingEntry.noon > 0) ||
+        (existingEntry.night !== null && existingEntry.night > 0) ||
+        Boolean(existingEntry.updatedAt))
+  );
 
   // Auto-prefill previously saved meals for selected member & date so user can edit directly
   useEffect(() => {
     setMorningInput(
-      existingEntry?.morning !== null && existingEntry?.morning !== undefined
+      existingEntry?.morning !== null &&
+        existingEntry?.morning !== undefined &&
+        existingEntry.morning > 0
         ? toBnDigits(String(existingEntry.morning))
         : ''
     );
     setNoonInput(
-      existingEntry?.noon !== null && existingEntry?.noon !== undefined
+      existingEntry?.noon !== null &&
+        existingEntry?.noon !== undefined &&
+        existingEntry.noon > 0
         ? toBnDigits(String(existingEntry.noon))
         : ''
     );
     setNightInput(
-      existingEntry?.night !== null && existingEntry?.night !== undefined
+      existingEntry?.night !== null &&
+        existingEntry?.night !== undefined &&
+        existingEntry.night > 0
         ? toBnDigits(String(existingEntry.night))
         : ''
     );
@@ -408,6 +440,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     }
   };
 
+  const persistBorderMember = (id: string) => {
+    try {
+      if (id) window.localStorage.setItem('messkhata_border_last_member_id', id);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
   const handleMealSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberId) return;
@@ -417,9 +457,17 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     const niVal = parseOptionalNum(nightInput);
     const depVal = parseOptionalNum(depositInput);
 
-    if (mVal === null && nVal === null && niVal === null && (depVal === null || depVal <= 0)) {
+    if (
+      !hasExistingMealEntry &&
+      mVal === null &&
+      nVal === null &&
+      niVal === null &&
+      (depVal === null || depVal <= 0)
+    ) {
       return;
     }
+
+    persistBorderMember(memberId);
 
     const res = onSaveMealAndDeposit({
       date,
@@ -430,20 +478,21 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       depositAmount: depVal && depVal > 0 ? depVal : null,
       depositNote: 'বর্ডার পোর্টাল থেকে জমা',
       forceUpdateLog: markAsUpdateReport,
+      isExistingEdit: hasExistingMealEntry,
     });
 
     if (res.saved) {
-      const wasMarkedUpdate = markAsUpdateReport || Boolean(res.updateLog);
+      const wasMarkedUpdate = markAsUpdateReport || Boolean(res.updateLog) || hasExistingMealEntry;
       setDepositInput('');
       setMarkAsUpdateReport(false);
-      if (wasMarkedUpdate) {
+      if (markAsUpdateReport || Boolean(res.updateLog)) {
         setReportModeOverride('update');
       }
       const memberLabel = selectedMember?.name || 'সদস্য';
       const mealParts = [
-        mVal !== null ? `সকাল: ${formatMealNum(mVal)}` : null,
-        nVal !== null ? `দুপুর: ${formatMealNum(nVal)}` : null,
-        niVal !== null ? `রাত: ${formatMealNum(niVal)}` : null,
+        mVal !== null || hasExistingMealEntry ? `সকাল: ${formatMealNum(mVal)}` : null,
+        nVal !== null || hasExistingMealEntry ? `দুপুর: ${formatMealNum(nVal)}` : null,
+        niVal !== null || hasExistingMealEntry ? `রাত: ${formatMealNum(niVal)}` : null,
         depVal && depVal > 0 ? `জমা: ${formatTaka(depVal)}` : null,
       ].filter(Boolean);
       setLastSavedNotice(
@@ -512,6 +561,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     noonInput.trim() !== '' ||
     nightInput.trim() !== '' ||
     (depositInput.trim() !== '' && parseBnOrEnNumber(depositInput) > 0);
+  const canSubmitMeal = hasMealInput || hasExistingMealEntry;
 
   const latestLogsToShow = dayLogs.slice(-4).reverse();
 
@@ -603,16 +653,26 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               value={memberId}
               onChange={(e) => {
                 setMemberId(e.target.value);
+                persistBorderMember(e.target.value);
                 setLastSavedNotice(null);
                 setBazaarSavedNotice(null);
               }}
               className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
             >
-              {activeMembers.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                </option>
-              ))}
+              {activeMembers.map((m) => {
+                const entry = dayMeals[m.id];
+                const hasEntry = Boolean(
+                  entry &&
+                    ((entry.morning !== null && entry.morning > 0) ||
+                      (entry.noon !== null && entry.noon > 0) ||
+                      (entry.night !== null && entry.night > 0))
+                );
+                return (
+                  <option key={m.id} value={m.id}>
+                    {m.name} {hasEntry ? '✓' : ''}
+                  </option>
+                );
+              })}
             </select>
           )}
         </section>
@@ -625,7 +685,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <div>
                   <h2 className="text-lg font-bold text-slate-900">দৈনিক মিল এন্ট্রি</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')} · খালি ঘর আগের মান ধরে রাখবে
+                    সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')} ·{' '}
+                    {hasExistingMealEntry
+                      ? 'পূর্বের মিল লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন'
+                      : '০ বা খালি রাখলে রিপোর্টে (-) দেখাবে'}
                   </p>
                 </div>
                 {hasMealInput && (
@@ -700,21 +763,28 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
 
                 {/* Current Saved Meals Summary for Selected Border */}
-                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-slate-600">আপনার সংরক্ষিত মিল:</span>
-                  <div className="flex items-center gap-2.5 text-slate-700 font-mono-num">
-                    <span>
-                      সকাল: <strong className="text-slate-900">{formatMealNum(existingEntry?.morning)}</strong>
-                    </span>
-                    <span>·</span>
-                    <span>
-                      দুপুর: <strong className="text-slate-900">{formatMealNum(existingEntry?.noon)}</strong>
-                    </span>
-                    <span>·</span>
-                    <span>
-                      রাত: <strong className="text-slate-900">{formatMealNum(existingEntry?.night)}</strong>
-                    </span>
+                <div className="space-y-2">
+                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-slate-600">আপনার সংরক্ষিত মিল:</span>
+                    <div className="flex items-center gap-2.5 text-slate-700 font-mono-num">
+                      <span>
+                        সকাল: <strong className="text-slate-900">{formatMealNum(existingEntry?.morning)}</strong>
+                      </span>
+                      <span>·</span>
+                      <span>
+                        দুপুর: <strong className="text-slate-900">{formatMealNum(existingEntry?.noon)}</strong>
+                      </span>
+                      <span>·</span>
+                      <span>
+                        রাত: <strong className="text-slate-900">{formatMealNum(existingEntry?.night)}</strong>
+                      </span>
+                    </div>
                   </div>
+                  {hasExistingMealEntry && (
+                    <div className="px-3.5 py-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
+                      ✓ আপনার পূর্বের এন্ট্রি অটো লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
+                    </div>
+                  )}
                 </div>
 
                 {/* 3 Meal Slots with Quick-Tap Buttons */}
@@ -834,11 +904,15 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
                 <button
                   type="submit"
-                  disabled={!hasMealInput}
+                  disabled={!canSubmitMeal}
                   className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:border disabled:border-slate-300 disabled:cursor-not-allowed font-bold text-base flex items-center justify-center gap-2 transition active:scale-[0.99]"
                 >
                   <Save className="w-5 h-5" />
-                  {markAsUpdateReport ? '🔄 আপডেটসহ মিল সেভ করুন' : 'মিল সেভ করুন'}
+                  {hasExistingMealEntry
+                    ? 'আপডেট করুন'
+                    : markAsUpdateReport
+                    ? '🔄 আপডেটসহ মিল সেভ করুন'
+                    : 'মিল সেভ করুন'}
                 </button>
               </form>
 
@@ -1035,7 +1109,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
-                        {formatMealNum(dailySummary.totalMorning)}
+                        {formatMealCount(dailySummary.totalMorning)}
                       </div>
                     </div>
 
@@ -1058,7 +1132,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
-                        {formatMealNum(dailySummary.totalNoon)}
+                        {formatMealCount(dailySummary.totalNoon)}
                       </div>
                     </div>
 
@@ -1081,7 +1155,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
-                        {formatMealNum(dailySummary.totalNight)}
+                        {formatMealCount(dailySummary.totalNight)}
                       </div>
                     </div>
 
@@ -1112,7 +1186,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
-                        {formatMealNum(dailySummary.grandTotal)}
+                        {formatMealCount(dailySummary.grandTotal)}
                       </div>
                     </div>
                   </div>
@@ -1168,6 +1242,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               key={row.member.id}
                               onClick={() => {
                                 setMemberId(row.member.id);
+                                persistBorderMember(row.member.id);
                               }}
                               style={{
                                 backgroundColor: isCurrent
@@ -1257,7 +1332,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
-                              {formatMealNum(dailySummary.totalMorning)}
+                              {formatMealCount(dailySummary.totalMorning)}
                             </td>
                             <td
                               style={{
@@ -1266,7 +1341,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
-                              {formatMealNum(dailySummary.totalNoon)}
+                              {formatMealCount(dailySummary.totalNoon)}
                             </td>
                             <td
                               style={{
@@ -1275,7 +1350,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
-                              {formatMealNum(dailySummary.totalNight)}
+                              {formatMealCount(dailySummary.totalNight)}
                             </td>
                           </tr>
                         </tfoot>
@@ -1295,7 +1370,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       }}
                     >
                       <span>তৈরির সময়: {nowClock} (ঢাকা)</span>
-                      <span>মোট মিল: {formatMealNum(dailySummary.grandTotal)}</span>
+                      <span>মোট মিল: {formatMealCount(dailySummary.grandTotal)}</span>
                     </div>
                   </div>
                 </div>

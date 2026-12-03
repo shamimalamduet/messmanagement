@@ -15,6 +15,7 @@ import {
 import {
   formatBengaliDate,
   formatBengaliMonth,
+  formatMealCount,
   formatMealNum,
   formatTaka,
   formatTakaPlain,
@@ -26,8 +27,8 @@ import {
 export function formatUpdateLogSentence(log: MealUpdateLog): string {
   const changesText = log.changes
     .map((c) => {
-      const fromStr = c.from === null ? '-' : formatMealNum(c.from);
-      const toStr = formatMealNum(c.to);
+      const fromStr = c.from === null || c.from <= 0 ? '-' : formatMealNum(c.from);
+      const toStr = c.to === null || c.to <= 0 ? '-' : formatMealNum(c.to);
       return `${c.slotLabel}: ${fromStr} ➔ ${toStr}`;
     })
     .join(', ');
@@ -125,7 +126,7 @@ export function buildDailyReportText(
     lines.push(`🍽️ *দৈনিক মিল রিপোর্ট — ${settings.messName}*`);
   }
   lines.push(`📅 তারিখ: ${bnDate}`);
-  lines.push(`👥 এন্ট্রি: ${formatMealNum(summary.enteredCount)}/${formatMealNum(summary.activeMemberCount)} জন`);
+  lines.push(`👥 এন্ট্রি: ${toBnDigits(summary.enteredCount)}/${toBnDigits(summary.activeMemberCount)} জন`);
   lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
   if (isUpdateMode && updateLogs.length > 0) {
@@ -139,11 +140,11 @@ export function buildDailyReportText(
 
   lines.push('📊 *মোট মিল সামারি:*');
   lines.push(
-    `• সকাল: ${formatMealNum(summary.totalMorning)}  |  দুপুর: ${formatMealNum(
+    `• সকাল: ${formatMealCount(summary.totalMorning)}  |  দুপুর: ${formatMealCount(
       summary.totalNoon
-    )}  |  রাত: ${formatMealNum(summary.totalNight)}`
+    )}  |  রাত: ${formatMealCount(summary.totalNight)}`
   );
-  lines.push(`• *সর্বমোট মিল: ${formatMealNum(summary.grandTotal)}*`);
+  lines.push(`• *সর্বমোট মিল: ${formatMealCount(summary.grandTotal)}*`);
   lines.push('');
 
   lines.push('📋 *সদস্য অনুযায়ী মিল তালিকা:*');
@@ -198,13 +199,13 @@ export function buildDailyReportText(
   lines.push(divider);
   lines.push(
     padVisualEnd('সর্বমোট মিল', nameColWidth) +
-      padVisualStart(formatMealNum(summary.totalMorning), slotW) +
+      padVisualStart(formatMealCount(summary.totalMorning), slotW) +
       ' ' +
-      padVisualStart(formatMealNum(summary.totalNoon), slotW) +
+      padVisualStart(formatMealCount(summary.totalNoon), slotW) +
       ' ' +
-      padVisualStart(formatMealNum(summary.totalNight), slotW) +
+      padVisualStart(formatMealCount(summary.totalNight), slotW) +
       ' ' +
-      padVisualStart(formatMealNum(summary.grandTotal), totalW)
+      padVisualStart(formatMealCount(summary.grandTotal), totalW)
   );
   lines.push('```');
 
@@ -261,7 +262,7 @@ export function exportMonthlyExcel(
       dRow.displayDate,
       ...calc.rows.map((mRow) => {
         const val = dRow.mealsByMember[mRow.member.id];
-        return val === null || val === undefined ? '' : val;
+        return val === null || val === undefined || val <= 0 ? '-' : val;
       }),
       dRow.dayTotal,
     ]),
@@ -669,8 +670,8 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
       <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.28);display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13.5px;font-weight:600;color:#ffffff;">
         <span>📅 ${escapeHtmlText(formatBengaliDate(dateStr))}</span>
         <span style="background-color:rgba(255,255,255,0.2);padding:3px 9px;border-radius:8px;white-space:nowrap;">
-          এন্ট্রি: ${escapeHtmlText(formatMealNum(summary.enteredCount))}/${escapeHtmlText(
-    formatMealNum(summary.activeMemberCount)
+          এন্ট্রি: ${escapeHtmlText(toBnDigits(summary.enteredCount))}/${escapeHtmlText(
+    toBnDigits(summary.activeMemberCount)
   )} জন
         </span>
       </div>
@@ -683,25 +684,25 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
         <div style="background-color:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:10px 8px;text-align:center;">
           <div style="font-size:13px;font-weight:700;color:#92400e;">সকাল</div>
           <div style="font-size:24px;font-weight:700;color:#b45309;margin-top:2px;font-variant-numeric:tabular-nums;line-height:1.2;">
-            ${escapeHtmlText(formatMealNum(summary.totalMorning))}
+            ${escapeHtmlText(formatMealCount(summary.totalMorning))}
           </div>
         </div>
         <div style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:10px 8px;text-align:center;">
           <div style="font-size:13px;font-weight:700;color:#065f46;">দুপুর</div>
           <div style="font-size:24px;font-weight:700;color:#047857;margin-top:2px;font-variant-numeric:tabular-nums;line-height:1.2;">
-            ${escapeHtmlText(formatMealNum(summary.totalNoon))}
+            ${escapeHtmlText(formatMealCount(summary.totalNoon))}
           </div>
         </div>
         <div style="background-color:#eef2ff;border:1px solid #c7d2fe;border-radius:12px;padding:10px 8px;text-align:center;">
           <div style="font-size:13px;font-weight:700;color:#3730a3;">রাত</div>
           <div style="font-size:24px;font-weight:700;color:#4338ca;margin-top:2px;font-variant-numeric:tabular-nums;line-height:1.2;">
-            ${escapeHtmlText(formatMealNum(summary.totalNight))}
+            ${escapeHtmlText(formatMealCount(summary.totalNight))}
           </div>
         </div>
         <div style="background-color:${totalBg};border:1px solid ${totalBd};border-radius:12px;padding:10px 8px;text-align:center;">
           <div style="font-size:13px;font-weight:700;color:${totalLabelColor};">সর্বমোট মিল</div>
           <div style="font-size:24px;font-weight:700;color:${totalValColor};margin-top:2px;font-variant-numeric:tabular-nums;line-height:1.2;">
-            ${escapeHtmlText(formatMealNum(summary.grandTotal))}
+            ${escapeHtmlText(formatMealCount(summary.grandTotal))}
           </div>
         </div>
       </div>
@@ -723,13 +724,13 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
             <tr style="background-color:#f1f5f9;border-top:2px solid #94a3b8;font-weight:700;color:#0f172a;">
               <td style="padding:11px 10px;font-size:14px;">সর্বমোট মিল</td>
               <td style="text-align:center;padding:11px 6px;font-size:15px;font-variant-numeric:tabular-nums;">
-                ${escapeHtmlText(formatMealNum(summary.totalMorning))}
+                ${escapeHtmlText(formatMealCount(summary.totalMorning))}
               </td>
               <td style="text-align:center;padding:11px 6px;font-size:15px;font-variant-numeric:tabular-nums;">
-                ${escapeHtmlText(formatMealNum(summary.totalNoon))}
+                ${escapeHtmlText(formatMealCount(summary.totalNoon))}
               </td>
               <td style="text-align:center;padding:11px 6px;font-size:15px;font-variant-numeric:tabular-nums;">
-                ${escapeHtmlText(formatMealNum(summary.totalNight))}
+                ${escapeHtmlText(formatMealCount(summary.totalNight))}
               </td>
             </tr>
           </tfoot>
@@ -738,7 +739,7 @@ function createMobilePortraitReportElement(payload: DailyReportPngPayload): HTML
 
       <div style="margin-top:auto;padding-top:16px;display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:#475569;border-top:1px dashed #e2e8f0;margin-top:16px;">
         <span>তৈরির সময়: ${escapeHtmlText(clockDisplay)} (ঢাকা)</span>
-        <span>মোট মিল: ${escapeHtmlText(formatMealNum(summary.grandTotal))}</span>
+        <span>মোট মিল: ${escapeHtmlText(formatMealCount(summary.grandTotal))}</span>
       </div>
     </div>
   `;
@@ -830,7 +831,7 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
   ctx.fillText(`📅 ${formatBengaliDate(dateStr)}`, pad, 84);
   ctx.textAlign = 'right';
   ctx.fillText(
-    `এন্ট্রি: ${formatMealNum(summary.enteredCount)}/${formatMealNum(summary.activeMemberCount)} জন`,
+    `এন্ট্রি: ${toBnDigits(summary.enteredCount)}/${toBnDigits(summary.activeMemberCount)} জন`,
     width - pad,
     84
   );
@@ -868,12 +869,12 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
   const statW = (width - pad * 2 - statGap) / 2;
   const statH = 72;
   const stats = [
-    { label: 'সকাল', val: formatMealNum(summary.totalMorning), bg: '#fffbeb', bd: '#fde68a', lc: '#92400e', vc: '#b45309' },
-    { label: 'দুপুর', val: formatMealNum(summary.totalNoon), bg: '#ecfdf5', bd: '#a7f3d0', lc: '#065f46', vc: '#047857' },
-    { label: 'রাত', val: formatMealNum(summary.totalNight), bg: '#eef2ff', bd: '#c7d2fe', lc: '#3730a3', vc: '#4338ca' },
+    { label: 'সকাল', val: formatMealCount(summary.totalMorning), bg: '#fffbeb', bd: '#fde68a', lc: '#92400e', vc: '#b45309' },
+    { label: 'দুপুর', val: formatMealCount(summary.totalNoon), bg: '#ecfdf5', bd: '#a7f3d0', lc: '#065f46', vc: '#047857' },
+    { label: 'রাত', val: formatMealCount(summary.totalNight), bg: '#eef2ff', bd: '#c7d2fe', lc: '#3730a3', vc: '#4338ca' },
     {
       label: 'সর্বমোট মিল',
-      val: formatMealNum(summary.grandTotal),
+      val: formatMealCount(summary.grandTotal),
       bg: isUpdateMode ? '#fef2f2' : '#eff6ff',
       bd: isUpdateMode ? '#fca5a5' : '#bfdbfe',
       lc: isUpdateMode ? '#991b1b' : '#1e40af',
@@ -959,9 +960,9 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
   ctx.fillText('সর্বমোট মিল', tableX + 10, y + 13);
   ctx.textAlign = 'center';
   ctx.font = `700 15px ${font}`;
-  ctx.fillText(formatMealNum(summary.totalMorning), tableX + colNameW + colSlotW * 0.5, y + 12);
-  ctx.fillText(formatMealNum(summary.totalNoon), tableX + colNameW + colSlotW * 1.5, y + 12);
-  ctx.fillText(formatMealNum(summary.totalNight), tableX + colNameW + colSlotW * 2.5, y + 12);
+  ctx.fillText(formatMealCount(summary.totalMorning), tableX + colNameW + colSlotW * 0.5, y + 12);
+  ctx.fillText(formatMealCount(summary.totalNoon), tableX + colNameW + colSlotW * 1.5, y + 12);
+  ctx.fillText(formatMealCount(summary.totalNight), tableX + colNameW + colSlotW * 2.5, y + 12);
   ctx.textAlign = 'left';
 
   // Footer stamp pinned near bottom for balanced portrait ratio
@@ -970,7 +971,7 @@ function renderDailyReportCanvasFallback(payload: DailyReportPngPayload): HTMLCa
   ctx.font = `600 12px ${font}`;
   ctx.fillText(`তৈরির সময়: ${clockDisplay} (ঢাকা)`, pad, stampY);
   ctx.textAlign = 'right';
-  ctx.fillText(`মোট মিল: ${formatMealNum(summary.grandTotal)}`, width - pad, stampY);
+  ctx.fillText(`মোট মিল: ${formatMealCount(summary.grandTotal)}`, width - pad, stampY);
   ctx.textAlign = 'left';
 
   return canvas;
@@ -1217,7 +1218,7 @@ export function buildBazaarListWhatsAppText(payload: BazaarListPngPayload): stri
   lines.push(`💰 মোট বাজার: *${formatTaka(Math.round(totalBazaarCost))}* (${toBnDigits(entries.length)} টি এন্ট্রি)`);
   if (grandMeals > 0) {
     lines.push(
-      `📊 চলতি মিল রেট: *৳${toBnDigits(mealRate.toFixed(2))}* (মোট মিল: ${formatMealNum(grandMeals)})`
+      `📊 চলতি মিল রেট: *৳${toBnDigits(mealRate.toFixed(2))}* (মোট মিল: ${formatMealCount(grandMeals)})`
     );
   }
   lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
@@ -1746,7 +1747,7 @@ export function buildMemberLedgerWhatsAppText(payload: MemberLedgerPngPayload): 
   lines.push(`📊 *সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব — ${formatBengaliMonth(calc.monthKey)}*`);
   lines.push(`🏠 ${messName}`);
   lines.push(
-    `• মোট মিল: ${formatMealNum(calc.grandMeals)} | মিল রেট: ৳${toBnDigits(
+    `• মোট মিল: ${formatMealCount(calc.grandMeals)} | মিল রেট: ৳${toBnDigits(
       calc.mealRate.toFixed(2)
     )}`
   );
@@ -1774,7 +1775,7 @@ export function buildMemberLedgerWhatsAppText(payload: MemberLedgerPngPayload): 
       (eCalc) =>
         `${eCalc.head.name}: ${formatTaka(Math.round(row.fixedCostBreakdown[eCalc.head.id] ?? 0))}`
     );
-    lines.push(`*${row.member.name}* — মিল: ${formatMealNum(row.totalMeals)}`);
+    lines.push(`*${row.member.name}* — মিল: ${formatMealCount(row.totalMeals)}`);
     lines.push(
       `  মিল খরচ: ${formatTaka(Math.round(row.mealCost))}${
         expParts.length > 0 ? ' | ' + expParts.join(' | ') : ''
@@ -1847,10 +1848,10 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
                 row.member.name
               )}</div>
               <div style="font-size:12.5px;color:#475569;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums;">
-                মোট মিল: ${escapeHtmlText(formatMealNum(row.totalMeals))} (সকাল ${escapeHtmlText(
-                  formatMealNum(row.totalMorning)
-                )} · দুপুর ${escapeHtmlText(formatMealNum(row.totalNoon))} · রাত ${escapeHtmlText(
-                  formatMealNum(row.totalNight)
+                মোট মিল: ${escapeHtmlText(formatMealCount(row.totalMeals))} (সকাল ${escapeHtmlText(
+                  formatMealCount(row.totalMorning)
+                )} · দুপুর ${escapeHtmlText(formatMealCount(row.totalNoon))} · রাত ${escapeHtmlText(
+                  formatMealCount(row.totalNight)
                 )})
               </div>
             </div>
@@ -1921,7 +1922,7 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
         <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
           <div style="font-size:11.5px;color:#cbd5e1;">মোট মিল</div>
           <div style="font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
-            formatMealNum(calc.grandMeals)
+            formatMealCount(calc.grandMeals)
           )}</div>
         </div>
         <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
@@ -1954,7 +1955,7 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
         </div>
         <div style="display:flex;flex-direction:column;gap:5px;">
           <div style="display:flex;justify-content:space-between;font-size:13.5px;color:#e2e8f0;">
-            <span>মোট বাজার / মিল খরচ (${escapeHtmlText(formatMealNum(calc.grandMeals))} মিল)</span>
+            <span>মোট বাজার / মিল খরচ (${escapeHtmlText(formatMealCount(calc.grandMeals))} মিল)</span>
             <span style="font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
               formatTaka(Math.round(calc.totalBazaarCost))
             )}</span>
@@ -2006,7 +2007,7 @@ export async function captureMemberLedgerPng(
         'সর্বমোট খরচ',
         formatTaka(Math.round(payload.calc.grandTotalCost)),
         payload.calc.rows.map((r) => ({
-          date: `মিল: ${formatMealNum(r.totalMeals)}`,
+          date: `মিল: ${formatMealCount(r.totalMeals)}`,
           name: r.member.name,
           sub: `খরচ: ${formatTaka(Math.round(r.totalPayable))} | জমা: ${formatTaka(
             Math.round(r.totalCredit)

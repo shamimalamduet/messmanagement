@@ -24,6 +24,7 @@ import { calculateDailySummary } from '../utils/calculations';
 import {
   checkIsLateEntry,
   formatBengaliDate,
+  formatMealCount,
   formatMealNum,
   formatTaka,
   formatTime12Bn,
@@ -61,6 +62,7 @@ interface MealEntryTabProps {
     night: number | null;
     depositAmount: number | null;
     depositNote?: string;
+    isExistingEdit?: boolean;
   }) => {
     saved: boolean;
     shouldOfferEmail: boolean;
@@ -93,9 +95,15 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
 
   // Popup Modal state for Meal Entry
   const [isEntryModalOpen, setIsEntryModalOpen] = useState<boolean>(false);
-  const [selectedMemberId, setSelectedMemberId] = useState<string>(
-    () => activeMembers[0]?.id || ''
-  );
+  const [selectedMemberId, setSelectedMemberId] = useState<string>(() => {
+    try {
+      const saved = window.localStorage.getItem('messkhata_entry_last_member_id');
+      if (saved && activeMembers.some((m) => m.id === saved)) return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return activeMembers[0]?.id || '';
+  });
   const [morningInput, setMorningInput] = useState<string>('');
   const [noonInput, setNoonInput] = useState<string>('');
   const [nightInput, setNightInput] = useState<string>('');
@@ -139,10 +147,19 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isEntryModalOpen]);
 
-  // Keep selectedMemberId valid if member list changes
+  // Keep selectedMemberId valid if member list changes (preferring last used member)
   useEffect(() => {
     if (activeMembers.length > 0 && !activeMembers.some((m) => m.id === selectedMemberId)) {
-      setSelectedMemberId(activeMembers[0].id);
+      let preferredId = activeMembers[0].id;
+      try {
+        const saved = window.localStorage.getItem('messkhata_entry_last_member_id');
+        if (saved && activeMembers.some((m) => m.id === saved)) {
+          preferredId = saved;
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      setSelectedMemberId(preferredId);
     }
   }, [activeMembers, selectedMemberId]);
 
@@ -160,22 +177,35 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   );
 
   const existingEntry = selectedMemberId ? dayMeals[selectedMemberId] : undefined;
+  const hasExistingMealEntry = Boolean(
+    existingEntry &&
+      ((existingEntry.morning !== null && existingEntry.morning > 0) ||
+        (existingEntry.noon !== null && existingEntry.noon > 0) ||
+        (existingEntry.night !== null && existingEntry.night > 0) ||
+        Boolean(existingEntry.updatedAt))
+  );
 
   // Auto-prefill previous saved meals whenever opening the modal or changing member/date
   useEffect(() => {
     if (!isEntryModalOpen) return;
     setMorningInput(
-      existingEntry?.morning !== null && existingEntry?.morning !== undefined
+      existingEntry?.morning !== null &&
+        existingEntry?.morning !== undefined &&
+        existingEntry.morning > 0
         ? toBnDigits(String(existingEntry.morning))
         : ''
     );
     setNoonInput(
-      existingEntry?.noon !== null && existingEntry?.noon !== undefined
+      existingEntry?.noon !== null &&
+        existingEntry?.noon !== undefined &&
+        existingEntry.noon > 0
         ? toBnDigits(String(existingEntry.noon))
         : ''
     );
     setNightInput(
-      existingEntry?.night !== null && existingEntry?.night !== undefined
+      existingEntry?.night !== null &&
+        existingEntry?.night !== undefined &&
+        existingEntry.night > 0
         ? toBnDigits(String(existingEntry.night))
         : ''
     );
@@ -266,24 +296,46 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     setDepositInput('');
   };
 
-  const handleOpenEntryModal = (memberId?: string) => {
-    const targetId = memberId || selectedMemberId || activeMembers[0]?.id || '';
-    if (memberId) {
-      setSelectedMemberId(memberId);
+  const persistSelectedMember = (id: string) => {
+    try {
+      if (id) window.localStorage.setItem('messkhata_entry_last_member_id', id);
+    } catch {
+      // Ignore storage errors
     }
+  };
+
+  const handleOpenEntryModal = (memberId?: string) => {
+    let targetId = memberId || selectedMemberId;
+    if (!targetId) {
+      try {
+        const saved = window.localStorage.getItem('messkhata_entry_last_member_id');
+        if (saved && activeMembers.some((m) => m.id === saved)) targetId = saved;
+      } catch {
+        // Ignore storage errors
+      }
+    }
+    if (!targetId) targetId = activeMembers[0]?.id || '';
+
+    if (targetId && targetId !== selectedMemberId) {
+      setSelectedMemberId(targetId);
+    }
+    persistSelectedMember(targetId);
+
     const targetEntry = targetId ? dayMeals[targetId] : undefined;
     setMorningInput(
-      targetEntry?.morning !== null && targetEntry?.morning !== undefined
+      targetEntry?.morning !== null &&
+        targetEntry?.morning !== undefined &&
+        targetEntry.morning > 0
         ? toBnDigits(String(targetEntry.morning))
         : ''
     );
     setNoonInput(
-      targetEntry?.noon !== null && targetEntry?.noon !== undefined
+      targetEntry?.noon !== null && targetEntry?.noon !== undefined && targetEntry.noon > 0
         ? toBnDigits(String(targetEntry.noon))
         : ''
     );
     setNightInput(
-      targetEntry?.night !== null && targetEntry?.night !== undefined
+      targetEntry?.night !== null && targetEntry?.night !== undefined && targetEntry.night > 0
         ? toBnDigits(String(targetEntry.night))
         : ''
     );
@@ -300,9 +352,17 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     const niVal = parseOptionalMeal(nightInput);
     const depVal = parseOptionalMeal(depositInput);
 
-    if (mVal === null && nVal === null && niVal === null && (depVal === null || depVal <= 0)) {
+    if (
+      !hasExistingMealEntry &&
+      mVal === null &&
+      nVal === null &&
+      niVal === null &&
+      (depVal === null || depVal <= 0)
+    ) {
       return;
     }
+
+    persistSelectedMember(selectedMemberId);
 
     const result = onSaveMealAndDeposit({
       date: selectedDate,
@@ -312,6 +372,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
       night: niVal,
       depositAmount: depVal && depVal > 0 ? depVal : null,
       depositNote: 'হোম পেজ থেকে দৈনিক জমা',
+      isExistingEdit: hasExistingMealEntry,
     });
 
     if (result.saved) {
@@ -486,6 +547,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     noonInput.trim() !== '' ||
     nightInput.trim() !== '' ||
     (depositInput.trim() !== '' && parseBnOrEnNumber(depositInput) > 0);
+  const canSubmit = hasAnyInput || hasExistingMealEntry;
 
   const latestLogsToShow = dayLogs.slice(-5).reverse();
 
@@ -762,7 +824,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {formatMealNum(dailySummary.totalMorning)}
+                      {formatMealCount(dailySummary.totalMorning)}
                     </div>
                   </div>
 
@@ -785,7 +847,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {formatMealNum(dailySummary.totalNoon)}
+                      {formatMealCount(dailySummary.totalNoon)}
                     </div>
                   </div>
 
@@ -808,7 +870,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {formatMealNum(dailySummary.totalNight)}
+                      {formatMealCount(dailySummary.totalNight)}
                     </div>
                   </div>
 
@@ -839,7 +901,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         fontVariantNumeric: 'tabular-nums',
                       }}
                     >
-                      {formatMealNum(dailySummary.grandTotal)}
+                      {formatMealCount(dailySummary.grandTotal)}
                     </div>
                   </div>
                 </div>
@@ -976,7 +1038,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {formatMealNum(dailySummary.totalMorning)}
+                          {formatMealCount(dailySummary.totalMorning)}
                         </td>
                         <td
                           style={{
@@ -985,7 +1047,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {formatMealNum(dailySummary.totalNoon)}
+                          {formatMealCount(dailySummary.totalNoon)}
                         </td>
                         <td
                           style={{
@@ -994,7 +1056,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                             fontVariantNumeric: 'tabular-nums',
                           }}
                         >
-                          {formatMealNum(dailySummary.totalNight)}
+                          {formatMealCount(dailySummary.totalNight)}
                         </td>
                       </tr>
                     </tfoot>
@@ -1014,7 +1076,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                   }}
                 >
                   <span>তৈরির সময়: {nowClock} (ঢাকা)</span>
-                  <span>মোট মিল: {formatMealNum(dailySummary.grandTotal)}</span>
+                  <span>মোট মিল: {formatMealCount(dailySummary.grandTotal)}</span>
                 </div>
               </div>
             </div>
@@ -1180,7 +1242,10 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                   দৈনিক মিল এন্ট্রি
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {formatBengaliDate(selectedDate)} · খালি ঘর আগের মান ধরে রাখবে
+                  {formatBengaliDate(selectedDate)} ·{' '}
+                  {hasExistingMealEntry
+                    ? 'পূর্বের মিল লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন'
+                    : 'সকাল, দুপুর ও রাতের মিল দিন (০ বা খালি = -)'}
                 </p>
               </div>
               <div className="flex items-center gap-1.5">
@@ -1282,14 +1347,18 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                       value={selectedMemberId}
                       onChange={(e) => {
                         setSelectedMemberId(e.target.value);
+                        persistSelectedMember(e.target.value);
                       }}
                       className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                     >
                       {activeMembers.map((m) => {
                         const entry = dayMeals[m.id];
-                        const hasEntry =
+                        const hasEntry = Boolean(
                           entry &&
-                          (entry.morning !== null || entry.noon !== null || entry.night !== null);
+                            ((entry.morning !== null && entry.morning > 0) ||
+                              (entry.noon !== null && entry.noon > 0) ||
+                              (entry.night !== null && entry.night > 0))
+                        );
                         return (
                           <option key={m.id} value={m.id}>
                             {m.name} {m.isManager ? '(ম্যানেজার)' : ''} {hasEntry ? '✓' : ''}
@@ -1330,14 +1399,11 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         </>
                       )}
                     </div>
-                    {existingEntry &&
-                      (existingEntry.morning !== null ||
-                        existingEntry.noon !== null ||
-                        existingEntry.night !== null) && (
-                        <div className="mt-2 px-3 py-2 rounded-lg bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
-                          ✓ পূর্বের সংরক্ষিত মিল অটো বসানো হয়েছে — প্রয়োজনমতো পরিবর্তন করে সেভ করুন।
-                        </div>
-                      )}
+                    {hasExistingMealEntry && (
+                      <div className="mt-2 px-3 py-2 rounded-lg bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
+                        ✓ পূর্বের সংরক্ষিত মিল অটো বসানো হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
+                      </div>
+                    )}
                   </div>
 
                   {/* 3 Meal Numeric Inputs with Quick-Tap Buttons */}
@@ -1455,11 +1521,11 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                     </button>
                     <button
                       type="submit"
-                      disabled={!hasAnyInput}
+                      disabled={!canSubmit}
                       className="flex-[2] min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:border disabled:border-slate-300 disabled:cursor-not-allowed font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
                     >
                       <Save className="w-4 h-4" />
-                      মিল সেভ করুন
+                      {hasExistingMealEntry ? 'আপডেট করুন' : 'মিল সেভ করুন'}
                     </button>
                   </div>
                 </form>

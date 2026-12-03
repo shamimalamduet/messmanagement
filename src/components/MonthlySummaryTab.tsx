@@ -29,6 +29,7 @@ import {
   BN_MONTHS,
   formatBengaliDate,
   formatBengaliMonth,
+  formatMealCount,
   formatMealNum,
   formatTaka,
   getDhakaMonthKey,
@@ -86,10 +87,10 @@ function toBnRound(n: number): string {
   return toBnDigits(r);
 }
 
-/** Format meal value in Bengali digits */
+/** Format aggregate meal totals in Bengali digits (shows ০ for 0) */
 function toBnMeal(n: number | null | undefined): string {
-  if (n === null || n === undefined) return '';
-  return toBnDigits(formatMealNum(n));
+  if (n === null || n === undefined) return '-';
+  return formatMealCount(n);
 }
 
 /** Format YYYY-MM-DD into compact Bengali date e.g. "০১/১২/২৬" */
@@ -866,12 +867,18 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                   style={{
                                     ...cellBorder,
                                     fontVariantNumeric: 'tabular-nums',
-                                    color: hasDate ? '#0f172a' : '#334155',
-                                    fontWeight: val !== null && val !== undefined ? 600 : 400,
+                                    color:
+                                      val !== null && val !== undefined && val > 0
+                                        ? '#0f172a'
+                                        : '#64748b',
+                                    fontWeight:
+                                      val !== null && val !== undefined && val > 0 ? 600 : 400,
                                     padding: '5px 5px',
                                   }}
                                 >
-                                  {val !== null && val !== undefined ? formatMealNum(val) : ''}
+                                  {val !== null && val !== undefined && val > 0
+                                    ? formatMealNum(val)
+                                    : '-'}
                                 </td>
                               );
                             })}

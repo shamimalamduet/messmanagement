@@ -13,7 +13,7 @@ import { calculateMonthlySummary } from '../utils/calculations';
 import {
   formatBengaliDate,
   formatBengaliMonth,
-  formatMealNum,
+  formatMealCount,
   formatTaka,
   getDhakaDateString,
   parseBnOrEnNumber,
@@ -298,7 +298,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
               : '৳০'}
           </div>
           <div className="text-xs text-slate-600 mt-1 tabular-nums">
-            মোট মিল: {formatMealNum(monthlyCalc.grandMeals)} (অন্যান্য বিল যুক্ত নয়)
+            মোট মিল: {formatMealCount(monthlyCalc.grandMeals)} (অন্যান্য বিল যুক্ত নয়)
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">

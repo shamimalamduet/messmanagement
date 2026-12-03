@@ -76,7 +76,17 @@ export function parseBnOrEnNumber(raw: string): number {
 }
 
 export function formatMealNum(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '-';
+  if (val === null || val === undefined || Number.isNaN(val) || val <= 0) return '-';
+  const rounded = Math.round(val * 100) / 100;
+  const plain = Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(1).replace(/\.0$/, '');
+  return toBnDigits(plain);
+}
+
+/** Formats aggregate meal totals (shows ০ when total is 0) */
+export function formatMealCount(val: number | null | undefined): string {
+  if (val === null || val === undefined || Number.isNaN(val) || val <= 0) return '০';
   const rounded = Math.round(val * 100) / 100;
   const plain = Number.isInteger(rounded)
     ? String(rounded)
