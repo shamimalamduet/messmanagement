@@ -1,5 +1,12 @@
 import * as XLSX from 'xlsx';
-import { AppSettings, MealUpdateLog, Member, MonthData } from '../types';
+import {
+  AppSettings,
+  BazaarEntry,
+  DepositEntry,
+  MealUpdateLog,
+  Member,
+  MonthData,
+} from '../types';
 import {
   buildMonthlyPdfSheetData,
   DailySummary,
@@ -9,8 +16,11 @@ import {
   formatBengaliDate,
   formatBengaliMonth,
   formatMealNum,
+  formatTaka,
   formatTakaPlain,
   formatTime12Bn,
+  getDhakaClockDisplay,
+  toBnDigits,
 } from './dateAndFormat';
 
 export function formatUpdateLogSentence(log: MealUpdateLog): string {
@@ -34,6 +44,71 @@ export function formatUpdateLogSentence(log: MealUpdateLog): string {
   )})`;
 }
 
+/**
+ * Estimates visual column width of Bengali/Latin strings in monospace text
+ * so combining vowel signs (কার/ফলা) and conjuncts do not skew column alignment.
+ */
+function measureVisualChars(str: string): number {
+  let width = 0;
+  let afterHasanta = false;
+  for (const ch of str) {
+    const code = ch.codePointAt(0) ?? 0;
+    // Zero-width marks: ZWNJ, ZWJ, nukta, candrabindu, bottom vowel signs, hasanta
+    if (
+      code === 0x200c ||
+      code === 0x200d ||
+      code === 0x09bc ||
+      code === 0x0981 ||
+      code === 0x09c1 ||
+      code === 0x09c2 ||
+      code === 0x09c3 ||
+      code === 0x09c4 ||
+      code === 0x09e2 ||
+      code === 0x09e3
+    ) {
+      continue;
+    }
+    if (code === 0x09cd) {
+      afterHasanta = true;
+      continue;
+    }
+    if (afterHasanta) {
+      // Conjunct second consonant renders fused with previous glyph (~0.35 extra width)
+      width += 0.35;
+      afterHasanta = false;
+      continue;
+    }
+    // Side vowel signs (া, ি, ী, ে, ৈ, ো, ৌ, ৗ, ং, ঃ)
+    if (
+      (code >= 0x09be && code <= 0x09c0) ||
+      (code >= 0x09c7 && code <= 0x09cc) ||
+      code === 0x09d7 ||
+      code === 0x0982 ||
+      code === 0x0983
+    ) {
+      width += 0.55;
+      continue;
+    }
+    // Emoji / wide symbols
+    if (code > 0x1f000) {
+      width += 2;
+      continue;
+    }
+    width += 1;
+  }
+  return Math.ceil(width);
+}
+
+function padVisualEnd(str: string, targetWidth: number): string {
+  const diff = targetWidth - measureVisualChars(str);
+  return diff > 0 ? str + ' '.repeat(diff) : str;
+}
+
+function padVisualStart(str: string, targetWidth: number): string {
+  const diff = targetWidth - measureVisualChars(str);
+  return diff > 0 ? ' '.repeat(diff) + str : str;
+}
+
 export function buildDailyReportText(
   dateStr: string,
   summary: DailySummary,
@@ -50,33 +125,88 @@ export function buildDailyReportText(
     lines.push(`🍽️ *দৈনিক মিল রিপোর্ট — ${settings.messName}*`);
   }
   lines.push(`📅 তারিখ: ${bnDate}`);
-  lines.push('');
+  lines.push(`👥 এন্ট্রি: ${formatMealNum(summary.enteredCount)}/${formatMealNum(summary.activeMemberCount)} জন`);
+  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
   if (isUpdateMode && updateLogs.length > 0) {
     lines.push('⚠️ *সর্বশেষ আপডেট:*');
-    const latestLogs = updateLogs.slice(-3).reverse();
+    const latestLogs = updateLogs.slice(-4).reverse();
     for (const log of latestLogs) {
       lines.push(`• ${formatUpdateLogSentence(log)}`);
     }
-    lines.push('');
+    lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
   }
 
   lines.push('📊 *মোট মিল সামারি:*');
   lines.push(
-    `• সকাল: ${formatMealNum(summary.totalMorning)} | দুপুর: ${formatMealNum(
+    `• সকাল: ${formatMealNum(summary.totalMorning)}  |  দুপুর: ${formatMealNum(
       summary.totalNoon
-    )} | রাত: ${formatMealNum(summary.totalNight)}`
+    )}  |  রাত: ${formatMealNum(summary.totalNight)}`
   );
   lines.push(`• *সর্বমোট মিল: ${formatMealNum(summary.grandTotal)}*`);
   lines.push('');
 
-  lines.push('👥 *সদস্য অনুযায়ী তালিকা (সকাল | দুপুর | রাত):*');
-  for (const row of summary.rows) {
+  lines.push('📋 *সদস্য অনুযায়ী মিল তালিকা:*');
+
+  const rowDisplayNames = summary.rows.map((row) =>
+    row.isLate ? `${row.member.name} (লেট)` : row.member.name
+  );
+  const nameColWidth = Math.max(
+    18,
+    measureVisualChars('মেম্বারের নাম'),
+    measureVisualChars('সর্বমোট মিল'),
+    ...rowDisplayNames.map((n) => measureVisualChars(n))
+  ) + 2;
+  const slotW = 5;
+  const totalW = 5;
+
+  const headerLine =
+    padVisualEnd('মেম্বারের নাম', nameColWidth) +
+    padVisualStart('সকাল', slotW) +
+    ' ' +
+    padVisualStart('দুপুর', slotW) +
+    ' ' +
+    padVisualStart('রাত', slotW) +
+    ' ' +
+    padVisualStart('মোট', totalW);
+
+  const ruleLen = Math.min(48, nameColWidth + slotW * 3 + totalW + 3);
+  const divider = '─'.repeat(ruleLen);
+
+  lines.push('```');
+  lines.push(headerLine);
+  lines.push(divider);
+
+  summary.rows.forEach((row, idx) => {
+    const label = rowDisplayNames[idx];
     const m = formatMealNum(row.morning);
     const n = formatMealNum(row.noon);
     const ni = formatMealNum(row.night);
-    lines.push(`${row.member.name} — ${m} | ${n} | ${ni}`);
-  }
+    const tot = row.hasAnyEntry ? formatMealNum(row.total) : '-';
+    lines.push(
+      padVisualEnd(label, nameColWidth) +
+        padVisualStart(m, slotW) +
+        ' ' +
+        padVisualStart(n, slotW) +
+        ' ' +
+        padVisualStart(ni, slotW) +
+        ' ' +
+        padVisualStart(tot, totalW)
+    );
+  });
+
+  lines.push(divider);
+  lines.push(
+    padVisualEnd('সর্বমোট মিল', nameColWidth) +
+      padVisualStart(formatMealNum(summary.totalMorning), slotW) +
+      ' ' +
+      padVisualStart(formatMealNum(summary.totalNoon), slotW) +
+      ' ' +
+      padVisualStart(formatMealNum(summary.totalNight), slotW) +
+      ' ' +
+      padVisualStart(formatMealNum(summary.grandTotal), totalW)
+  );
+  lines.push('```');
 
   if (settings.managerWhatsApp && settings.managerWhatsApp.trim()) {
     lines.push('');
@@ -914,5 +1044,983 @@ export async function captureReportCardPng(
 
   return { blob, dataUrl, fileName };
 }
+
+// ============================================================================
+// SHARED PNG DOWNLOAD & DIRECT WHATSAPP SHARE UTILITIES
+// ============================================================================
+
+export function triggerPngDownload(dataUrl: string, fileName: string): void {
+  const link = document.createElement('a');
+  link.download = fileName;
+  link.href = dataUrl;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
+export async function copyPngBlobToClipboard(blob: Blob): Promise<boolean> {
+  try {
+    if (navigator.clipboard && 'ClipboardItem' in window) {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      return true;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
+export interface WhatsAppPngShareOutcome {
+  status: 'shared_native' | 'aborted' | 'fallback_downloaded';
+  copiedToClipboard: boolean;
+  whatsappUrl: string;
+  directManagerWaUrl: string | null;
+}
+
+export async function sharePngDirectlyToWhatsApp(params: {
+  captured: CapturedReportPng;
+  title: string;
+  shareCaption: string;
+  whatsappText: string;
+  managerWhatsApp?: string;
+}): Promise<WhatsAppPngShareOutcome> {
+  const { captured, title, shareCaption, whatsappText, managerWhatsApp } = params;
+  const whatsappUrl = buildWhatsAppShareUrl(whatsappText);
+  const cleanMgr = (managerWhatsApp || '').trim();
+  const directManagerWaUrl = cleanMgr ? buildWhatsAppShareUrl(whatsappText, cleanMgr) : null;
+
+  const pngFile = new File([captured.blob], captured.fileName, { type: 'image/png' });
+  const nav = navigator as Navigator & {
+    canShare?: (data?: ShareData) => boolean;
+  };
+
+  if (typeof nav.share === 'function' && nav.canShare?.({ files: [pngFile] })) {
+    try {
+      await nav.share({
+        files: [pngFile],
+        title,
+        text: shareCaption,
+      });
+      return {
+        status: 'shared_native',
+        copiedToClipboard: false,
+        whatsappUrl,
+        directManagerWaUrl,
+      };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {
+          status: 'aborted',
+          copiedToClipboard: false,
+          whatsappUrl,
+          directManagerWaUrl,
+        };
+      }
+      // Fall through to clipboard + download + direct WhatsApp link
+    }
+  }
+
+  const copiedToClipboard = await copyPngBlobToClipboard(captured.blob);
+  triggerPngDownload(captured.dataUrl, captured.fileName);
+
+  return {
+    status: 'fallback_downloaded',
+    copiedToClipboard,
+    whatsappUrl,
+    directManagerWaUrl,
+  };
+}
+
+/** Captures an offscreen HTML card element via html2canvas cleanly without Tailwind oklch issues */
+async function captureOffscreenHtmlCard(
+  element: HTMLDivElement,
+  width: number,
+  fileName: string,
+  fallbackRenderer: () => HTMLCanvasElement
+): Promise<CapturedReportPng> {
+  let canvas: HTMLCanvasElement | null = null;
+  try {
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+    document.body.appendChild(element);
+
+    const { default: html2canvas } = await import('html2canvas');
+    canvas = await html2canvas(element, {
+      scale: 3,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      width,
+      windowWidth: width,
+      logging: false,
+      onclone: (clonedDoc) => {
+        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+          const text = styleEl.textContent || '';
+          if (/oklch|oklab|color-mix|@property/i.test(text)) {
+            styleEl.remove();
+          }
+        });
+        clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
+          const href = linkEl.getAttribute('href') || '';
+          if (!href.includes('fonts.googleapis.com')) {
+            linkEl.remove();
+          }
+        });
+        clonedDoc.body.style.backgroundColor = '#ffffff';
+        clonedDoc.body.style.color = '#0f172a';
+        clonedDoc.body.style.fontFamily = "'Hind Siliguri', sans-serif";
+      },
+    });
+  } catch (err) {
+    console.warn('html2canvas offscreen card capture failed, falling back to Canvas 2D:', err);
+    canvas = null;
+  } finally {
+    if (element.parentNode) {
+      element.parentNode.removeChild(element);
+    }
+  }
+
+  if (!canvas) {
+    canvas = fallbackRenderer();
+  }
+
+  const dataUrl = canvas.toDataURL('image/png', 1.0);
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas!.toBlob((b) => resolve(b), 'image/png', 1.0)
+  );
+  if (!blob) {
+    throw new Error('Failed to encode PNG blob');
+  }
+  return { blob, dataUrl, fileName };
+}
+
+// ============================================================================
+// 1. MONTHLY BAZAAR LIST — WHATSAPP TEXT & MOBILE PORTRAIT PNG
+// ============================================================================
+
+export interface BazaarListPngPayload {
+  monthKey: string;
+  entries: BazaarEntry[];
+  memberNameMap: Map<string, string>;
+  totalBazaarCost: number;
+  mealRate: number;
+  grandMeals: number;
+  messName: string;
+}
+
+export function buildBazaarListWhatsAppText(payload: BazaarListPngPayload): string {
+  const { monthKey, entries, memberNameMap, totalBazaarCost, mealRate, grandMeals, messName } =
+    payload;
+  const lines: string[] = [];
+  lines.push(`🛒 *চলতি মাসের বাজার তালিকা — ${messName}*`);
+  lines.push(`📅 মাস: ${formatBengaliMonth(monthKey)}`);
+  lines.push(`💰 মোট বাজার: *${formatTaka(Math.round(totalBazaarCost))}* (${toBnDigits(entries.length)} টি এন্ট্রি)`);
+  if (grandMeals > 0) {
+    lines.push(
+      `📊 চলতি মিল রেট: *৳${toBnDigits(mealRate.toFixed(2))}* (মোট মিল: ${formatMealNum(grandMeals)})`
+    );
+  }
+  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
+  if (entries.length === 0) {
+    lines.push('কোনো বাজার এন্ট্রি নেই।');
+  } else {
+    entries.forEach((item, idx) => {
+      const dateBn = formatBengaliDate(item.date).split(',')[0];
+      const memberName = memberNameMap.get(item.memberId) || item.memberId;
+      lines.push(
+        `${toBnDigits(idx + 1)}. ${dateBn} | ${memberName} — ${item.description} : *${formatTaka(
+          Math.round(item.amount)
+        )}*`
+      );
+    });
+  }
+  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  lines.push(`*সর্বমোট বাজার: ${formatTaka(Math.round(totalBazaarCost))}*`);
+  return lines.join('\n');
+}
+
+function createBazaarListPortraitElement(payload: BazaarListPngPayload): HTMLDivElement {
+  const { monthKey, entries, memberNameMap, totalBazaarCost, mealRate, grandMeals, messName } =
+    payload;
+  const clock = getDhakaClockDisplay();
+
+  // Member-wise bazaar totals
+  const byMember = new Map<string, { name: string; total: number; count: number }>();
+  for (const item of entries) {
+    const name = memberNameMap.get(item.memberId) || item.memberId;
+    const prev = byMember.get(item.memberId) || { name, total: 0, count: 0 };
+    prev.total += Number(item.amount) || 0;
+    prev.count += 1;
+    byMember.set(item.memberId, prev);
+  }
+  const memberTotals = Array.from(byMember.values()).sort((a, b) => b.total - a.total);
+
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.left = '-10000px';
+  wrapper.style.top = '0';
+  wrapper.style.width = '460px';
+  wrapper.style.minHeight = '720px';
+  wrapper.style.backgroundColor = '#ffffff';
+  wrapper.style.color = '#0f172a';
+  wrapper.style.fontFamily = "'Hind Siliguri', sans-serif";
+  wrapper.style.display = 'flex';
+  wrapper.style.flexDirection = 'column';
+  wrapper.style.boxSizing = 'border-box';
+  wrapper.style.border = '1px solid #cbd5e1';
+
+  const rowsHtml =
+    entries.length === 0
+      ? `<tr><td colspan="3" style="padding:24px;text-align:center;font-size:14px;color:#64748b;">এখনো কোনো বাজার এন্ট্রি যোগ করা হয়নি।</td></tr>`
+      : entries
+          .map((item, idx) => {
+            const bg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+            const dateShort = formatBengaliDate(item.date).split(',')[0];
+            const memberName = memberNameMap.get(item.memberId) || item.memberId;
+            const linkedTag = item.linkedDepositId
+              ? `<span style="color:#0f766e;font-weight:700;font-size:12px;"> · জমায় যুক্ত</span>`
+              : '';
+            return `
+              <tr style="background-color:${bg};border-bottom:1px solid #e2e8f0;">
+                <td style="padding:10px 8px;font-size:13px;font-weight:600;color:#334155;white-space:nowrap;vertical-align:top;">
+                  ${escapeHtmlText(dateShort)}
+                </td>
+                <td style="padding:10px 8px;vertical-align:top;">
+                  <div style="font-size:14px;font-weight:700;color:#0f172a;line-height:1.3;">${escapeHtmlText(
+                    memberName
+                  )}</div>
+                  <div style="font-size:13px;color:#475569;margin-top:2px;line-height:1.35;">${escapeHtmlText(
+                    item.description
+                  )}${linkedTag}</div>
+                </td>
+                <td style="padding:10px 10px;text-align:right;font-size:14.5px;font-weight:700;color:#0f172a;white-space:nowrap;vertical-align:top;font-variant-numeric:tabular-nums;">
+                  ${escapeHtmlText(formatTaka(Math.round(item.amount)))}
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+
+  const memberSummaryHtml =
+    memberTotals.length > 0
+      ? `
+        <div style="margin-top:14px;background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:12px 14px;">
+          <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">
+            👥 বাজারকারী অনুযায়ী মোট হিসাব
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            ${memberTotals
+              .map(
+                (mt) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px;color:#1e293b;">
+                    <span>${escapeHtmlText(mt.name)} <span style="color:#64748b;font-size:12.5px;">(${escapeHtmlText(
+                      toBnDigits(mt.count)
+                    )} বার)</span></span>
+                    <span style="font-weight:700;color:#0f766e;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                      formatTaka(Math.round(mt.total))
+                    )}</span>
+                  </div>
+                `
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+  wrapper.innerHTML = `
+    <div style="background-color:#0f766e;color:#ffffff;padding:20px 18px 16px 18px;">
+      <div style="font-size:22px;font-weight:700;line-height:1.35;">🛒 চলতি মাসের বাজার তালিকা</div>
+      <div style="font-size:14.5px;font-weight:600;color:#e2e8f0;margin-top:3px;">${escapeHtmlText(
+        messName
+      )}</div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.28);display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:600;">
+        <span>📅 ${escapeHtmlText(formatBengaliMonth(monthKey))}</span>
+        <span style="background-color:rgba(255,255,255,0.2);padding:3px 10px;border-radius:8px;">
+          মোট ${escapeHtmlText(toBnDigits(entries.length))} টি এন্ট্রি
+        </span>
+      </div>
+    </div>
+
+    <div style="padding:16px;background-color:#ffffff;display:flex;flex-direction:column;flex:1 1 auto;">
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px;">
+        <div style="background-color:#f0fdfa;border:1px solid #99f6e4;border-radius:12px;padding:10px;text-align:center;">
+          <div style="font-size:13px;font-weight:700;color:#115e59;">সর্বমোট বাজার খরচ</div>
+          <div style="font-size:22px;font-weight:700;color:#0f766e;margin-top:2px;font-variant-numeric:tabular-nums;">
+            ${escapeHtmlText(formatTaka(Math.round(totalBazaarCost)))}
+          </div>
+        </div>
+        <div style="background-color:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;padding:10px;text-align:center;">
+          <div style="font-size:13px;font-weight:700;color:#1e40af;">চলতি মিল রেট</div>
+          <div style="font-size:22px;font-weight:700;color:#1d4ed8;margin-top:2px;font-variant-numeric:tabular-nums;">
+            ${grandMeals > 0 ? `৳${escapeHtmlText(toBnDigits(mealRate.toFixed(2)))}` : '৳০'}
+          </div>
+        </div>
+      </div>
+
+      <div style="border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr style="background-color:#f1f5f9;border-bottom:1.5px solid #cbd5e1;color:#0f172a;">
+              <th style="text-align:left;padding:10px 8px;font-size:13.5px;font-weight:700;">তারিখ</th>
+              <th style="text-align:left;padding:10px 8px;font-size:13.5px;font-weight:700;">বাজারকারী ও বিবরণ</th>
+              <th style="text-align:right;padding:10px 10px;font-size:13.5px;font-weight:700;">টাকা</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+          <tfoot>
+            <tr style="background-color:#f1f5f9;border-top:2px solid #94a3b8;font-weight:700;color:#0f172a;">
+              <td colspan="2" style="padding:11px 10px;font-size:14.5px;">সর্বমোট বাজার</td>
+              <td style="padding:11px 10px;text-align:right;font-size:15.5px;color:#0f766e;font-variant-numeric:tabular-nums;">
+                ${escapeHtmlText(formatTaka(Math.round(totalBazaarCost)))}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      ${memberSummaryHtml}
+
+      <div style="margin-top:auto;padding-top:16px;display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:#475569;border-top:1px dashed #cbd5e1;margin-top:16px;">
+        <span>তৈরির সময়: ${escapeHtmlText(clock)} (ঢাকা)</span>
+        <span>${escapeHtmlText(messName)}</span>
+      </div>
+    </div>
+  `;
+  return wrapper;
+}
+
+function renderSimpleListCanvasFallback(
+  title: string,
+  accentHex: string,
+  monthKey: string,
+  messName: string,
+  totalLabel: string,
+  totalValue: string,
+  rows: { date: string; name: string; sub: string; amount: string }[]
+): HTMLCanvasElement {
+  const scale = 3;
+  const width = 460;
+  const pad = 16;
+  const font = "'Hind Siliguri', sans-serif";
+  const rowH = 48;
+  const headerH = 108;
+  const totalH = Math.max(540, headerH + 80 + Math.max(1, rows.length) * rowH + 80);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width * scale;
+  canvas.height = totalH * scale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D unavailable');
+  ctx.scale(scale, scale);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, totalH);
+
+  ctx.fillStyle = accentHex;
+  ctx.fillRect(0, 0, width, headerH);
+  ctx.fillStyle = '#ffffff';
+  ctx.textBaseline = 'top';
+  ctx.font = `700 20px ${font}`;
+  ctx.fillText(title, pad, 16);
+  ctx.font = `600 14px ${font}`;
+  ctx.fillText(messName, pad, 46);
+  ctx.fillText(`📅 ${formatBengaliMonth(monthKey)}  |  ${totalLabel}: ${totalValue}`, pad, 74);
+
+  let y = headerH + 16;
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(pad, y, width - pad * 2, 34);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 13.5px ${font}`;
+  ctx.fillText('তারিখ ও বিবরণ', pad + 10, y + 8);
+  ctx.textAlign = 'right';
+  ctx.fillText('টাকা', width - pad - 10, y + 8);
+  ctx.textAlign = 'left';
+  y += 34;
+
+  rows.forEach((r, idx) => {
+    ctx.fillStyle = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+    ctx.fillRect(pad, y, width - pad * 2, rowH);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.strokeRect(pad, y, width - pad * 2, rowH);
+
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 13.5px ${font}`;
+    ctx.fillText(`${r.date} · ${r.name}`, pad + 10, y + 6);
+    ctx.fillStyle = '#475569';
+    ctx.font = `500 12.5px ${font}`;
+    ctx.fillText(r.sub, pad + 10, y + 26);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#0f172a';
+    ctx.font = `700 14px ${font}`;
+    ctx.fillText(r.amount, width - pad - 10, y + 14);
+    ctx.textAlign = 'left';
+    y += rowH;
+  });
+
+  ctx.fillStyle = '#f1f5f9';
+  ctx.fillRect(pad, y, width - pad * 2, 40);
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 14.5px ${font}`;
+  ctx.fillText(totalLabel, pad + 10, y + 11);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = accentHex;
+  ctx.fillText(totalValue, width - pad - 10, y + 11);
+  ctx.textAlign = 'left';
+
+  return canvas;
+}
+
+export async function captureBazaarListPng(
+  payload: BazaarListPngPayload
+): Promise<CapturedReportPng> {
+  const el = createBazaarListPortraitElement(payload);
+  return captureOffscreenHtmlCard(
+    el,
+    460,
+    `bazaar-list-${payload.monthKey}.png`,
+    () =>
+      renderSimpleListCanvasFallback(
+        '🛒 চলতি মাসের বাজার তালিকা',
+        '#0f766e',
+        payload.monthKey,
+        payload.messName,
+        'সর্বমোট বাজার',
+        formatTaka(Math.round(payload.totalBazaarCost)),
+        payload.entries.map((item) => ({
+          date: formatBengaliDate(item.date).split(',')[0],
+          name: payload.memberNameMap.get(item.memberId) || item.memberId,
+          sub: item.description,
+          amount: formatTaka(Math.round(item.amount)),
+        }))
+      )
+  );
+}
+
+// ============================================================================
+// 2. MONTHLY DEPOSIT LIST — WHATSAPP TEXT & MOBILE PORTRAIT PNG
+// ============================================================================
+
+export interface DepositListPngPayload {
+  monthKey: string;
+  entries: DepositEntry[];
+  memberNameMap: Map<string, string>;
+  totalDeposits: number;
+  totalAdvanceDeposit: number;
+  totalBazaarCredit: number;
+  messName: string;
+}
+
+export function buildDepositListWhatsAppText(payload: DepositListPngPayload): string {
+  const { monthKey, entries, memberNameMap, totalDeposits, totalAdvanceDeposit, totalBazaarCredit, messName } =
+    payload;
+  const lines: string[] = [];
+  lines.push(`💰 *চলতি মাসের জমা তালিকা — ${messName}*`);
+  lines.push(`📅 মাস: ${formatBengaliMonth(monthKey)}`);
+  lines.push(`💵 সর্বমোট জমা: *${formatTaka(Math.round(totalDeposits))}* (${toBnDigits(entries.length)} টি রেকর্ড)`);
+  lines.push(
+    `• এডভান্স/নগদ: ${formatTaka(Math.round(totalAdvanceDeposit))}  |  বাজার জমা: ${formatTaka(
+      Math.round(totalBazaarCredit)
+    )}`
+  );
+  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
+  if (entries.length === 0) {
+    lines.push('কোনো টাকা জমা এন্ট্রি নেই।');
+  } else {
+    entries.forEach((dep, idx) => {
+      const dateBn = formatBengaliDate(dep.date).split(',')[0];
+      const memberName = memberNameMap.get(dep.memberId) || dep.memberId;
+      lines.push(
+        `${toBnDigits(idx + 1)}. ${dateBn} | ${memberName} (${dep.note || 'জমা'}) : *${formatTaka(
+          Math.round(dep.amount)
+        )}*`
+      );
+    });
+  }
+  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  lines.push(`*সর্বমোট জমা: ${formatTaka(Math.round(totalDeposits))}*`);
+  return lines.join('\n');
+}
+
+function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLDivElement {
+  const {
+    monthKey,
+    entries,
+    memberNameMap,
+    totalDeposits,
+    totalAdvanceDeposit,
+    totalBazaarCredit,
+    messName,
+  } = payload;
+  const clock = getDhakaClockDisplay();
+
+  const byMember = new Map<string, { name: string; total: number; count: number }>();
+  for (const dep of entries) {
+    const name = memberNameMap.get(dep.memberId) || dep.memberId;
+    const prev = byMember.get(dep.memberId) || { name, total: 0, count: 0 };
+    prev.total += Number(dep.amount) || 0;
+    prev.count += 1;
+    byMember.set(dep.memberId, prev);
+  }
+  const memberTotals = Array.from(byMember.values()).sort((a, b) => b.total - a.total);
+
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.left = '-10000px';
+  wrapper.style.top = '0';
+  wrapper.style.width = '460px';
+  wrapper.style.minHeight = '720px';
+  wrapper.style.backgroundColor = '#ffffff';
+  wrapper.style.color = '#0f172a';
+  wrapper.style.fontFamily = "'Hind Siliguri', sans-serif";
+  wrapper.style.display = 'flex';
+  wrapper.style.flexDirection = 'column';
+  wrapper.style.boxSizing = 'border-box';
+  wrapper.style.border = '1px solid #cbd5e1';
+
+  const rowsHtml =
+    entries.length === 0
+      ? `<tr><td colspan="3" style="padding:24px;text-align:center;font-size:14px;color:#64748b;">এখনো কোনো টাকা জমা এন্ট্রি হয়নি।</td></tr>`
+      : entries
+          .map((dep, idx) => {
+            const bg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+            const dateShort = formatBengaliDate(dep.date).split(',')[0];
+            const memberName = memberNameMap.get(dep.memberId) || dep.memberId;
+            return `
+              <tr style="background-color:${bg};border-bottom:1px solid #e2e8f0;">
+                <td style="padding:10px 8px;font-size:13px;font-weight:600;color:#334155;white-space:nowrap;vertical-align:top;">
+                  ${escapeHtmlText(dateShort)}
+                </td>
+                <td style="padding:10px 8px;vertical-align:top;">
+                  <div style="font-size:14px;font-weight:700;color:#0f172a;line-height:1.3;">${escapeHtmlText(
+                    memberName
+                  )}</div>
+                  <div style="font-size:13px;color:#475569;margin-top:2px;line-height:1.35;">${escapeHtmlText(
+                    dep.note || 'নগদ জমা'
+                  )}</div>
+                </td>
+                <td style="padding:10px 10px;text-align:right;font-size:14.5px;font-weight:700;color:#047857;white-space:nowrap;vertical-align:top;font-variant-numeric:tabular-nums;">
+                  ${escapeHtmlText(formatTaka(Math.round(dep.amount)))}
+                </td>
+              </tr>
+            `;
+          })
+          .join('');
+
+  const memberSummaryHtml =
+    memberTotals.length > 0
+      ? `
+        <div style="margin-top:14px;background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:12px 14px;">
+          <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">
+            👥 সদস্য অনুযায়ী মোট জমা
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            ${memberTotals
+              .map(
+                (mt) => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;font-size:13.5px;color:#1e293b;">
+                    <span>${escapeHtmlText(mt.name)} <span style="color:#64748b;font-size:12.5px;">(${escapeHtmlText(
+                      toBnDigits(mt.count)
+                    )} বার)</span></span>
+                    <span style="font-weight:700;color:#047857;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                      formatTaka(Math.round(mt.total))
+                    )}</span>
+                  </div>
+                `
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+      : '';
+
+  wrapper.innerHTML = `
+    <div style="background-color:#047857;color:#ffffff;padding:20px 18px 16px 18px;">
+      <div style="font-size:22px;font-weight:700;line-height:1.35;">💰 চলতি মাসের জমা তালিকা</div>
+      <div style="font-size:14.5px;font-weight:600;color:#d1fae5;margin-top:3px;">${escapeHtmlText(
+        messName
+      )}</div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.28);display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:600;">
+        <span>📅 ${escapeHtmlText(formatBengaliMonth(monthKey))}</span>
+        <span style="background-color:rgba(255,255,255,0.2);padding:3px 10px;border-radius:8px;">
+          মোট ${escapeHtmlText(toBnDigits(entries.length))} টি জমা
+        </span>
+      </div>
+    </div>
+
+    <div style="padding:16px;background-color:#ffffff;display:flex;flex-direction:column;flex:1 1 auto;">
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px;">
+        <div style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:10px;text-align:center;">
+          <div style="font-size:13px;font-weight:700;color:#065f46;">সর্বমোট জমা</div>
+          <div style="font-size:22px;font-weight:700;color:#047857;margin-top:2px;font-variant-numeric:tabular-nums;">
+            ${escapeHtmlText(formatTaka(Math.round(totalDeposits)))}
+          </div>
+        </div>
+        <div style="background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:10px;text-align:center;">
+          <div style="font-size:13px;font-weight:700;color:#334155;">এডভান্স / বাজার জমা</div>
+          <div style="font-size:14.5px;font-weight:700;color:#0f172a;margin-top:6px;font-variant-numeric:tabular-nums;">
+            ${escapeHtmlText(formatTaka(Math.round(totalAdvanceDeposit)))} / ${escapeHtmlText(
+              formatTaka(Math.round(totalBazaarCredit))
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div style="border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;">
+        <table style="width:100%;border-collapse:collapse;">
+          <thead>
+            <tr style="background-color:#f1f5f9;border-bottom:1.5px solid #cbd5e1;color:#0f172a;">
+              <th style="text-align:left;padding:10px 8px;font-size:13.5px;font-weight:700;">তারিখ</th>
+              <th style="text-align:left;padding:10px 8px;font-size:13.5px;font-weight:700;">সদস্য ও মন্তব্য</th>
+              <th style="text-align:right;padding:10px 10px;font-size:13.5px;font-weight:700;">টাকা</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml}
+          </tbody>
+          <tfoot>
+            <tr style="background-color:#f1f5f9;border-top:2px solid #94a3b8;font-weight:700;color:#0f172a;">
+              <td colspan="2" style="padding:11px 10px;font-size:14.5px;">সর্বমোট জমা</td>
+              <td style="padding:11px 10px;text-align:right;font-size:15.5px;color:#047857;font-variant-numeric:tabular-nums;">
+                ${escapeHtmlText(formatTaka(Math.round(totalDeposits)))}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      ${memberSummaryHtml}
+
+      <div style="margin-top:auto;padding-top:16px;display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:#475569;border-top:1px dashed #cbd5e1;margin-top:16px;">
+        <span>তৈরির সময়: ${escapeHtmlText(clock)} (ঢাকা)</span>
+        <span>${escapeHtmlText(messName)}</span>
+      </div>
+    </div>
+  `;
+  return wrapper;
+}
+
+export async function captureDepositListPng(
+  payload: DepositListPngPayload
+): Promise<CapturedReportPng> {
+  const el = createDepositListPortraitElement(payload);
+  return captureOffscreenHtmlCard(
+    el,
+    460,
+    `deposit-list-${payload.monthKey}.png`,
+    () =>
+      renderSimpleListCanvasFallback(
+        '💰 চলতি মাসের জমা তালিকা',
+        '#047857',
+        payload.monthKey,
+        payload.messName,
+        'সর্বমোট জমা',
+        formatTaka(Math.round(payload.totalDeposits)),
+        payload.entries.map((dep) => ({
+          date: formatBengaliDate(dep.date).split(',')[0],
+          name: payload.memberNameMap.get(dep.memberId) || dep.memberId,
+          sub: dep.note || 'নগদ জমা',
+          amount: formatTaka(Math.round(dep.amount)),
+        }))
+      )
+  );
+}
+
+// ============================================================================
+// 3. MEMBER FULL STATEMENT (ALL ENABLED EXPENSES) — WHATSAPP TEXT & PORTRAIT PNG
+// ============================================================================
+
+export interface MemberLedgerPngPayload {
+  calc: MonthlyCalculationResult;
+  messName: string;
+}
+
+export function buildMemberLedgerWhatsAppText(payload: MemberLedgerPngPayload): string {
+  const { calc, messName } = payload;
+  const lines: string[] = [];
+  lines.push(`📊 *সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব — ${formatBengaliMonth(calc.monthKey)}*`);
+  lines.push(`🏠 ${messName}`);
+  lines.push(
+    `• মোট মিল: ${formatMealNum(calc.grandMeals)} | মিল রেট: ৳${toBnDigits(
+      calc.mealRate.toFixed(2)
+    )}`
+  );
+  lines.push(
+    `• মোট বাজার: ${formatTaka(Math.round(calc.totalBazaarCost))} | ফিক্সড বিল: ${formatTaka(
+      Math.round(calc.totalFixedExpenses)
+    )}`
+  );
+  lines.push(
+    `• সর্বমোট খরচ: *${formatTaka(Math.round(calc.grandTotalCost))}* | মোট জমা: *${formatTaka(
+      Math.round(calc.grandTotalCredit)
+    )}*`
+  );
+  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
+  for (const row of calc.rows) {
+    const bal = Math.round(row.balance);
+    const status =
+      bal > 0
+        ? `পাবে +${formatTaka(bal)}`
+        : bal < 0
+        ? `দিবে -${formatTaka(Math.abs(bal))}`
+        : 'পরিশোধিত';
+    const expParts = calc.expenseHeadCalcs.map(
+      (eCalc) =>
+        `${eCalc.head.name}: ${formatTaka(Math.round(row.fixedCostBreakdown[eCalc.head.id] ?? 0))}`
+    );
+    lines.push(`*${row.member.name}* — মিল: ${formatMealNum(row.totalMeals)}`);
+    lines.push(
+      `  মিল খরচ: ${formatTaka(Math.round(row.mealCost))}${
+        expParts.length > 0 ? ' | ' + expParts.join(' | ') : ''
+      }`
+    );
+    lines.push(
+      `  মোট খরচ: ${formatTaka(Math.round(row.totalPayable))} | জমা: ${formatTaka(
+        Math.round(row.totalCredit)
+      )} (বাজার ${formatTaka(Math.round(row.totalBazaarCredit))} + এডভান্স ${formatTaka(
+        Math.round(row.totalAdvanceDeposit)
+      )})`
+    );
+    lines.push(`  👉 *${status}*`);
+    lines.push('');
+  }
+  return lines.join('\n').trim();
+}
+
+function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTMLDivElement {
+  const { calc, messName } = payload;
+  const clock = getDhakaClockDisplay();
+
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.left = '-10000px';
+  wrapper.style.top = '0';
+  wrapper.style.width = '520px';
+  wrapper.style.minHeight = '760px';
+  wrapper.style.backgroundColor = '#ffffff';
+  wrapper.style.color = '#0f172a';
+  wrapper.style.fontFamily = "'Hind Siliguri', sans-serif";
+  wrapper.style.display = 'flex';
+  wrapper.style.flexDirection = 'column';
+  wrapper.style.boxSizing = 'border-box';
+  wrapper.style.border = '1px solid #cbd5e1';
+
+  const memberCardsHtml = calc.rows
+    .map((row) => {
+      const bal = Math.round(row.balance);
+      const isRec = bal > 0;
+      const isDue = bal < 0;
+      const badgeBg = isRec ? '#dcfce7' : isDue ? '#fee2e2' : '#f1f5f9';
+      const badgeBorder = isRec ? '#86efac' : isDue ? '#fca5a5' : '#cbd5e1';
+      const badgeColor = isRec ? '#065f46' : isDue ? '#991b1b' : '#334155';
+      const badgeText = isRec
+        ? `পাবে +${formatTaka(bal)}`
+        : isDue
+        ? `দিবে -${formatTaka(Math.abs(bal))}`
+        : 'পরিশোধিত';
+
+      const expenseItemsHtml = calc.expenseHeadCalcs
+        .map((eCalc) => {
+          const val = Math.round(row.fixedCostBreakdown[eCalc.head.id] ?? 0);
+          return `
+            <div style="display:flex;justify-content:space-between;align-items:center;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:6px 9px;font-size:13px;">
+              <span style="color:#334155;font-weight:600;">${escapeHtmlText(eCalc.head.name)}</span>
+              <span style="color:#0f172a;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                formatTaka(val)
+              )}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div style="border:1.5px solid #cbd5e1;border-radius:14px;overflow:hidden;background-color:#ffffff;">
+          <div style="background-color:#f8fafc;padding:10px 13px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div>
+              <div style="font-size:15.5px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtmlText(
+                row.member.name
+              )}</div>
+              <div style="font-size:12.5px;color:#475569;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums;">
+                মোট মিল: ${escapeHtmlText(formatMealNum(row.totalMeals))} (সকাল ${escapeHtmlText(
+                  formatMealNum(row.totalMorning)
+                )} · দুপুর ${escapeHtmlText(formatMealNum(row.totalNoon))} · রাত ${escapeHtmlText(
+                  formatMealNum(row.totalNight)
+                )})
+              </div>
+            </div>
+            <div style="background-color:${badgeBg};border:1px solid ${badgeBorder};color:${badgeColor};padding:5px 10px;border-radius:10px;font-size:13.5px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;">
+              ${escapeHtmlText(badgeText)}
+            </div>
+          </div>
+
+          <div style="padding:10px 13px;">
+            <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;background-color:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:6px 9px;font-size:13px;">
+                <span style="color:#115e59;font-weight:700;">মিল খরচ</span>
+                <span style="color:#0f766e;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(row.mealCost))
+                )}</span>
+              </div>
+              ${expenseItemsHtml}
+            </div>
+
+            <div style="margin-top:9px;padding-top:9px;border-top:1px dashed #cbd5e1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;">
+              <div style="background-color:#f1f5f9;border-radius:8px;padding:6px 4px;">
+                <div style="font-size:11.5px;font-weight:600;color:#475569;">সর্বমোট খরচ</div>
+                <div style="font-size:14px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(row.totalPayable))
+                )}</div>
+              </div>
+              <div style="background-color:#ecfdf5;border-radius:8px;padding:6px 4px;">
+                <div style="font-size:11.5px;font-weight:600;color:#065f46;">বাজার জমা</div>
+                <div style="font-size:14px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(row.totalBazaarCredit))
+                )}</div>
+              </div>
+              <div style="background-color:#eff6ff;border-radius:8px;padding:6px 4px;">
+                <div style="font-size:11.5px;font-weight:600;color:#1e40af;">এডভান্স জমা</div>
+                <div style="font-size:14px;font-weight:700;color:#1d4ed8;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(row.totalAdvanceDeposit))
+                )}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  const totalsHeadHtml = calc.expenseHeadCalcs
+    .map(
+      (eCalc) => `
+        <div style="display:flex;justify-content:space-between;font-size:13.5px;color:#e2e8f0;">
+          <span>${escapeHtmlText(eCalc.head.name)}</span>
+          <span style="font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+            formatTaka(Math.round(eCalc.effectiveTotal))
+          )}</span>
+        </div>
+      `
+    )
+    .join('');
+
+  wrapper.innerHTML = `
+    <div style="background-color:#0f172a;color:#ffffff;padding:20px 18px 16px 18px;">
+      <div style="font-size:21px;font-weight:700;line-height:1.35;">
+        📊 সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব
+      </div>
+      <div style="font-size:14.5px;font-weight:600;color:#cbd5e1;margin-top:3px;">
+        ${escapeHtmlText(messName)} · ${escapeHtmlText(formatBengaliMonth(calc.monthKey))}
+      </div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.22);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:center;">
+        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
+          <div style="font-size:11.5px;color:#cbd5e1;">মোট মিল</div>
+          <div style="font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+            formatMealNum(calc.grandMeals)
+          )}</div>
+        </div>
+        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
+          <div style="font-size:11.5px;color:#cbd5e1;">মিল রেট</div>
+          <div style="font-size:16px;font-weight:700;color:#5eead4;font-variant-numeric:tabular-nums;">৳${escapeHtmlText(
+            toBnDigits(calc.mealRate.toFixed(2))
+          )}</div>
+        </div>
+        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
+          <div style="font-size:11.5px;color:#cbd5e1;">মোট খরচ</div>
+          <div style="font-size:15.5px;font-weight:700;color:#fde68a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+            formatTaka(Math.round(calc.grandTotalCost))
+          )}</div>
+        </div>
+        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
+          <div style="font-size:11.5px;color:#cbd5e1;">মোট জমা</div>
+          <div style="font-size:15.5px;font-weight:700;color:#86efac;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+            formatTaka(Math.round(calc.grandTotalCredit))
+          )}</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="padding:16px;background-color:#f8fafc;display:flex;flex-direction:column;gap:11px;flex:1 1 auto;">
+      ${memberCardsHtml}
+
+      <div style="background-color:#0f172a;color:#ffffff;border-radius:14px;padding:14px 16px;margin-top:4px;">
+        <div style="font-size:15px;font-weight:700;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.2);padding-bottom:6px;">
+          সর্বমোট মেস সারসংক্ষেপ — ${escapeHtmlText(formatBengaliMonth(calc.monthKey))}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:5px;">
+          <div style="display:flex;justify-content:space-between;font-size:13.5px;color:#e2e8f0;">
+            <span>মোট বাজার / মিল খরচ (${escapeHtmlText(formatMealNum(calc.grandMeals))} মিল)</span>
+            <span style="font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+              formatTaka(Math.round(calc.totalBazaarCost))
+            )}</span>
+          </div>
+          ${totalsHeadHtml}
+          <div style="display:flex;justify-content:space-between;font-size:14.5px;font-weight:700;color:#fde68a;padding-top:6px;margin-top:4px;border-top:1px solid rgba(255,255,255,0.2);">
+            <span>সর্বমোট মাসিক খরচ</span>
+            <span style="font-variant-numeric:tabular-nums;">${escapeHtmlText(
+              formatTaka(Math.round(calc.grandTotalCost))
+            )}</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700;color:#86efac;">
+            <span>মোট জমা (বাজার ${escapeHtmlText(
+              formatTaka(Math.round(calc.grandTotalBazaarCredit))
+            )} + এডভান্স ${escapeHtmlText(
+              formatTaka(Math.round(calc.grandTotalAdvanceDeposit))
+            )})</span>
+            <span style="font-variant-numeric:tabular-nums;">${escapeHtmlText(
+              formatTaka(Math.round(calc.grandTotalCredit))
+            )}</span>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:#475569;padding-top:6px;">
+        <span>তৈরির সময়: ${escapeHtmlText(clock)} (ঢাকা)</span>
+        <span>${escapeHtmlText(messName)}</span>
+      </div>
+    </div>
+  `;
+
+  return wrapper;
+}
+
+export async function captureMemberLedgerPng(
+  payload: MemberLedgerPngPayload
+): Promise<CapturedReportPng> {
+  const el = createMemberLedgerPortraitElement(payload);
+  return captureOffscreenHtmlCard(
+    el,
+    520,
+    `member-full-statement-${payload.calc.monthKey}.png`,
+    () =>
+      renderSimpleListCanvasFallback(
+        `📊 সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব`,
+        '#0f172a',
+        payload.calc.monthKey,
+        payload.messName,
+        'সর্বমোট খরচ',
+        formatTaka(Math.round(payload.calc.grandTotalCost)),
+        payload.calc.rows.map((r) => ({
+          date: `মিল: ${formatMealNum(r.totalMeals)}`,
+          name: r.member.name,
+          sub: `খরচ: ${formatTaka(Math.round(r.totalPayable))} | জমা: ${formatTaka(
+            Math.round(r.totalCredit)
+          )}`,
+          amount:
+            Math.round(r.balance) > 0
+              ? `পাবে +${formatTaka(Math.round(r.balance))}`
+              : Math.round(r.balance) < 0
+              ? `দিবে -${formatTaka(Math.abs(Math.round(r.balance)))}`
+              : 'পরিশোধিত',
+        }))
+      )
+  );
+}
+
 
 

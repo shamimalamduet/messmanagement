@@ -444,7 +444,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   onChange={(e) => setMorningDeadline(e.target.value)}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-500 mt-1">
                   প্রতিদিন সকালে মিল এন্ট্রি দেওয়ার শেষ সময় (এর পরে দিলে লেট এন্ট্রি দেখায়)।
                 </p>
               </div>
@@ -460,7 +460,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   onChange={(e) => setCutoffStr(e.target.value)}
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-xs text-slate-500 mt-1">
                   সকাল, দুপুর ও রাতের মিলের আলাদা শেষ সময় (যেমন: 08:30, 10:00, 17:00)। এর পর বদলালে আপডেট রিপোর্ট চালু হয়।
                 </p>
               </div>
@@ -477,7 +477,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 onChange={(e) => setScheduledStr(e.target.value)}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
               />
-              <p className="text-[11px] text-slate-500 mt-1">
+              <p className="text-xs text-slate-500 mt-1">
                 দিনের এই সময়গুলোতে রিপোর্ট পাঠানোর রিমাইন্ডার অ্যালার্ম বাজবে — এরপর ১-ক্লিকে PNG রিপোর্ট WhatsApp বা ইমেইলে শেয়ার করতে পারবেন।
               </p>
             </div>
@@ -695,7 +695,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             >
                               {tpl.name}
                             </div>
-                            <div className="text-[11px] text-slate-500">
+                            <div className="text-xs text-slate-500">
                               বণ্টন: {SPLIT_MODE_LABELS[tpl.splitMode] || 'সক্রিয় বর্ডার'} ·{' '}
                               {tpl.enabled ? 'প্রতি মাসে চালু' : 'বন্ধ (শিট থেকে বাদ)'}
                             </div>
@@ -866,13 +866,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                               {member.name}
                             </span>
                             {member.isManager && (
-                              <span className="text-[11px] font-semibold text-amber-700 inline-flex items-center gap-0.5">
-                                <Crown className="w-3 h-3" />
+                              <span className="text-xs font-semibold text-amber-700 inline-flex items-center gap-0.5">
+                                <Crown className="w-3.5 h-3.5" />
                                 ম্যানেজার
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-slate-500">
+                          <div className="text-xs text-slate-500">
                             {member.enabled ? 'সক্রিয় বর্ডার' : 'নিষ্ক্রিয় (এন্ট্রি শিট থেকে বাদ)'}
                             {member.phone ? ` · ${member.phone}` : ''}
                           </div>
@@ -1123,19 +1123,19 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 <button
                   type="button"
                   onClick={() => setNextMonthInput(getDhakaMonthKey())}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition"
                 >
                   চলতি মাস ({formatBengaliMonth(getDhakaMonthKey())})
                 </button>
                 <button
                   type="button"
                   onClick={() => setNextMonthInput(getNextMonthKey(activeMonth.monthKey))}
-                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-[11px] font-semibold text-slate-700 transition"
+                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition"
                 >
                   পরবর্তী মাস ({formatBengaliMonth(getNextMonthKey(activeMonth.monthKey))})
                 </button>
               </div>
-              <div className="text-[11px] font-semibold text-teal-800">
+              <div className="text-xs font-semibold text-teal-800">
                 নির্বাচিত শুরু মাস: {formatBengaliMonth(nextMonthInput)}
               </div>
             </div>

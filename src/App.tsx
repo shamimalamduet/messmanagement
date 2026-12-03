@@ -346,59 +346,41 @@ export default function App() {
       const nextNoon = payload.noon !== null ? payload.noon : existingEntry?.noon ?? null;
       const nextNight = payload.night !== null ? payload.night : existingEntry?.night ?? null;
 
-      // Detect exact changes against existing saved values
+      // Detect exact changes against existing saved values (ignoring unchanged pre-filled slots)
       const modifiedChanges: MealChangeItem[] = [];
-      const allSubmittedChanges: MealChangeItem[] = [];
+      const newlyAddedChanges: MealChangeItem[] = [];
 
-      if (payload.morning !== null) {
-        const prevVal = existingEntry?.morning ?? null;
-        const item: MealChangeItem = {
-          slot: 'morning',
-          slotLabel: 'সকাল',
-          from: prevVal,
-          to: payload.morning,
-        };
-        allSubmittedChanges.push(item);
-        if (prevVal !== null && prevVal !== payload.morning) {
+      const checkSlot = (
+        slot: 'morning' | 'noon' | 'night',
+        slotLabel: string,
+        submitted: number | null,
+        prevVal: number | null
+      ) => {
+        if (submitted === null) return;
+        const item: MealChangeItem = { slot, slotLabel, from: prevVal, to: submitted };
+        if (prevVal === null) {
+          newlyAddedChanges.push(item);
+        } else if (prevVal !== submitted) {
           modifiedChanges.push(item);
         }
-      }
-      if (payload.noon !== null) {
-        const prevVal = existingEntry?.noon ?? null;
-        const item: MealChangeItem = {
-          slot: 'noon',
-          slotLabel: 'দুপুর',
-          from: prevVal,
-          to: payload.noon,
-        };
-        allSubmittedChanges.push(item);
-        if (prevVal !== null && prevVal !== payload.noon) {
-          modifiedChanges.push(item);
-        }
-      }
-      if (payload.night !== null) {
-        const prevVal = existingEntry?.night ?? null;
-        const item: MealChangeItem = {
-          slot: 'night',
-          slotLabel: 'রাত',
-          from: prevVal,
-          to: payload.night,
-        };
-        allSubmittedChanges.push(item);
-        if (prevVal !== null && prevVal !== payload.night) {
-          modifiedChanges.push(item);
-        }
-      }
+      };
 
-      const lateCheck = hasMealSubmission
+      checkSlot('morning', 'সকাল', payload.morning, existingEntry?.morning ?? null);
+      checkSlot('noon', 'দুপুর', payload.noon, existingEntry?.noon ?? null);
+      checkSlot('night', 'রাত', payload.night, existingEntry?.night ?? null);
+
+      const effectiveChanges = [...modifiedChanges, ...newlyAddedChanges];
+      const hasEffectiveMealChange = effectiveChanges.length > 0;
+
+      const lateCheck = hasEffectiveMealChange
         ? checkIsLateEntry(
             payload.date,
             state.settings.cutoffTimes,
             state.settings.morningDeadline,
             {
-              morning: payload.morning !== null,
-              noon: payload.noon !== null,
-              night: payload.night !== null,
+              morning: effectiveChanges.some((c) => c.slot === 'morning'),
+              noon: effectiveChanges.some((c) => c.slot === 'noon'),
+              night: effectiveChanges.some((c) => c.slot === 'night'),
             }
           )
         : { isLate: false };
@@ -406,7 +388,9 @@ export default function App() {
       let createdUpdateLog: MealUpdateLog | undefined;
       if (
         hasMealSubmission &&
-        (modifiedChanges.length > 0 || lateCheck.isLate || payload.forceUpdateLog)
+        (modifiedChanges.length > 0 ||
+          (hasEffectiveMealChange && lateCheck.isLate) ||
+          payload.forceUpdateLog)
       ) {
         const logType: MealUpdateLog['type'] =
           (modifiedChanges.length > 0 || payload.forceUpdateLog) && lateCheck.isLate
@@ -415,13 +399,30 @@ export default function App() {
             ? 'late'
             : 'update';
 
+        const fallbackAllChanges: MealChangeItem[] = [
+          payload.morning !== null
+            ? { slot: 'morning', slotLabel: 'সকাল', from: existingEntry?.morning ?? null, to: payload.morning }
+            : null,
+          payload.noon !== null
+            ? { slot: 'noon', slotLabel: 'দুপুর', from: existingEntry?.noon ?? null, to: payload.noon }
+            : null,
+          payload.night !== null
+            ? { slot: 'night', slotLabel: 'রাত', from: existingEntry?.night ?? null, to: payload.night }
+            : null,
+        ].filter((x): x is MealChangeItem => Boolean(x));
+
         createdUpdateLog = {
           id: `log_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
           date: payload.date,
           memberId: member.id,
           memberName: member.name,
           type: logType,
-          changes: modifiedChanges.length > 0 ? modifiedChanges : allSubmittedChanges,
+          changes:
+            modifiedChanges.length > 0
+              ? modifiedChanges
+              : effectiveChanges.length > 0
+              ? effectiveChanges
+              : fallbackAllChanges,
           timestamp: nowIso,
           dhakaTime: nowDhakaTime,
           emailPrompted: Boolean(state.settings.emailOnLateUpdate && lateCheck.isLate),
@@ -1578,10 +1579,12 @@ export default function App() {
           <BazaarExpensesTab
             members={state.members}
             activeMonth={state.activeMonth}
+            settings={state.settings}
             onAddBazaar={handleAddBazaar}
             onDeleteBazaar={handleDeleteBazaar}
             onAddDeposit={handleAddDeposit}
             onDeleteDeposit={handleDeleteDeposit}
+            onToast={showToast}
           />
         )}
 
@@ -1648,7 +1651,7 @@ export default function App() {
                 }`}
               >
                 <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
-                <span className="text-[11px] font-semibold leading-none whitespace-nowrap">
+                <span className="text-xs font-semibold leading-none whitespace-nowrap">
                   {item.mobileLabel}
                 </span>
               </button>

@@ -517,8 +517,13 @@ export function subscribeToMessData(
         .map((d) => d.entry)
         .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt));
 
+      const disabledTemplateIds = new Set(
+        hasLoadedTemplates
+          ? expenseTemplates.filter((t) => !t.enabled).map((t) => t.id)
+          : []
+      );
       const monthHeads = allExpenseHeads
-        .filter((h) => h.monthKey === mk)
+        .filter((h) => h.monthKey === mk && (mk !== activeMonthKey || !disabledTemplateIds.has(h.head.id)))
         .sort((a, b) => a.order - b.order)
         .map((h) => h.head);
 

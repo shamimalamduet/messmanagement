@@ -125,11 +125,37 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
   const [includedMonthKeys, setIncludedMonthKeys] = useState<string[]>(() =>
     allSnapshots.map((s) => s.monthKey)
   );
-  const [comparisonLens, setComparisonLens] = useState<ComparisonLens>('cost_vs_bill');
-  const [memberChartLens, setMemberChartLens] = useState<MemberChartLens>('total_bill');
+  const hasAnyFinancialData = useMemo(
+    () =>
+      allSnapshots.some(
+        (s) =>
+          s.calc.totalBazaarCost > 0 ||
+          s.calc.totalFixedExpenses > 0 ||
+          s.calc.grandTotalCredit > 0
+      ),
+    [allSnapshots]
+  );
+  const [comparisonLens, setComparisonLens] = useState<ComparisonLens>(() =>
+    hasAnyFinancialData ? 'cost_vs_bill' : 'meals_and_rate'
+  );
+  const [memberChartLens, setMemberChartLens] = useState<MemberChartLens>(() =>
+    hasAnyFinancialData ? 'total_bill' : 'meals'
+  );
+  const [userPickedComparisonLens, setUserPickedComparisonLens] = useState(false);
+  const [userPickedMemberLens, setUserPickedMemberLens] = useState(false);
   const [dailyChartMode, setDailyChartMode] = useState<DailyChartMode>('both');
 
-  // Interactive hover indices
+  // Auto-align default lens when live Firestore data arrives (unless user manually picked a lens)
+  useEffect(() => {
+    if (!userPickedComparisonLens) {
+      setComparisonLens(hasAnyFinancialData ? 'cost_vs_bill' : 'meals_and_rate');
+    }
+    if (!userPickedMemberLens) {
+      setMemberChartLens(hasAnyFinancialData ? 'total_bill' : 'meals');
+    }
+  }, [hasAnyFinancialData, userPickedComparisonLens, userPickedMemberLens]);
+
+  // Interactive hover/tap indices
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
   const [hoveredDonutKey, setHoveredDonutKey] = useState<string | null>(null);
   const [hoveredDailyIdx, setHoveredDailyIdx] = useState<number | null>(null);
@@ -396,25 +422,20 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
     return Array.from(map.values()).sort((a, b) => a.order - b.order);
   }, [comparedSnapshots]);
 
-  // Chart 1 Geometry (SVG Multi-Month Comparison)
+  // Chart 1 Geometry (SVG Multi-Month Comparison — strictly real data, zero fake scales)
   const multiChartGeom = useMemo(() => {
     const width = 920;
-    const height = 310;
-    const padL = 62;
-    const padR = comparisonLens === 'meals_and_rate' ? 62 : 24;
-    const padT = 26;
-    const padB = 46;
-    const plotW = width - padL - padR;
-    const plotH = height - padT - padB;
-    const n = Math.max(1, comparedSnapshots.length);
-    const slotW = plotW / n;
+    const height = 330;
+    const padL = 70;
+    const padT = 30;
+    const padB = 50;
 
-    let maxLeftVal = 1;
-    let maxRightVal = 1;
+    let rawMaxLeft = 0;
+    let rawMaxRight = 0;
 
     if (comparisonLens === 'cost_vs_bill') {
-      maxLeftVal = Math.max(
-        100,
+      rawMaxLeft = Math.max(
+        0,
         ...comparedSnapshots.flatMap((s) => [
           s.calc.totalBazaarCost,
           s.calc.totalFixedExpenses,
@@ -423,18 +444,26 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
         ])
       );
     } else if (comparisonLens === 'meals_and_rate') {
-      maxLeftVal = Math.max(10, ...comparedSnapshots.map((s) => s.calc.grandMeals));
-      maxRightVal = Math.max(20, ...comparedSnapshots.map((s) => s.calc.mealRate));
+      rawMaxLeft = Math.max(0, ...comparedSnapshots.map((s) => s.calc.grandMeals));
+      rawMaxRight = Math.max(0, ...comparedSnapshots.map((s) => s.calc.mealRate));
     } else {
-      maxLeftVal = Math.max(
-        100,
+      rawMaxLeft = Math.max(
+        0,
         ...comparedSnapshots.map((s) => s.calc.totalFixedExpenses)
       );
     }
 
-    // Nice rounded Y-axis ceiling
-    const niceMaxLeft = Math.ceil(maxLeftVal * 1.12);
-    const niceMaxRight = Math.ceil(maxRightVal * 1.15);
+    const hasRealLeftData = rawMaxLeft > 0;
+    const hasRealRateData = comparisonLens === 'meals_and_rate' && rawMaxRight > 0;
+    const padR = hasRealRateData ? 70 : 28;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+    const n = Math.max(1, comparedSnapshots.length);
+    const slotW = plotW / n;
+
+    // Exact ceiling strictly derived from real data
+    const niceMaxLeft = hasRealLeftData ? Math.ceil(rawMaxLeft * 1.15) : 0;
+    const niceMaxRight = hasRealRateData ? Math.ceil(rawMaxRight * 1.15) : 0;
 
     return {
       width,
@@ -448,6 +477,8 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
       slotW,
       niceMaxLeft,
       niceMaxRight,
+      hasRealLeftData,
+      hasRealRateData,
     };
   }, [comparedSnapshots, comparisonLens]);
 
@@ -545,10 +576,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                 </span>
                 <span>{snap.label}</span>
                 {snap.isActive && (
-                  <span className="text-[11px] font-medium text-teal-700">· চলতি</span>
+                  <span className="text-xs font-medium text-teal-700">· চলতি</span>
                 )}
                 {isFocus && (
-                  <span className="text-[11px] font-medium text-amber-700">· ফোকাস</span>
+                  <span className="text-xs font-medium text-amber-700">· ফোকাস</span>
                 )}
               </button>
             );
@@ -572,20 +603,26 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
           <div className="mt-2 text-2xl sm:text-3xl font-bold font-mono-num tracking-tight">
             {formatTaka(Math.round(focusSnapshot.calc.grandTotalCost))}
           </div>
-          <div className="mt-1.5 text-xs text-slate-300 tabular-nums">
-            {multiStats.costDeltaPct !== null ? (
-              <span>
-                পূর্বের মাসের তুলনায়{' '}
-                {multiStats.costDeltaPct >= 0 ? '+' : ''}
-                {toBnDigits(multiStats.costDeltaPct.toFixed(1))}%
-              </span>
-            ) : (
-              <span>
-                {toBnDigits(multiStats.count)} মাসের গড়:{' '}
-                {formatTaka(Math.round(multiStats.avgMonthlyCost))}
-              </span>
-            )}
+          <div className="mt-1.5 text-xs text-slate-200 tabular-nums">
+            বাজার {formatTaka(Math.round(focusSnapshot.calc.totalBazaarCost))} + ফিক্সড বিল{' '}
+            {formatTaka(Math.round(focusSnapshot.calc.totalFixedExpenses))}
           </div>
+          {multiStats.count > 1 && (
+            <div className="mt-1 text-xs text-slate-400 tabular-nums">
+              {multiStats.costDeltaPct !== null ? (
+                <span>
+                  পূর্বের মাসের তুলনায়{' '}
+                  {multiStats.costDeltaPct >= 0 ? '+' : ''}
+                  {toBnDigits(multiStats.costDeltaPct.toFixed(1))}%
+                </span>
+              ) : (
+                <span>
+                  {toBnDigits(multiStats.count)} মাসের গড়:{' '}
+                  {formatTaka(Math.round(multiStats.avgMonthlyCost))}
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
@@ -684,7 +721,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
           <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full md:w-fit overflow-x-auto">
             <button
               type="button"
-              onClick={() => setComparisonLens('cost_vs_bill')}
+              onClick={() => {
+                setUserPickedComparisonLens(true);
+                setComparisonLens('cost_vs_bill');
+              }}
               className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 comparisonLens === 'cost_vs_bill'
                   ? 'bg-white text-teal-800 shadow-xs'
@@ -695,7 +735,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setComparisonLens('meals_and_rate')}
+              onClick={() => {
+                setUserPickedComparisonLens(true);
+                setComparisonLens('meals_and_rate');
+              }}
               className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 comparisonLens === 'meals_and_rate'
                   ? 'bg-white text-teal-800 shadow-xs'
@@ -706,7 +749,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setComparisonLens('expense_heads')}
+              onClick={() => {
+                setUserPickedComparisonLens(true);
+                setComparisonLens('expense_heads');
+              }}
               className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition ${
                 comparisonLens === 'expense_heads'
                   ? 'bg-white text-teal-800 shadow-xs'
@@ -864,326 +910,362 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             </div>
           )}
 
-          <div className="overflow-x-auto">
-            <svg
-              viewBox={`0 0 ${multiChartGeom.width} ${multiChartGeom.height}`}
-              className="w-full min-w-[600px] h-auto select-none"
-              role="img"
-              aria-label="মাসিক তুলনামূলক গ্রাফ"
-            >
-              {/* Horizontal Grid Lines + Left Y-Axis Labels */}
-              {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
-                const y = multiChartGeom.padT + multiChartGeom.plotH * (1 - frac);
-                const val = multiChartGeom.niceMaxLeft * frac;
-                return (
-                  <g key={`grid-${frac}`}>
-                    <line
-                      x1={multiChartGeom.padL}
-                      x2={multiChartGeom.width - multiChartGeom.padR}
-                      y1={y}
-                      y2={y}
-                      stroke={frac === 0 ? '#94a3b8' : '#e2e8f0'}
-                      strokeDasharray={frac === 0 ? undefined : '4 4'}
-                      strokeWidth={1}
-                    />
-                    <text
-                      x={multiChartGeom.padL - 8}
-                      y={y + 4}
-                      textAnchor="end"
-                      fontSize="11"
-                      fill="#64748b"
-                      className="font-mono-num"
-                    >
-                      {comparisonLens === 'meals_and_rate'
-                        ? toBnDigits(Math.round(val))
-                        : formatCompactMoney(val)}
-                    </text>
-
-                    {comparisonLens === 'meals_and_rate' && (
+          {!multiChartGeom.hasRealLeftData ? (
+            <div className="py-12 px-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2">
+              <BarChart3 className="w-8 h-8 text-slate-400 mx-auto" />
+              <div className="text-sm sm:text-base font-bold text-slate-800">
+                {comparisonLens === 'cost_vs_bill' &&
+                  'নির্বাচিত মাসে এখনো কোনো বাজার, বিল বা জমা এন্ট্রি নেই'}
+                {comparisonLens === 'meals_and_rate' &&
+                  'নির্বাচিত মাসে এখনো কোনো মিল এন্ট্রি নেই'}
+                {comparisonLens === 'expense_heads' &&
+                  'নির্বাচিত মাসে এখনো কোনো গ্যাস বা ফিক্সড বিল এন্ট্রি নেই'}
+              </div>
+              <p className="text-xs sm:text-sm text-slate-600 max-w-md mx-auto">
+                বাস্তব ডেটা যুক্ত করলেই এখানে অটোমেটিক রিয়েল-টাইম গ্রাফ তৈরি হবে।
+              </p>
+              {comparisonLens !== 'meals_and_rate' && multiStats.totalMeals > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setComparisonLens('meals_and_rate')}
+                  className="mt-1 min-h-[38px] px-4 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold transition"
+                >
+                  বাস্তব মিলের গ্রাফ দেখুন ({toBnDigits(formatMealNum(multiStats.totalMeals))} মিল)
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <svg
+                viewBox={`0 0 ${multiChartGeom.width} ${multiChartGeom.height}`}
+                className="w-full min-w-[600px] h-auto select-none"
+                role="img"
+                aria-label="মাসিক তুলনামূলক গ্রাফ"
+              >
+                {/* Horizontal Grid Lines + Left Y-Axis Labels */}
+                {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
+                  const y = multiChartGeom.padT + multiChartGeom.plotH * (1 - frac);
+                  const val = multiChartGeom.niceMaxLeft * frac;
+                  return (
+                    <g key={`grid-${frac}`}>
+                      <line
+                        x1={multiChartGeom.padL}
+                        x2={multiChartGeom.width - multiChartGeom.padR}
+                        y1={y}
+                        y2={y}
+                        stroke={frac === 0 ? '#94a3b8' : '#e2e8f0'}
+                        strokeDasharray={frac === 0 ? undefined : '4 4'}
+                        strokeWidth={1}
+                      />
                       <text
-                        x={multiChartGeom.width - multiChartGeom.padR + 8}
+                        x={multiChartGeom.padL - 8}
                         y={y + 4}
-                        textAnchor="start"
-                        fontSize="11"
-                        fill="#dc2626"
+                        textAnchor="end"
+                        fontSize="13"
+                        fontWeight="600"
+                        fill="#475569"
                         className="font-mono-num"
                       >
-                        ৳{toBnDigits(Math.round(multiChartGeom.niceMaxRight * frac))}
+                        {comparisonLens === 'meals_and_rate'
+                          ? toBnDigits(Math.round(val))
+                          : formatCompactMoney(val)}
                       </text>
-                    )}
-                  </g>
-                );
-              })}
 
-              {/* Bars per Month */}
-              {comparedSnapshots.map((snap, idx) => {
-                const cx =
-                  multiChartGeom.padL + multiChartGeom.slotW * idx + multiChartGeom.slotW / 2;
-                const isFocus = snap.monthKey === focusSnapshot.monthKey;
-                const isHovered = hoveredMonthIdx === idx;
-                const groupMaxW = Math.min(120, multiChartGeom.slotW * 0.72);
+                      {multiChartGeom.hasRealRateData && (
+                        <text
+                          x={multiChartGeom.width - multiChartGeom.padR + 8}
+                          y={y + 4}
+                          textAnchor="start"
+                          fontSize="13"
+                          fontWeight="600"
+                          fill="#dc2626"
+                          className="font-mono-num"
+                        >
+                          ৳{toBnDigits(Math.round(multiChartGeom.niceMaxRight * frac))}
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
 
-                const baselineY = multiChartGeom.padT + multiChartGeom.plotH;
-                const scaleLeft = (v: number) =>
-                  (Math.max(0, v) / multiChartGeom.niceMaxLeft) * multiChartGeom.plotH;
+                {/* Bars per Month */}
+                {comparedSnapshots.map((snap, idx) => {
+                  const cx =
+                    multiChartGeom.padL + multiChartGeom.slotW * idx + multiChartGeom.slotW / 2;
+                  const isFocus = snap.monthKey === focusSnapshot.monthKey;
+                  const isHovered = hoveredMonthIdx === idx;
+                  const groupMaxW = Math.min(130, multiChartGeom.slotW * 0.72);
 
-                return (
-                  <g
-                    key={snap.monthKey}
-                    className="cursor-pointer"
-                    onMouseEnter={() => setHoveredMonthIdx(idx)}
-                    onMouseLeave={() => setHoveredMonthIdx(null)}
-                    onClick={() => handleFocusMonthClick(snap)}
-                  >
-                    {/* Subtle Highlight Backdrop on Hover or Focus */}
-                    <rect
-                      x={multiChartGeom.padL + multiChartGeom.slotW * idx + 4}
-                      y={multiChartGeom.padT}
-                      width={Math.max(10, multiChartGeom.slotW - 8)}
-                      height={multiChartGeom.plotH}
-                      rx={8}
-                      fill={
-                        isHovered
-                          ? 'rgba(15, 118, 110, 0.08)'
-                          : isFocus
-                          ? 'rgba(15, 23, 42, 0.035)'
-                          : 'transparent'
-                      }
-                    />
+                  const baselineY = multiChartGeom.padT + multiChartGeom.plotH;
+                  const scaleLeft = (v: number) =>
+                    multiChartGeom.niceMaxLeft > 0
+                      ? (Math.max(0, v) / multiChartGeom.niceMaxLeft) * multiChartGeom.plotH
+                      : 0;
 
-                    {comparisonLens === 'cost_vs_bill' && (() => {
-                      const series = [
-                        { val: snap.calc.totalBazaarCost, color: '#0f766e' },
-                        { val: snap.calc.totalFixedExpenses, color: '#d97706' },
-                        { val: snap.calc.grandTotalCost, color: '#0f172a' },
-                        { val: snap.calc.grandTotalCredit, color: '#059669' },
-                      ];
-                      const barGap = 4;
-                      const barW = Math.max(
-                        8,
-                        Math.min(26, (groupMaxW - barGap * (series.length - 1)) / series.length)
-                      );
-                      const totalGroupW =
-                        barW * series.length + barGap * (series.length - 1);
-                      const startX = cx - totalGroupW / 2;
+                  return (
+                    <g
+                      key={snap.monthKey}
+                      className="cursor-pointer"
+                      onMouseEnter={() => setHoveredMonthIdx(idx)}
+                      onMouseLeave={() => setHoveredMonthIdx(null)}
+                      onClick={() => {
+                        setHoveredMonthIdx(idx);
+                        handleFocusMonthClick(snap);
+                      }}
+                    >
+                      {/* Subtle Highlight Backdrop on Hover or Focus */}
+                      <rect
+                        x={multiChartGeom.padL + multiChartGeom.slotW * idx + 4}
+                        y={multiChartGeom.padT}
+                        width={Math.max(10, multiChartGeom.slotW - 8)}
+                        height={multiChartGeom.plotH}
+                        rx={8}
+                        fill={
+                          isHovered
+                            ? 'rgba(15, 118, 110, 0.08)'
+                            : isFocus
+                            ? 'rgba(15, 23, 42, 0.035)'
+                            : 'transparent'
+                        }
+                      />
 
-                      return series.map((s, sIdx) => {
-                        const h = scaleLeft(s.val);
-                        const x = startX + sIdx * (barW + barGap);
-                        const y = baselineY - h;
+                      {comparisonLens === 'cost_vs_bill' && (() => {
+                        const series = [
+                          { val: snap.calc.totalBazaarCost, color: '#0f766e' },
+                          { val: snap.calc.totalFixedExpenses, color: '#d97706' },
+                          { val: snap.calc.grandTotalCost, color: '#0f172a' },
+                          { val: snap.calc.grandTotalCredit, color: '#059669' },
+                        ];
+                        const barGap = 5;
+                        const barW = Math.max(
+                          10,
+                          Math.min(28, (groupMaxW - barGap * (series.length - 1)) / series.length)
+                        );
+                        const totalGroupW =
+                          barW * series.length + barGap * (series.length - 1);
+                        const startX = cx - totalGroupW / 2;
+
+                        return series.map((s, sIdx) => {
+                          const h = scaleLeft(s.val);
+                          const x = startX + sIdx * (barW + barGap);
+                          const y = baselineY - h;
+                          return (
+                            <g key={`c-${sIdx}`}>
+                              <rect
+                                x={x}
+                                y={y}
+                                width={barW}
+                                height={Math.max(h > 0 ? 3 : 0, h)}
+                                rx={3}
+                                fill={s.color}
+                              />
+                              {comparedSnapshots.length <= 4 && s.val > 0 && (
+                                <text
+                                  x={x + barW / 2}
+                                  y={Math.max(multiChartGeom.padT + 12, y - 6)}
+                                  textAnchor="middle"
+                                  fontSize="12"
+                                  fontWeight="700"
+                                  fill="#1e293b"
+                                  className="font-mono-num"
+                                >
+                                  {formatCompactMoney(s.val)}
+                                </text>
+                              )}
+                            </g>
+                          );
+                        });
+                      })()}
+
+                      {comparisonLens === 'meals_and_rate' && (() => {
+                        const barW = Math.min(54, Math.max(20, groupMaxW * 0.48));
+                        const x = cx - barW / 2;
+                        const hMorning = scaleLeft(snap.calc.grandMorning);
+                        const hNoon = scaleLeft(snap.calc.grandNoon);
+                        const hNight = scaleLeft(snap.calc.grandNight);
+                        const yNight = baselineY - hNight;
+                        const yNoon = yNight - hNoon;
+                        const yMorning = yNoon - hMorning;
+
                         return (
-                          <g key={`c-${sIdx}`}>
-                            <rect
-                              x={x}
-                              y={y}
-                              width={barW}
-                              height={Math.max(h > 0 ? 2 : 0, h)}
-                              rx={3}
-                              fill={s.color}
-                            />
-                            {comparedSnapshots.length <= 4 && s.val > 0 && (
-                              <text
-                                x={x + barW / 2}
-                                y={Math.max(multiChartGeom.padT + 10, y - 5)}
-                                textAnchor="middle"
-                                fontSize="10"
-                                fontWeight="600"
+                          <g>
+                            {hNight > 0 && (
+                              <rect
+                                x={x}
+                                y={yNight}
+                                width={barW}
+                                height={hNight}
                                 fill="#334155"
+                              />
+                            )}
+                            {hNoon > 0 && (
+                              <rect
+                                x={x}
+                                y={yNoon}
+                                width={barW}
+                                height={hNoon}
+                                fill="#0f766e"
+                              />
+                            )}
+                            {hMorning > 0 && (
+                              <rect
+                                x={x}
+                                y={yMorning}
+                                width={barW}
+                                height={hMorning}
+                                rx={3}
+                                fill="#0284c7"
+                              />
+                            )}
+                            {snap.calc.grandMeals > 0 && (
+                              <text
+                                x={cx}
+                                y={Math.max(multiChartGeom.padT + 12, yMorning - 7)}
+                                textAnchor="middle"
+                                fontSize="13"
+                                fontWeight="700"
+                                fill="#0f172a"
                                 className="font-mono-num"
                               >
-                                {formatCompactMoney(s.val)}
+                                {toBnDigits(formatMealNum(snap.calc.grandMeals))} মিল
                               </text>
                             )}
                           </g>
                         );
-                      });
-                    })()}
+                      })()}
 
-                    {comparisonLens === 'meals_and_rate' && (() => {
-                      const barW = Math.min(48, Math.max(18, groupMaxW * 0.48));
-                      const x = cx - barW / 2;
-                      const hMorning = scaleLeft(snap.calc.grandMorning);
-                      const hNoon = scaleLeft(snap.calc.grandNoon);
-                      const hNight = scaleLeft(snap.calc.grandNight);
-                      const yNight = baselineY - hNight;
-                      const yNoon = yNight - hNoon;
-                      const yMorning = yNoon - hMorning;
+                      {comparisonLens === 'expense_heads' && (() => {
+                        const barW = Math.min(58, Math.max(22, groupMaxW * 0.52));
+                        const x = cx - barW / 2;
+                        let currentY = baselineY;
+                        const segments = expenseHeadSeries.map((series) => {
+                          const match = snap.calc.expenseHeadCalcs.find(
+                            (hc) => hc.head.name.trim() === series.name
+                          );
+                          const val = match ? match.effectiveTotal : 0;
+                          const h = scaleLeft(val);
+                          currentY -= h;
+                          return { name: series.name, val, y: currentY, h, color: series.color };
+                        });
 
-                      return (
-                        <g>
-                          {hNight > 0 && (
-                            <rect
-                              x={x}
-                              y={yNight}
-                              width={barW}
-                              height={hNight}
-                              fill="#334155"
-                            />
-                          )}
-                          {hNoon > 0 && (
-                            <rect
-                              x={x}
-                              y={yNoon}
-                              width={barW}
-                              height={hNoon}
-                              fill="#0f766e"
-                            />
-                          )}
-                          {hMorning > 0 && (
-                            <rect
-                              x={x}
-                              y={yMorning}
-                              width={barW}
-                              height={hMorning}
-                              rx={3}
-                              fill="#0284c7"
-                            />
-                          )}
-                          {snap.calc.grandMeals > 0 && (
-                            <text
-                              x={cx}
-                              y={Math.max(multiChartGeom.padT + 10, yMorning - 6)}
-                              textAnchor="middle"
-                              fontSize="11"
-                              fontWeight="700"
-                              fill="#0f172a"
-                              className="font-mono-num"
-                            >
-                              {toBnDigits(formatMealNum(snap.calc.grandMeals))}
-                            </text>
-                          )}
-                        </g>
-                      );
-                    })()}
-
-                    {comparisonLens === 'expense_heads' && (() => {
-                      const barW = Math.min(54, Math.max(20, groupMaxW * 0.52));
-                      const x = cx - barW / 2;
-                      let currentY = baselineY;
-                      const segments = expenseHeadSeries.map((series) => {
-                        const match = snap.calc.expenseHeadCalcs.find(
-                          (hc) => hc.head.name.trim() === series.name
+                        return (
+                          <g>
+                            {segments.map((seg) =>
+                              seg.h > 0 ? (
+                                <rect
+                                  key={seg.name}
+                                  x={x}
+                                  y={seg.y}
+                                  width={barW}
+                                  height={seg.h}
+                                  fill={seg.color}
+                                />
+                              ) : null
+                            )}
+                            {snap.calc.totalFixedExpenses > 0 && (
+                              <text
+                                x={cx}
+                                y={Math.max(multiChartGeom.padT + 12, currentY - 7)}
+                                textAnchor="middle"
+                                fontSize="13"
+                                fontWeight="700"
+                                fill="#0f172a"
+                                className="font-mono-num"
+                              >
+                                {formatCompactMoney(snap.calc.totalFixedExpenses)}
+                              </text>
+                            )}
+                          </g>
                         );
-                        const val = match ? match.effectiveTotal : 0;
-                        const h = scaleLeft(val);
-                        currentY -= h;
-                        return { name: series.name, val, y: currentY, h, color: series.color };
-                      });
+                      })()}
 
-                      return (
-                        <g>
-                          {segments.map((seg) =>
-                            seg.h > 0 ? (
-                              <rect
-                                key={seg.name}
-                                x={x}
-                                y={seg.y}
-                                width={barW}
-                                height={seg.h}
-                                fill={seg.color}
-                              />
-                            ) : null
-                          )}
-                          {snap.calc.totalFixedExpenses > 0 && (
-                            <text
-                              x={cx}
-                              y={Math.max(multiChartGeom.padT + 10, currentY - 6)}
-                              textAnchor="middle"
-                              fontSize="11"
-                              fontWeight="700"
-                              fill="#0f172a"
-                              className="font-mono-num"
-                            >
-                              {formatCompactMoney(snap.calc.totalFixedExpenses)}
-                            </text>
-                          )}
-                        </g>
-                      );
-                    })()}
-
-                    {/* X-axis Month Label */}
-                    <text
-                      x={cx}
-                      y={baselineY + 18}
-                      textAnchor="middle"
-                      fontSize="12"
-                      fontWeight={isFocus ? '700' : '500'}
-                      fill={isFocus ? '#0f766e' : '#334155'}
-                    >
-                      {comparedSnapshots.length <= 5 ? snap.label : snap.shortLabel}
-                    </text>
-                    {isFocus && (
+                      {/* X-axis Month Label */}
                       <text
                         x={cx}
-                        y={baselineY + 33}
+                        y={baselineY + 20}
                         textAnchor="middle"
-                        fontSize="10"
-                        fontWeight="600"
-                        fill="#0f766e"
+                        fontSize="13.5"
+                        fontWeight={isFocus ? '700' : '600'}
+                        fill={isFocus ? '#0f766e' : '#334155'}
                       >
-                        ফোকাস
+                        {comparedSnapshots.length <= 5 ? snap.label : snap.shortLabel}
                       </text>
-                    )}
-                  </g>
-                );
-              })}
+                      {isFocus && (
+                        <text
+                          x={cx}
+                          y={baselineY + 37}
+                          textAnchor="middle"
+                          fontSize="12"
+                          fontWeight="700"
+                          fill="#0f766e"
+                        >
+                          ফোকাস
+                        </text>
+                      )}
+                    </g>
+                  );
+                })}
 
-              {/* Meal Rate Polyline Overlay (for meals_and_rate lens) */}
-              {comparisonLens === 'meals_and_rate' && (() => {
-                const pts = comparedSnapshots.map((snap, idx) => {
-                  const cx =
-                    multiChartGeom.padL + multiChartGeom.slotW * idx + multiChartGeom.slotW / 2;
-                  const y =
-                    multiChartGeom.padT +
-                    multiChartGeom.plotH -
-                    (snap.calc.mealRate / multiChartGeom.niceMaxRight) * multiChartGeom.plotH;
-                  return { x: cx, y, rate: snap.calc.mealRate };
-                });
+                {/* Meal Rate Polyline Overlay (ONLY rendered when real mealRate > 0) */}
+                {multiChartGeom.hasRealRateData && (() => {
+                  const pts = comparedSnapshots
+                    .map((snap, idx) => {
+                      if (snap.calc.mealRate <= 0) return null;
+                      const cx =
+                        multiChartGeom.padL + multiChartGeom.slotW * idx + multiChartGeom.slotW / 2;
+                      const y =
+                        multiChartGeom.padT +
+                        multiChartGeom.plotH -
+                        (snap.calc.mealRate / multiChartGeom.niceMaxRight) * multiChartGeom.plotH;
+                      return { x: cx, y, rate: snap.calc.mealRate };
+                    })
+                    .filter((p): p is { x: number; y: number; rate: number } => Boolean(p));
 
-                const pathD = pts
-                  .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-                  .join(' ');
+                  const pathD = pts
+                    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
+                    .join(' ');
 
-                return (
-                  <g className="pointer-events-none">
-                    {pts.length > 1 && (
-                      <path
-                        d={pathD}
-                        fill="none"
-                        stroke="#dc2626"
-                        strokeWidth={2.5}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    )}
-                    {pts.map((p, i) => (
-                      <g key={`rate-pt-${i}`}>
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r={5}
-                          fill="#ffffff"
+                  return (
+                    <g className="pointer-events-none">
+                      {pts.length > 1 && (
+                        <path
+                          d={pathD}
+                          fill="none"
                           stroke="#dc2626"
                           strokeWidth={2.5}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
                         />
-                        <text
-                          x={p.x}
-                          y={p.y - 10}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fontWeight="700"
-                          fill="#dc2626"
-                          className="font-mono-num"
-                        >
-                          ৳{toBnDigits(p.rate.toFixed(1))}
-                        </text>
-                      </g>
-                    ))}
-                  </g>
-                );
-              })()}
-            </svg>
-          </div>
+                      )}
+                      {pts.map((p, i) => (
+                        <g key={`rate-pt-${i}`}>
+                          <circle
+                            cx={p.x}
+                            cy={p.y}
+                            r={5.5}
+                            fill="#ffffff"
+                            stroke="#dc2626"
+                            strokeWidth={2.5}
+                          />
+                          <text
+                            x={p.x}
+                            y={p.y - 11}
+                            textAnchor="middle"
+                            fontSize="12.5"
+                            fontWeight="700"
+                            fill="#dc2626"
+                            className="font-mono-num"
+                          >
+                            ৳{toBnDigits(p.rate.toFixed(1))}
+                          </text>
+                        </g>
+                      ))}
+                    </g>
+                  );
+                })()}
+              </svg>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1265,13 +1347,13 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                     if (activeSlice) {
                       return (
                         <>
-                          <div className="text-[11px] font-semibold text-slate-500 truncate max-w-[100px]">
+                          <div className="text-xs font-semibold text-slate-600 truncate max-w-[104px]">
                             {activeSlice.label}
                           </div>
                           <div className="text-base font-bold text-slate-900 font-mono-num">
                             {formatTaka(Math.round(activeSlice.amount))}
                           </div>
-                          <div className="text-[11px] font-bold text-teal-700 font-mono-num">
+                          <div className="text-xs font-bold text-teal-700 font-mono-num">
                             {toBnDigits(activeSlice.pct.toFixed(1))}%
                           </div>
                         </>
@@ -1279,13 +1361,13 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                     }
                     return (
                       <>
-                        <div className="text-[11px] font-medium text-slate-500">
+                        <div className="text-xs font-medium text-slate-600">
                           মোট খরচ
                         </div>
                         <div className="text-base font-bold text-slate-900 font-mono-num">
                           {formatTaka(Math.round(focusDonutSlices.total))}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono-num">
+                        <div className="text-xs text-slate-600 font-mono-num">
                           {toBnDigits(focusDonutSlices.slices.length)} খাত
                         </div>
                       </>
@@ -1355,7 +1437,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit shrink-0">
               <button
                 type="button"
-                onClick={() => setMemberChartLens('total_bill')}
+                onClick={() => {
+                  setUserPickedMemberLens(true);
+                  setMemberChartLens('total_bill');
+                }}
                 className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                   memberChartLens === 'total_bill'
                     ? 'bg-white text-teal-800 shadow-xs'
@@ -1366,7 +1451,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setMemberChartLens('meals')}
+                onClick={() => {
+                  setUserPickedMemberLens(true);
+                  setMemberChartLens('meals');
+                }}
                 className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                   memberChartLens === 'meals'
                     ? 'bg-white text-teal-800 shadow-xs'
@@ -1377,7 +1465,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setMemberChartLens('balance')}
+                onClick={() => {
+                  setUserPickedMemberLens(true);
+                  setMemberChartLens('balance');
+                }}
                 className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                   memberChartLens === 'balance'
                     ? 'bg-white text-teal-800 shadow-xs'
@@ -1392,7 +1483,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
           {/* Morning / Noon / Night Meal Composition Strip */}
           {focusSnapshot.calc.grandMeals > 0 && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono-num">
+              <div className="flex items-center justify-between text-xs text-slate-600 font-mono-num">
                 <span>
                   সকাল {toBnDigits(formatMealNum(focusSnapshot.calc.grandMorning))} (
                   {toBnDigits(
@@ -1460,10 +1551,18 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
               </div>
             ) : memberChartLens === 'balance' ? (
               (() => {
-                const maxAbsBal = Math.max(
-                  1,
-                  ...memberChartRows.map((r) => Math.abs(r.balance))
+                const rawMaxBal = Math.max(
+                  0,
+                  ...memberChartRows.map((r) => Math.abs(Math.round(r.balance)))
                 );
+                if (rawMaxBal <= 0) {
+                  return (
+                    <div className="py-10 px-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-xs sm:text-sm text-slate-600">
+                      এই মাসে এখনো কোনো পাওনা বা দেনা তৈরি হয়নি। বাজার, বিল বা জমা যুক্ত করলেই এখানে সদস্যভিত্তিক ব্যালেন্স গ্রাফ দেখাবে।
+                    </div>
+                  );
+                }
+                const maxAbsBal = rawMaxBal;
                 return memberChartRows.map((row) => {
                   const rounded = Math.round(row.balance);
                   const pct = (Math.abs(row.balance) / maxAbsBal) * 100;
@@ -1473,7 +1572,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   return (
                     <div
                       key={row.member.id}
-                      className="grid grid-cols-[105px_1fr_88px] items-center gap-2.5 text-xs"
+                      className="grid grid-cols-[112px_1fr_92px] items-center gap-2.5 text-xs"
                     >
                       <span className="font-semibold text-slate-800 truncate">
                         {compactLabel(row.member.name)}
@@ -1517,12 +1616,36 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
               })()
             ) : (
               (() => {
-                const maxVal = Math.max(
-                  1,
+                const rawMaxVal = Math.max(
+                  0,
                   ...memberChartRows.map((r) =>
                     memberChartLens === 'meals' ? r.totalMeals : r.totalPayable
                   )
                 );
+                if (rawMaxVal <= 0) {
+                  return (
+                    <div className="py-10 px-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-2 text-xs sm:text-sm text-slate-600">
+                      <div>
+                        {memberChartLens === 'meals'
+                          ? 'এই মাসে এখনো কোনো সদস্যের মিল এন্ট্রি নেই।'
+                          : 'এই মাসে এখনো কোনো বাজার বা বিল খরচ যুক্ত হয়নি।'}
+                      </div>
+                      {memberChartLens === 'total_bill' && focusSnapshot.calc.grandMeals > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setUserPickedMemberLens(true);
+                            setMemberChartLens('meals');
+                          }}
+                          className="min-h-[34px] px-3.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition"
+                        >
+                          সদস্যদের মিল গ্রাফ দেখুন
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
+                const maxVal = rawMaxVal;
                 return memberChartRows.map((row) => {
                   if (memberChartLens === 'meals') {
                     const pct = (row.totalMeals / maxVal) * 100;
@@ -1536,7 +1659,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                     return (
                       <div
                         key={row.member.id}
-                        className="grid grid-cols-[105px_1fr_64px] items-center gap-2.5 text-xs"
+                        className="grid grid-cols-[112px_1fr_70px] items-center gap-2.5 text-xs"
                       >
                         <span className="font-semibold text-slate-800 truncate">
                           {compactLabel(row.member.name)}
@@ -1559,7 +1682,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                   return (
                     <div
                       key={row.member.id}
-                      className="grid grid-cols-[105px_1fr_76px] items-center gap-2.5 text-xs"
+                      className="grid grid-cols-[112px_1fr_80px] items-center gap-2.5 text-xs"
                     >
                       <span className="font-semibold text-slate-800 truncate">
                         {compactLabel(row.member.name)}
@@ -1588,7 +1711,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
           </div>
 
           {memberChartLens === 'total_bill' && (
-            <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-[11px] text-slate-600">
+            <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-xs text-slate-600">
               <span className="inline-flex items-center gap-1.5">
                 <span className="w-2.5 h-2.5 rounded-xs bg-[#0f766e]" />
                 মিল খরচ
@@ -1714,16 +1837,35 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             <div className="overflow-x-auto">
               {(() => {
                 const pts = dailyTimelineData.points;
-                const w = Math.max(760, pts.length * 32);
-                const h = 250;
-                const padL = 46;
-                const padR = 54;
-                const padT = 20;
-                const padB = 34;
+                const hasRealMeals = pts.some((p) => p.totalMeals > 0);
+                const hasRealBazaar = pts.some((p) => p.bazaarCost > 0);
+                const showMealsSeries = dailyChartMode !== 'bazaar' && hasRealMeals;
+                const showBazaarSeries = dailyChartMode !== 'meals' && hasRealBazaar;
+
+                if (!showMealsSeries && !showBazaarSeries) {
+                  return (
+                    <div className="py-10 px-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 text-center text-sm text-slate-600">
+                      {dailyChartMode === 'bazaar'
+                        ? 'এই মাসে এখনো কোনো দৈনিক বাজার এন্ট্রি নেই।'
+                        : 'এই মাসে এখনো কোনো দৈনিক মিল এন্ট্রি নেই।'}
+                    </div>
+                  );
+                }
+
+                const w = Math.max(760, pts.length * 46);
+                const h = 270;
+                const padL = showMealsSeries ? 56 : 24;
+                const padR = showBazaarSeries ? 66 : 24;
+                const padT = 28;
+                const padB = 38;
                 const plotW = w - padL - padR;
                 const plotH = h - padT - padB;
-                const maxM = Math.ceil(dailyTimelineData.maxDailyMeals * 1.15);
-                const maxB = Math.ceil(dailyTimelineData.maxDailyBazaar * 1.15);
+                const maxM = hasRealMeals
+                  ? Math.max(1, Math.ceil(dailyTimelineData.maxDailyMeals * 1.18))
+                  : 1;
+                const maxB = hasRealBazaar
+                  ? Math.max(1, Math.ceil(dailyTimelineData.maxDailyBazaar * 1.18))
+                  : 1;
                 const stepX = pts.length > 1 ? plotW / (pts.length - 1) : plotW / 2;
 
                 const coords = pts.map((p, i) => {
@@ -1770,24 +1912,26 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                             stroke={frac === 0 ? '#94a3b8' : '#e2e8f0'}
                             strokeDasharray={frac === 0 ? undefined : '4 4'}
                           />
-                          {dailyChartMode !== 'bazaar' && (
+                          {showMealsSeries && (
                             <text
                               x={padL - 8}
                               y={y + 4}
                               textAnchor="end"
-                              fontSize="10"
+                              fontSize="12.5"
+                              fontWeight="600"
                               fill="#0f766e"
                               className="font-mono-num"
                             >
                               {toBnDigits(Math.round(maxM * frac))}
                             </text>
                           )}
-                          {dailyChartMode !== 'meals' && (
+                          {showBazaarSeries && (
                             <text
                               x={w - padR + 8}
                               y={y + 4}
                               textAnchor="start"
-                              fontSize="10"
+                              fontSize="12.5"
+                              fontWeight="600"
                               fill="#b45309"
                               className="font-mono-num"
                             >
@@ -1798,29 +1942,43 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       );
                     })}
 
-                    {/* Daily Bazaar Bars */}
-                    {dailyChartMode !== 'meals' &&
+                    {/* Daily Bazaar Bars (only when real bazaar data > 0) */}
+                    {showBazaarSeries &&
                       coords.map((c, idx) => {
-                        const bw = Math.min(18, Math.max(6, stepX * 0.45));
+                        const bw = Math.min(22, Math.max(8, stepX * 0.42));
                         return (
-                          <rect
-                            key={`baz-bar-${idx}`}
-                            x={c.x - bw / 2}
-                            y={c.yBaz}
-                            width={bw}
-                            height={Math.max(c.bazaarCost > 0 ? 2 : 0, c.hBaz)}
-                            rx={3}
-                            fill={
-                              hoveredDailyIdx === idx
-                                ? '#d97706'
-                                : 'rgba(217, 119, 6, 0.5)'
-                            }
-                          />
+                          <g key={`baz-bar-${idx}`}>
+                            <rect
+                              x={c.x - bw / 2}
+                              y={c.yBaz}
+                              width={bw}
+                              height={Math.max(c.bazaarCost > 0 ? 3 : 0, c.hBaz)}
+                              rx={3}
+                              fill={
+                                hoveredDailyIdx === idx
+                                  ? '#d97706'
+                                  : 'rgba(217, 119, 6, 0.55)'
+                              }
+                            />
+                            {c.bazaarCost > 0 && pts.length <= 15 && (
+                              <text
+                                x={c.x}
+                                y={Math.max(padT + 12, c.yBaz - 5)}
+                                textAnchor="middle"
+                                fontSize="11.5"
+                                fontWeight="700"
+                                fill="#92400e"
+                                className="font-mono-num"
+                              >
+                                {formatCompactMoney(c.bazaarCost)}
+                              </text>
+                            )}
+                          </g>
                         );
                       })}
 
                     {/* Daily Meal Area + Line */}
-                    {dailyChartMode !== 'bazaar' && (
+                    {showMealsSeries && (
                       <>
                         {areaD && <path d={areaD} fill="url(#dailyMealAreaGrad)" />}
                         {coords.length > 1 && (
@@ -1828,7 +1986,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                             d={lineD}
                             fill="none"
                             stroke="#0f766e"
-                            strokeWidth={2.5}
+                            strokeWidth={2.75}
                             strokeLinecap="round"
                             strokeLinejoin="round"
                           />
@@ -1836,7 +1994,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       </>
                     )}
 
-                    {/* Data Nodes + Hover Zones + X Labels */}
+                    {/* Data Nodes + Hover/Click Zones + X Labels */}
                     {coords.map((c, idx) => {
                       const isHover = hoveredDailyIdx === idx;
                       return (
@@ -1845,11 +2003,12 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                           className="cursor-pointer"
                           onMouseEnter={() => setHoveredDailyIdx(idx)}
                           onMouseLeave={() => setHoveredDailyIdx(null)}
+                          onClick={() => setHoveredDailyIdx(idx)}
                         >
                           <rect
-                            x={c.x - Math.max(12, stepX / 2)}
+                            x={c.x - Math.max(14, stepX / 2)}
                             y={padT}
-                            width={Math.max(24, stepX)}
+                            width={Math.max(28, stepX)}
                             height={plotH + padB}
                             fill="transparent"
                           />
@@ -1863,23 +2022,38 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                               strokeDasharray="3 3"
                             />
                           )}
-                          {dailyChartMode !== 'bazaar' && (
-                            <circle
-                              cx={c.x}
-                              cy={c.yMeal}
-                              r={isHover ? 5.5 : 3.5}
-                              fill={isHover ? '#0f766e' : '#ffffff'}
-                              stroke="#0f766e"
-                              strokeWidth={2}
-                            />
+                          {showMealsSeries && (
+                            <>
+                              <circle
+                                cx={c.x}
+                                cy={c.yMeal}
+                                r={isHover ? 6 : 4.5}
+                                fill={isHover ? '#0f766e' : '#ffffff'}
+                                stroke="#0f766e"
+                                strokeWidth={2.5}
+                              />
+                              {pts.length <= 15 && c.totalMeals > 0 && (
+                                <text
+                                  x={c.x}
+                                  y={Math.max(padT + 11, c.yMeal - 9)}
+                                  textAnchor="middle"
+                                  fontSize="12"
+                                  fontWeight="700"
+                                  fill="#0f766e"
+                                  className="font-mono-num"
+                                >
+                                  {toBnDigits(formatMealNum(c.totalMeals))}
+                                </text>
+                              )}
+                            </>
                           )}
                           <text
                             x={c.x}
-                            y={padT + plotH + 18}
+                            y={padT + plotH + 22}
                             textAnchor="middle"
-                            fontSize="10"
-                            fontWeight={isHover ? '700' : '500'}
-                            fill={isHover ? '#0f172a' : '#64748b'}
+                            fontSize="12.5"
+                            fontWeight={isHover ? '700' : '600'}
+                            fill={isHover ? '#0f172a' : '#475569'}
                             className="font-mono-num"
                           >
                             {c.dayLabel}

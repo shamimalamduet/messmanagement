@@ -1,11 +1,14 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Download,
+  Loader2,
+  MessageCircle,
   Plus,
   ShoppingBasket,
   Trash2,
   Wallet,
 } from 'lucide-react';
-import { BazaarEntry, DepositEntry, Member, MonthData } from '../types';
+import { AppSettings, BazaarEntry, DepositEntry, Member, MonthData } from '../types';
 import { calculateMonthlySummary } from '../utils/calculations';
 import {
   formatBengaliDate,
@@ -17,10 +20,19 @@ import {
   sanitizeBnNumberInput,
   toBnDigits,
 } from '../utils/dateAndFormat';
+import {
+  buildBazaarListWhatsAppText,
+  buildDepositListWhatsAppText,
+  captureBazaarListPng,
+  captureDepositListPng,
+  sharePngDirectlyToWhatsApp,
+  triggerPngDownload,
+} from '../utils/exports';
 
 interface BazaarExpensesTabProps {
   members: Member[];
   activeMonth: MonthData;
+  settings: AppSettings;
   onAddBazaar: (entry: {
     date: string;
     memberId: string;
@@ -36,6 +48,7 @@ interface BazaarExpensesTabProps {
     note?: string;
   }) => void;
   onDeleteDeposit: (id: string) => void;
+  onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
 type SubView = 'bazaar' | 'deposits';
@@ -43,10 +56,12 @@ type SubView = 'bazaar' | 'deposits';
 export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   members,
   activeMonth,
+  settings,
   onAddBazaar,
   onDeleteBazaar,
   onAddDeposit,
   onDeleteDeposit,
+  onToast,
 }) => {
   const [subView, setSubView] = useState<SubView>('bazaar');
   const activeMembers = useMemo(
@@ -75,6 +90,21 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   const [depMemberId, setDepMemberId] = useState<string>(() => activeMembers[0]?.id || '');
   const [depAmount, setDepAmount] = useState<string>('');
   const [depNote, setDepNote] = useState<string>('');
+
+  // PNG Download & WhatsApp Share states
+  const [downloadingBazaarPng, setDownloadingBazaarPng] = useState(false);
+  const [sharingBazaarWa, setSharingBazaarWa] = useState(false);
+  const [bazaarWaFallback, setBazaarWaFallback] = useState<{
+    whatsappUrl: string;
+    directManagerWaUrl: string | null;
+  } | null>(null);
+
+  const [downloadingDepositPng, setDownloadingDepositPng] = useState(false);
+  const [sharingDepositWa, setSharingDepositWa] = useState(false);
+  const [depositWaFallback, setDepositWaFallback] = useState<{
+    whatsappUrl: string;
+    directManagerWaUrl: string | null;
+  } | null>(null);
 
   const handleBazaarSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,38 +149,164 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     [activeMonth.deposits]
   );
 
+  const buildBazaarPayload = () => ({
+    monthKey: activeMonth.monthKey,
+    entries: sortedBazaar,
+    memberNameMap,
+    totalBazaarCost: monthlyCalc.totalBazaarCost,
+    mealRate: monthlyCalc.mealRate,
+    grandMeals: monthlyCalc.grandMeals,
+    messName: settings.messName,
+  });
+
+  const buildDepositPayload = () => ({
+    monthKey: activeMonth.monthKey,
+    entries: sortedDeposits,
+    memberNameMap,
+    totalDeposits: monthlyCalc.grandTotalDeposits,
+    totalAdvanceDeposit: monthlyCalc.grandTotalAdvanceDeposit,
+    totalBazaarCredit: monthlyCalc.grandTotalBazaarCredit,
+    messName: settings.messName,
+  });
+
+  const handleDownloadBazaarPng = async () => {
+    setDownloadingBazaarPng(true);
+    try {
+      const captured = await captureBazaarListPng(buildBazaarPayload());
+      triggerPngDownload(captured.dataUrl, captured.fileName);
+      onToast('🖼️ চলতি মাসের বাজার তালিকা PNG ডাউনলোড হয়েছে!', 'success');
+    } catch (err) {
+      console.error('Bazaar PNG capture failed:', err);
+      onToast('বাজার তালিকা PNG তৈরি করতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setDownloadingBazaarPng(false);
+    }
+  };
+
+  const handleShareBazaarWhatsApp = async () => {
+    setSharingBazaarWa(true);
+    setBazaarWaFallback(null);
+    try {
+      const payload = buildBazaarPayload();
+      const captured = await captureBazaarListPng(payload);
+      const waText = buildBazaarListWhatsAppText(payload);
+      const outcome = await sharePngDirectlyToWhatsApp({
+        captured,
+        title: `চলতি মাসের বাজার তালিকা — ${formatBengaliMonth(activeMonth.monthKey)}`,
+        shareCaption: `🛒 চলতি মাসের বাজার তালিকা (${formatBengaliMonth(activeMonth.monthKey)}) — মোট ${formatTaka(
+          Math.round(monthlyCalc.totalBazaarCost)
+        )}`,
+        whatsappText: waText,
+        managerWhatsApp: settings.managerWhatsApp,
+      });
+
+      if (outcome.status === 'shared_native') {
+        onToast('📲 বাজার তালিকা PNG WhatsApp-এ শেয়ার সম্পন্ন হয়েছে!', 'success');
+      } else if (outcome.status === 'fallback_downloaded') {
+        setBazaarWaFallback({
+          whatsappUrl: outcome.whatsappUrl,
+          directManagerWaUrl: outcome.directManagerWaUrl,
+        });
+        onToast(
+          outcome.copiedToClipboard
+            ? '🖼️ বাজার তালিকা PNG কপি ও ডাউনলোড হয়েছে! নিচ থেকে WhatsApp খুলে Paste (Ctrl+V) করুন।'
+            : '🖼️ বাজার তালিকা PNG ডাউনলোড হয়েছে! নিচ থেকে WhatsApp খুলে ছবিটি অ্যাটাচ করুন।',
+          'success'
+        );
+      }
+    } catch (err) {
+      console.error('Bazaar WhatsApp share failed:', err);
+      onToast('WhatsApp-এ শেয়ার করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setSharingBazaarWa(false);
+    }
+  };
+
+  const handleDownloadDepositPng = async () => {
+    setDownloadingDepositPng(true);
+    try {
+      const captured = await captureDepositListPng(buildDepositPayload());
+      triggerPngDownload(captured.dataUrl, captured.fileName);
+      onToast('🖼️ চলতি মাসের জমা তালিকা PNG ডাউনলোড হয়েছে!', 'success');
+    } catch (err) {
+      console.error('Deposit PNG capture failed:', err);
+      onToast('জমা তালিকা PNG তৈরি করতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setDownloadingDepositPng(false);
+    }
+  };
+
+  const handleShareDepositWhatsApp = async () => {
+    setSharingDepositWa(true);
+    setDepositWaFallback(null);
+    try {
+      const payload = buildDepositPayload();
+      const captured = await captureDepositListPng(payload);
+      const waText = buildDepositListWhatsAppText(payload);
+      const outcome = await sharePngDirectlyToWhatsApp({
+        captured,
+        title: `চলতি মাসের জমা তালিকা — ${formatBengaliMonth(activeMonth.monthKey)}`,
+        shareCaption: `💰 চলতি মাসের জমা তালিকা (${formatBengaliMonth(activeMonth.monthKey)}) — মোট ${formatTaka(
+          Math.round(monthlyCalc.grandTotalDeposits)
+        )}`,
+        whatsappText: waText,
+        managerWhatsApp: settings.managerWhatsApp,
+      });
+
+      if (outcome.status === 'shared_native') {
+        onToast('📲 জমা তালিকা PNG WhatsApp-এ শেয়ার সম্পন্ন হয়েছে!', 'success');
+      } else if (outcome.status === 'fallback_downloaded') {
+        setDepositWaFallback({
+          whatsappUrl: outcome.whatsappUrl,
+          directManagerWaUrl: outcome.directManagerWaUrl,
+        });
+        onToast(
+          outcome.copiedToClipboard
+            ? '🖼️ জমা তালিকা PNG কপি ও ডাউনলোড হয়েছে! নিচ থেকে WhatsApp খুলে Paste (Ctrl+V) করুন।'
+            : '🖼️ জমা তালিকা PNG ডাউনলোড হয়েছে! নিচ থেকে WhatsApp খুলে ছবিটি অ্যাটাচ করুন।',
+          'success'
+        );
+      }
+    } catch (err) {
+      console.error('Deposit WhatsApp share failed:', err);
+      onToast('WhatsApp-এ শেয়ার করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
+    } finally {
+      setSharingDepositWa(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Overview Strip (Strict Bazaar-only Meal Rate clarity) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-medium text-slate-500">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+          <div className="text-sm font-semibold text-slate-600">
             মোট বাজার ({formatBengaliMonth(activeMonth.monthKey)})
           </div>
-          <div className="mt-1 text-2xl font-bold text-slate-900 font-mono-num">
+          <div className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 font-mono-num">
             {formatTaka(monthlyCalc.totalBazaarCost)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-xs text-slate-600 mt-1 tabular-nums">
             মোট {toBnDigits(sortedBazaar.length)} টি বাজার এন্ট্রি
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-medium text-slate-500">চলতি মিল রেট (শুধু বাজার ÷ মিল)</div>
-          <div className="mt-1 text-2xl font-bold text-teal-700 font-mono-num">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+          <div className="text-sm font-semibold text-slate-600">চলতি মিল রেট (শুধু বাজার ÷ মিল)</div>
+          <div className="mt-1 text-2xl sm:text-3xl font-bold text-teal-700 font-mono-num">
             {monthlyCalc.grandMeals > 0
               ? `৳${toBnDigits(monthlyCalc.mealRate.toFixed(2))}`
               : '৳০'}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-xs text-slate-600 mt-1 tabular-nums">
             মোট মিল: {formatMealNum(monthlyCalc.grandMeals)} (অন্যান্য বিল যুক্ত নয়)
           </div>
         </div>
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-medium text-slate-500">মোট জমা (বাজার + এডভান্স)</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-700 font-mono-num">
+        <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+          <div className="text-sm font-semibold text-slate-600">মোট জমা (বাজার + এডভান্স)</div>
+          <div className="mt-1 text-2xl sm:text-3xl font-bold text-emerald-700 font-mono-num">
             {formatTaka(monthlyCalc.grandTotalCredit)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+          <div className="text-xs text-slate-600 mt-1 tabular-nums">
             এডভান্স জমা: {formatTaka(monthlyCalc.grandTotalAdvanceDeposit)}
           </div>
         </div>
@@ -161,10 +317,10 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('bazaar')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+          className={`min-h-[44px] px-3 py-2 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
             subView === 'bazaar'
               ? 'bg-teal-700 text-white'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
           <ShoppingBasket className="w-4 h-4 shrink-0" />
@@ -173,10 +329,10 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('deposits')}
-          className={`min-h-[42px] px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
+          className={`min-h-[44px] px-3 py-2 rounded-xl text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition ${
             subView === 'deposits'
               ? 'bg-teal-700 text-white'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
           <Wallet className="w-4 h-4 shrink-0" />
@@ -189,7 +345,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <h3 className="text-lg font-bold text-slate-900">আজকের বাজার এন্ট্রি</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-1">
               মিল রেট শুধুমাত্র এই বাজার খরচের উপর নির্ভর করে (খালা, ইলেকট্রিক বা ইন্টারনেট বিল মিল রেটে যোগ হয় না)
             </p>
 
@@ -255,7 +411,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   type="checkbox"
                   checked={addToDeposit}
                   onChange={(e) => setAddToDeposit(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+                  className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                 />
                 <span className="text-xs text-slate-700 leading-relaxed">
                   <strong>বাজারকারীর জমা হিসেবেও যুক্ত করুন</strong> (নিজের পকেট থেকে বাজার করলে টিক দিন; মেস ফান্ড থেকে করলে আনচেক রাখুন)
@@ -273,30 +429,93 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           </section>
 
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">চলতি মাসের বাজার তালিকা</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  মোট {toBnDigits(sortedBazaar.length)} টি বাজার এন্ট্রি
-                </p>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-slate-500">মোট বাজার</div>
-                <div className="text-base font-bold text-teal-800 font-mono-num">
-                  {formatTaka(monthlyCalc.totalBazaarCost)}
+            <div className="p-5 border-b border-slate-100 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">চলতি মাসের বাজার তালিকা</h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    মোট {toBnDigits(sortedBazaar.length)} টি বাজার এন্ট্রি
+                  </p>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs text-slate-600">মোট বাজার</div>
+                  <div className="text-lg font-bold text-teal-800 font-mono-num">
+                    {formatTaka(monthlyCalc.totalBazaarCost)}
+                  </div>
                 </div>
               </div>
+
+              {/* PNG Download & Direct WhatsApp Share Buttons */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleDownloadBazaarPng}
+                  disabled={downloadingBazaarPng}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {downloadingBazaarPng ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  PNG ডাউনলোড
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareBazaarWhatsApp}
+                  disabled={sharingBazaarWa}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {sharingBazaarWa ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4" />
+                  )}
+                  WhatsApp-এ পাঠান (PNG)
+                </button>
+              </div>
+
+              {bazaarWaFallback && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-emerald-900 font-medium">
+                    🖼️ PNG তৈরি ও ডাউনলোড হয়েছে। WhatsApp খুলে ছবিটি Paste (Ctrl+V) বা অ্যাটাচ করুন:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={bazaarWaFallback.directManagerWaUrl || bazaarWaFallback.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {settings.managerWhatsApp.trim()
+                        ? `ম্যানেজার WhatsApp (${settings.managerWhatsApp})`
+                        : 'WhatsApp খুলুন'}
+                    </a>
+                    {bazaarWaFallback.directManagerWaUrl && (
+                      <a
+                        href={bazaarWaFallback.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        গ্রুপে/অন্যান্যতে পাঠান
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {sortedBazaar.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
+              <div className="p-10 text-center text-sm text-slate-600">
                 এখনো কোনো বাজার এন্ট্রি যোগ করা হয়নি। বাম পাশের ফর্ম থেকে আজকের বাজার যুক্ত করুন।
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
                       <th className="py-3 px-4">তারিখ</th>
                       <th className="py-3 px-3">বাজারকারী</th>
                       <th className="py-3 px-3">বিবরণ</th>
@@ -307,16 +526,16 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {sortedBazaar.map((item) => (
                       <tr key={item.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                        <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
                           {formatBengaliDate(item.date).split(',')[0]}
                         </td>
-                        <td className="py-3 px-3 font-medium text-slate-900">
+                        <td className="py-3 px-3 font-semibold text-slate-900">
                           {memberNameMap.get(item.memberId) || item.memberId}
                         </td>
-                        <td className="py-3 px-3 text-slate-600">
+                        <td className="py-3 px-3 text-slate-700">
                           {item.description}
                           {item.linkedDepositId && (
-                            <span className="ml-1.5 text-[11px] text-teal-700 font-medium">
+                            <span className="ml-1.5 text-xs text-teal-700 font-semibold">
                               · জমায় যুক্ত
                             </span>
                           )}
@@ -349,7 +568,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
             <h3 className="text-lg font-bold text-slate-900">সদস্যের টাকা জমা এন্ট্রি</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-slate-600 mt-1">
               কোনো বর্ডার মেসে এডভান্স বা নগদ টাকা জমা দিলে এখানে এন্ট্রি দিন
             </p>
 
@@ -421,30 +640,93 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           </section>
 
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">চলতি মাসের জমা তালিকা</h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  মোট {toBnDigits(sortedDeposits.length)} টি জমা রেকর্ড
-                </p>
-              </div>
-              <div className="text-right">
-                <div className="text-xs text-slate-500">সর্বমোট জমা</div>
-                <div className="text-base font-bold text-emerald-700 font-mono-num">
-                  {formatTaka(monthlyCalc.grandTotalDeposits)}
+            <div className="p-5 border-b border-slate-100 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">চলতি মাসের জমা তালিকা</h3>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    মোট {toBnDigits(sortedDeposits.length)} টি জমা রেকর্ড
+                  </p>
+                </div>
+                <div className="text-right">
+                  <div className="text-xs text-slate-600">সর্বমোট জমা</div>
+                  <div className="text-lg font-bold text-emerald-700 font-mono-num">
+                    {formatTaka(monthlyCalc.grandTotalDeposits)}
+                  </div>
                 </div>
               </div>
+
+              {/* PNG Download & Direct WhatsApp Share Buttons */}
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleDownloadDepositPng}
+                  disabled={downloadingDepositPng}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {downloadingDepositPng ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Download className="w-4 h-4" />
+                  )}
+                  PNG ডাউনলোড
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShareDepositWhatsApp}
+                  disabled={sharingDepositWa}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                >
+                  {sharingDepositWa ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4" />
+                  )}
+                  WhatsApp-এ পাঠান (PNG)
+                </button>
+              </div>
+
+              {depositWaFallback && (
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs text-emerald-900 font-medium">
+                    🖼️ PNG তৈরি ও ডাউনলোড হয়েছে। WhatsApp খুলে ছবিটি Paste (Ctrl+V) বা অ্যাটাচ করুন:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href={depositWaFallback.directManagerWaUrl || depositWaFallback.whatsappUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      {settings.managerWhatsApp.trim()
+                        ? `ম্যানেজার WhatsApp (${settings.managerWhatsApp})`
+                        : 'WhatsApp খুলুন'}
+                    </a>
+                    {depositWaFallback.directManagerWaUrl && (
+                      <a
+                        href={depositWaFallback.whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                      >
+                        গ্রুপে/অন্যান্যতে পাঠান
+                      </a>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {sortedDeposits.length === 0 ? (
-              <div className="p-10 text-center text-sm text-slate-500">
+              <div className="p-10 text-center text-sm text-slate-600">
                 এখনো কোনো টাকা জমা এন্ট্রি হয়নি।
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
                       <th className="py-3 px-4">তারিখ</th>
                       <th className="py-3 px-3">সদস্য</th>
                       <th className="py-3 px-3">মন্তব্য</th>
@@ -455,13 +737,13 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {sortedDeposits.map((dep) => (
                       <tr key={dep.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                        <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
                           {formatBengaliDate(dep.date).split(',')[0]}
                         </td>
-                        <td className="py-3 px-3 font-medium text-slate-900">
+                        <td className="py-3 px-3 font-semibold text-slate-900">
                           {memberNameMap.get(dep.memberId) || dep.memberId}
                         </td>
-                        <td className="py-3 px-3 text-xs text-slate-600">
+                        <td className="py-3 px-3 text-xs text-slate-700">
                           {dep.note || 'জমা'}
                         </td>
                         <td className="py-3 px-3 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">

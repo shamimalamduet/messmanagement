@@ -166,6 +166,33 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     reportModeOverride === 'update' || (reportModeOverride === 'auto' && hasUpdates);
   const existingEntry = memberId ? dayMeals[memberId] : undefined;
 
+  // Auto-prefill previously saved meals for selected member & date so user can edit directly
+  useEffect(() => {
+    setMorningInput(
+      existingEntry?.morning !== null && existingEntry?.morning !== undefined
+        ? toBnDigits(String(existingEntry.morning))
+        : ''
+    );
+    setNoonInput(
+      existingEntry?.noon !== null && existingEntry?.noon !== undefined
+        ? toBnDigits(String(existingEntry.noon))
+        : ''
+    );
+    setNightInput(
+      existingEntry?.night !== null && existingEntry?.night !== undefined
+        ? toBnDigits(String(existingEntry.night))
+        : ''
+    );
+    setDepositInput('');
+    setMarkAsUpdateReport(false);
+  }, [
+    memberId,
+    date,
+    existingEntry?.morning,
+    existingEntry?.noon,
+    existingEntry?.night,
+  ]);
+
   const dailySummary = useMemo(
     () => calculateDailySummary(members, dayMeals),
     [members, dayMeals]
@@ -407,7 +434,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
     if (res.saved) {
       const wasMarkedUpdate = markAsUpdateReport || Boolean(res.updateLog);
-      clearMealInputs();
+      setDepositInput('');
+      setMarkAsUpdateReport(false);
       if (wasMarkedUpdate) {
         setReportModeOverride('update');
       }
@@ -575,7 +603,6 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               value={memberId}
               onChange={(e) => {
                 setMemberId(e.target.value);
-                clearMealInputs();
                 setLastSavedNotice(null);
                 setBazaarSavedNotice(null);
               }}
@@ -728,7 +755,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         >
                           {field.label}
                         </label>
-                        <span className="text-xs text-slate-500 tabular-nums">
+                        <span className="text-xs font-medium text-slate-700 tabular-nums">
                           আগের মান: {formatMealNum(field.saved)}
                         </span>
                       </div>
@@ -742,7 +769,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         onChange={(e) =>
                           field.setter(sanitizeBnNumberInput(e.target.value, true))
                         }
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-semibold font-mono-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-semibold font-mono-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                       />
 
                       <div className="grid grid-cols-4 gap-2">
@@ -758,8 +785,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               }
                               className={`min-h-[42px] rounded-lg text-sm font-semibold font-mono-num transition active:scale-95 ${
                                 selected
-                                  ? 'bg-teal-700 text-white border border-teal-700'
-                                  : 'bg-white text-slate-700 border border-slate-200 hover:border-teal-400'
+                                  ? 'bg-teal-700 text-white border border-teal-700 shadow-xs'
+                                  : 'bg-white text-slate-800 border border-slate-300 hover:border-teal-500 hover:text-teal-800'
                               }`}
                             >
                               {toBnDigits(String(qv))}
@@ -772,7 +799,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
 
                 {/* Optional Daily Deposit */}
-                <div className="p-3.5 rounded-xl bg-teal-50/50 border border-teal-200/70 space-y-2">
+                <div className="p-3.5 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2">
                   <label
                     htmlFor="portal-deposit"
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-900"
@@ -787,12 +814,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     placeholder="যদি আজ টাকা জমা দেন (যেমন: ৫০০ বা 500)"
                     value={depositInput}
                     onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-teal-200 bg-white text-base font-semibold font-mono-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-teal-300 bg-white text-base font-semibold font-mono-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                   />
                 </div>
 
                 {/* Explicit Update Report Toggle */}
-                <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50/60 border border-rose-200/80 cursor-pointer">
+                <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={markAsUpdateReport}
@@ -808,7 +835,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="submit"
                   disabled={!hasMealInput}
-                  className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-bold text-base flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                  className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:border disabled:border-slate-300 disabled:cursor-not-allowed font-bold text-base flex items-center justify-center gap-2 transition active:scale-[0.99]"
                 >
                   <Save className="w-5 h-5" />
                   {markAsUpdateReport ? '🔄 আপডেটসহ মিল সেভ করুন' : 'মিল সেভ করুন'}
@@ -865,21 +892,21 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   <h3 className="text-base font-bold text-slate-900">
                     সকল বর্ডারের দৈনিক ও আপডেট মিল রিপোর্ট
                   </h3>
-                  <p className="text-xs text-slate-500">
+                  <p className="text-xs text-slate-600">
                     {formatBengaliDate(date)} · এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
                     {toBnDigits(dailySummary.activeMemberCount)} জন
                   </p>
                 </div>
 
                 {/* Report Card Type Toggle: Daily vs Update Report */}
-                <div className="inline-flex rounded-xl bg-white border border-slate-200 p-1 gap-1">
+                <div className="inline-flex items-center rounded-xl bg-white border border-slate-300 p-1 gap-1 shrink-0">
                   <button
                     type="button"
                     onClick={() => setReportModeOverride('daily')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                       !isUpdateMode
-                        ? 'bg-blue-600 text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     🍽️ দৈনিক রিপোর্ট
@@ -887,10 +914,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setReportModeOverride('update')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
                       isUpdateMode
-                        ? 'bg-rose-600 text-white'
-                        : 'text-slate-600 hover:bg-slate-100'
+                        ? 'bg-rose-600 text-white shadow-xs'
+                        : 'text-slate-700 hover:bg-slate-100'
                     }`}
                   >
                     🔄 আপডেট রিপোর্ট{hasUpdates ? ` (${toBnDigits(dayLogs.length)})` : ''}
@@ -905,7 +932,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   width: '100%',
                   backgroundColor: '#ffffff',
                   borderRadius: '18px',
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid #cbd5e1',
                   overflow: 'hidden',
                   color: '#0f172a',
                   fontFamily: "'Hind Siliguri', sans-serif",
@@ -916,7 +943,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   style={{
                     backgroundColor: isUpdateMode ? '#d93025' : '#1a73e8',
                     color: '#ffffff',
-                    padding: '16px 18px',
+                    padding: '18px 18px',
                   }}
                 >
                   <div
@@ -929,18 +956,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: '19px', fontWeight: 700, lineHeight: 1.25 }}>
+                      <div style={{ fontSize: '20px', fontWeight: 700, lineHeight: 1.35 }}>
                         {isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট'}
                       </div>
-                      <div style={{ fontSize: '12.5px', opacity: 0.92, marginTop: '2px' }}>
+                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#f8fafc', marginTop: '3px', lineHeight: 1.35 }}>
                         {settings.messName}
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '13.5px', fontWeight: 600 }}>
+                      <div style={{ fontSize: '14px', fontWeight: 600, lineHeight: 1.35 }}>
                         {formatBengaliDate(date)}
                       </div>
-                      <div style={{ fontSize: '11.5px', opacity: 0.88, marginTop: '2px' }}>
+                      <div style={{ fontSize: '12px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
                         এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
                         {toBnDigits(dailySummary.activeMemberCount)} জন
                       </div>
@@ -956,24 +983,24 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         backgroundColor: '#fef2f2',
                         border: '1px solid #fecaca',
                         borderRadius: '12px',
-                        padding: '10px 12px',
+                        padding: '11px 13px',
                         marginBottom: '13px',
-                        color: '#991b1b',
+                        color: '#7f1d1d',
                       }}
                     >
-                      <div style={{ fontSize: '12.5px', fontWeight: 700, marginBottom: '4px' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '4px' }}>
                         ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
                       </div>
                       {latestLogsToShow.length > 0 ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
                           {latestLogsToShow.map((log) => (
-                            <div key={log.id} style={{ fontSize: '12.5px', lineHeight: 1.45 }}>
+                            <div key={log.id} style={{ fontSize: '12.5px', fontWeight: 500, lineHeight: 1.45, color: '#7f1d1d' }}>
                               • {formatUpdateLogSentence(log)}
                             </div>
                           ))}
                         </div>
                       ) : (
-                        <div style={{ fontSize: '12.5px', color: '#b91c1c' }}>
+                        <div style={{ fontSize: '12.5px', fontWeight: 500, color: '#991b1b' }}>
                           সর্বশেষ মিল আপডেট অনুযায়ী পূর্ণাঙ্গ তালিকা নিচে দেওয়া হলো।
                         </div>
                       )}
@@ -1141,7 +1168,6 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               key={row.member.id}
                               onClick={() => {
                                 setMemberId(row.member.id);
-                                clearMealInputs();
                               }}
                               style={{
                                 backgroundColor: isCurrent
@@ -1156,154 +1182,155 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 cursor: 'pointer',
                               }}
                             >
-                              <td
-                                style={{
-                                  padding: '8px 10px',
-                                  fontWeight: isCurrent ? 700 : 500,
-                                  color: isCurrent ? '#0f766e' : '#0f172a',
-                                }}
-                              >
-                                {row.member.name}
-                                {row.isLate ? (
-                                  <span
-                                    style={{
-                                      marginLeft: '5px',
-                                      fontSize: '10.5px',
-                                      color: '#b45309',
-                                      fontWeight: 600,
-                                    }}
-                                  >
-                                    (⏰ লেট)
-                                  </span>
-                                ) : null}
-                              </td>
-                              <td
-                                style={{
-                                  textAlign: 'center',
-                                  padding: '8px 6px',
-                                  color: row.morning !== null ? '#0f172a' : '#94a3b8',
-                                  fontWeight: row.morning !== null ? 600 : 400,
-                                  fontVariantNumeric: 'tabular-nums',
-                                }}
-                              >
-                                {formatMealNum(row.morning)}
-                              </td>
-                              <td
-                                style={{
-                                  textAlign: 'center',
-                                  padding: '8px 6px',
-                                  color: row.noon !== null ? '#0f172a' : '#94a3b8',
-                                  fontWeight: row.noon !== null ? 600 : 400,
-                                  fontVariantNumeric: 'tabular-nums',
-                                }}
-                              >
-                                {formatMealNum(row.noon)}
-                              </td>
-                              <td
-                                style={{
-                                  textAlign: 'center',
-                                  padding: '8px 6px',
-                                  color: row.night !== null ? '#0f172a' : '#94a3b8',
-                                  fontWeight: row.night !== null ? 600 : 400,
-                                  fontVariantNumeric: 'tabular-nums',
-                                }}
-                              >
-                                {formatMealNum(row.night)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                      <tfoot>
-                        <tr
-                          style={{
-                            backgroundColor: '#f1f5f9',
-                            borderTop: '2px solid #cbd5e1',
-                            fontWeight: 700,
-                            color: '#0f172a',
-                          }}
-                        >
-                          <td style={{ padding: '9px 10px' }}>সর্বমোট মিল</td>
-                          <td
+                                <td
+                                  style={{
+                                    padding: '8px 10px',
+                                    fontWeight: isCurrent ? 700 : 600,
+                                    color: isCurrent ? '#0f766e' : '#0f172a',
+                                  }}
+                                >
+                                  {row.member.name}
+                                  {row.isLate ? (
+                                    <span
+                                      style={{
+                                        marginLeft: '5px',
+                                        fontSize: '11px',
+                                        color: '#b45309',
+                                        fontWeight: 700,
+                                      }}
+                                    >
+                                      (⏰ লেট)
+                                    </span>
+                                  ) : null}
+                                </td>
+                                <td
+                                  style={{
+                                    textAlign: 'center',
+                                    padding: '8px 6px',
+                                    color: row.morning !== null ? '#0f172a' : '#475569',
+                                    fontWeight: row.morning !== null ? 700 : 500,
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {formatMealNum(row.morning)}
+                                </td>
+                                <td
+                                  style={{
+                                    textAlign: 'center',
+                                    padding: '8px 6px',
+                                    color: row.noon !== null ? '#0f172a' : '#475569',
+                                    fontWeight: row.noon !== null ? 700 : 500,
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {formatMealNum(row.noon)}
+                                </td>
+                                <td
+                                  style={{
+                                    textAlign: 'center',
+                                    padding: '8px 6px',
+                                    color: row.night !== null ? '#0f172a' : '#475569',
+                                    fontWeight: row.night !== null ? 700 : 500,
+                                    fontVariantNumeric: 'tabular-nums',
+                                  }}
+                                >
+                                  {formatMealNum(row.night)}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                        <tfoot>
+                          <tr
                             style={{
-                              textAlign: 'center',
-                              padding: '9px 6px',
-                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor: '#f1f5f9',
+                              borderTop: '2px solid #94a3b8',
+                              fontWeight: 700,
+                              color: '#0f172a',
                             }}
                           >
-                            {formatMealNum(dailySummary.totalMorning)}
-                          </td>
-                          <td
-                            style={{
-                              textAlign: 'center',
-                              padding: '9px 6px',
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
-                            {formatMealNum(dailySummary.totalNoon)}
-                          </td>
-                          <td
-                            style={{
-                              textAlign: 'center',
-                              padding: '9px 6px',
-                              fontVariantNumeric: 'tabular-nums',
-                            }}
-                          >
-                            {formatMealNum(dailySummary.totalNight)}
-                          </td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
+                            <td style={{ padding: '9px 10px' }}>সর্বমোট মিল</td>
+                            <td
+                              style={{
+                                textAlign: 'center',
+                                padding: '9px 6px',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {formatMealNum(dailySummary.totalMorning)}
+                            </td>
+                            <td
+                              style={{
+                                textAlign: 'center',
+                                padding: '9px 6px',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {formatMealNum(dailySummary.totalNoon)}
+                            </td>
+                            <td
+                              style={{
+                                textAlign: 'center',
+                                padding: '9px 6px',
+                                fontVariantNumeric: 'tabular-nums',
+                              }}
+                            >
+                              {formatMealNum(dailySummary.totalNight)}
+                            </td>
+                          </tr>
+                        </tfoot>
+                      </table>
+                    </div>
 
-                  {/* Card Footer Stamp */}
-                  <div
-                    style={{
-                      marginTop: '10px',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      fontSize: '11px',
-                      color: '#64748b',
-                    }}
-                  >
-                    <span>তৈরির সময়: {nowClock} (ঢাকা)</span>
-                    <span>মোট মিল: {formatMealNum(dailySummary.grandTotal)}</span>
+                    {/* Card Footer Stamp */}
+                    <div
+                      style={{
+                        marginTop: '11px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        color: '#475569',
+                      }}
+                    >
+                      <span>তৈরির সময়: {nowClock} (ঢাকা)</span>
+                      <span>মোট মিল: {formatMealNum(dailySummary.grandTotal)}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {/* Report PNG Download & WhatsApp Share Action Bar */}
-              <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleDownloadReportPng}
-                    disabled={downloadingPng}
-                    className="min-h-[46px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
-                  >
-                    {downloadingPng ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Download className="w-4 h-4" />
-                    )}
-                    🖼️ ইমেজ ডাউনলোড (PNG)
-                  </button>
+                {/* Report PNG Download & WhatsApp Share Action Bar */}
+                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleDownloadReportPng}
+                      disabled={downloadingPng}
+                      className="min-h-[46px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                    >
+                      {downloadingPng ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Download className="w-4 h-4" />
+                      )}
+                      🖼️ ইমেজ ডাউনলোড (PNG পোট্রেট)
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleShareReportWhatsApp}
-                    disabled={sharingWhatsApp}
-                    className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
-                  >
-                    {sharingWhatsApp ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <MessageCircle className="w-4 h-4" />
-                    )}
-                    📲 WhatsApp-এ শেয়ার করুন (PNG)
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      onClick={handleShareReportWhatsApp}
+                      disabled={sharingWhatsApp}
+                      className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                    >
+                      {sharingWhatsApp ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <MessageCircle className="w-4 h-4" />
+                      )}
+                      📲 WhatsApp-এ শেয়ার করুন (PNG)
+                    </button>
+                  </div>
 
                 {waFallbackReady && (
                   <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">

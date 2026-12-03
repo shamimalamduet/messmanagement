@@ -161,6 +161,34 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
 
   const existingEntry = selectedMemberId ? dayMeals[selectedMemberId] : undefined;
 
+  // Auto-prefill previous saved meals whenever opening the modal or changing member/date
+  useEffect(() => {
+    if (!isEntryModalOpen) return;
+    setMorningInput(
+      existingEntry?.morning !== null && existingEntry?.morning !== undefined
+        ? toBnDigits(String(existingEntry.morning))
+        : ''
+    );
+    setNoonInput(
+      existingEntry?.noon !== null && existingEntry?.noon !== undefined
+        ? toBnDigits(String(existingEntry.noon))
+        : ''
+    );
+    setNightInput(
+      existingEntry?.night !== null && existingEntry?.night !== undefined
+        ? toBnDigits(String(existingEntry.night))
+        : ''
+    );
+    setDepositInput('');
+  }, [
+    isEntryModalOpen,
+    selectedMemberId,
+    selectedDate,
+    existingEntry?.morning,
+    existingEntry?.noon,
+    existingEntry?.night,
+  ]);
+
   // Deposits on selectedDate mapped by memberId
   const depositsOnDate = useMemo(() => {
     const map: Record<string, number> = {};
@@ -239,10 +267,27 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   };
 
   const handleOpenEntryModal = (memberId?: string) => {
+    const targetId = memberId || selectedMemberId || activeMembers[0]?.id || '';
     if (memberId) {
       setSelectedMemberId(memberId);
     }
-    handleClearFields();
+    const targetEntry = targetId ? dayMeals[targetId] : undefined;
+    setMorningInput(
+      targetEntry?.morning !== null && targetEntry?.morning !== undefined
+        ? toBnDigits(String(targetEntry.morning))
+        : ''
+    );
+    setNoonInput(
+      targetEntry?.noon !== null && targetEntry?.noon !== undefined
+        ? toBnDigits(String(targetEntry.noon))
+        : ''
+    );
+    setNightInput(
+      targetEntry?.night !== null && targetEntry?.night !== undefined
+        ? toBnDigits(String(targetEntry.night))
+        : ''
+    );
+    setDepositInput('');
     setIsEntryModalOpen(true);
   };
 
@@ -1105,9 +1150,11 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               </button>
 
               {showTextPreview && (
-                <pre className="mt-2 text-xs text-slate-700 bg-slate-50 border border-slate-200/80 rounded-xl p-3.5 whitespace-pre-wrap font-sans leading-relaxed max-h-60 overflow-y-auto">
-                  {reportText}
-                </pre>
+                <div className="mt-2 bg-slate-50 border border-slate-200 rounded-xl p-3.5 max-h-72 overflow-auto">
+                  <pre className="text-xs sm:text-sm text-slate-800 whitespace-pre font-mono leading-relaxed">
+                    {reportText}
+                  </pre>
+                </div>
               )}
             </div>
           </div>
@@ -1235,7 +1282,6 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                       value={selectedMemberId}
                       onChange={(e) => {
                         setSelectedMemberId(e.target.value);
-                        handleClearFields();
                       }}
                       className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                     >
@@ -1253,8 +1299,8 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                     </select>
 
                     {/* Current saved state */}
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
-                      <span className="font-medium text-slate-600">বর্তমান সংরক্ষিত:</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
+                      <span className="font-medium text-slate-700">বর্তমান সংরক্ষিত:</span>
                       <span>
                         সকাল{' '}
                         <strong className="text-slate-900 font-mono-num">
@@ -1284,6 +1330,14 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         </>
                       )}
                     </div>
+                    {existingEntry &&
+                      (existingEntry.morning !== null ||
+                        existingEntry.noon !== null ||
+                        existingEntry.night !== null) && (
+                        <div className="mt-2 px-3 py-2 rounded-lg bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
+                          ✓ পূর্বের সংরক্ষিত মিল অটো বসানো হয়েছে — প্রয়োজনমতো পরিবর্তন করে সেভ করুন।
+                        </div>
+                      )}
                   </div>
 
                   {/* 3 Meal Numeric Inputs with Quick-Tap Buttons */}
