@@ -344,13 +344,24 @@ export function exportMonthlyExcel(
       ...calc.rows.map((r) => Math.round(r.totalBazaarCredit)),
       Math.round(calc.grandTotalBazaarCredit),
     ],
+    ...(calc.grandTotalGasCredit > 0
+      ? [
+          [
+            'গ্যাস বাবদ দিয়েছে',
+            ...calc.rows.map((r) => Math.round(r.totalGasCredit)),
+            Math.round(calc.grandTotalGasCredit),
+          ],
+        ]
+      : []),
     [
       'এডভান্স জমা করেছে',
       ...calc.rows.map((r) => Math.round(r.totalAdvanceDeposit)),
       Math.round(calc.grandTotalAdvanceDeposit),
     ],
     [
-      'মোট জমা (বাজার + এডভান্স)',
+      calc.grandTotalGasCredit > 0
+        ? 'মোট জমা (বাজার + গ্যাস + এডভান্স)'
+        : 'মোট জমা (বাজার + এডভান্স)',
       ...calc.rows.map((r) => Math.round(r.totalCredit)),
       Math.round(calc.grandTotalCredit),
     ],
@@ -1503,20 +1514,29 @@ export interface DepositListPngPayload {
   totalDeposits: number;
   totalAdvanceDeposit: number;
   totalBazaarCredit: number;
+  totalGasCredit?: number;
   messName: string;
 }
 
 export function buildDepositListWhatsAppText(payload: DepositListPngPayload): string {
-  const { monthKey, entries, memberNameMap, totalDeposits, totalAdvanceDeposit, totalBazaarCredit, messName } =
-    payload;
+  const {
+    monthKey,
+    entries,
+    memberNameMap,
+    totalDeposits,
+    totalAdvanceDeposit,
+    totalBazaarCredit,
+    totalGasCredit = 0,
+    messName,
+  } = payload;
   const lines: string[] = [];
   lines.push(`💰 *চলতি মাসের জমা তালিকা — ${messName}*`);
   lines.push(`📅 মাস: ${formatBengaliMonth(monthKey)}`);
   lines.push(`💵 সর্বমোট জমা: *${formatTaka(Math.round(totalDeposits))}* (${toBnDigits(entries.length)} টি রেকর্ড)`);
   lines.push(
-    `• এডভান্স/নগদ: ${formatTaka(Math.round(totalAdvanceDeposit))}  |  বাজার জমা: ${formatTaka(
+    `• এডভান্স/নগদ: ${formatTaka(Math.round(totalAdvanceDeposit))}  |  বাজার: ${formatTaka(
       Math.round(totalBazaarCredit)
-    )}`
+    )}${totalGasCredit > 0 ? `  |  গ্যাস: ${formatTaka(Math.round(totalGasCredit))}` : ''}`
   );
   lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
@@ -1546,6 +1566,7 @@ function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLD
     totalDeposits,
     totalAdvanceDeposit,
     totalBazaarCredit,
+    totalGasCredit = 0,
     messName,
   } = payload;
   const clock = getDhakaClockDisplay();
@@ -1653,11 +1674,17 @@ function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLD
           </div>
         </div>
         <div style="background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;padding:10px;text-align:center;">
-          <div style="font-size:13px;font-weight:700;color:#334155;">এডভান্স / বাজার জমা</div>
-          <div style="font-size:14.5px;font-weight:700;color:#0f172a;margin-top:6px;font-variant-numeric:tabular-nums;">
+          <div style="font-size:12.5px;font-weight:700;color:#334155;">${
+            totalGasCredit > 0 ? 'এডভান্স / বাজার / গ্যাস' : 'এডভান্স / বাজার জমা'
+          }</div>
+          <div style="font-size:13.5px;font-weight:700;color:#0f172a;margin-top:6px;font-variant-numeric:tabular-nums;">
             ${escapeHtmlText(formatTaka(Math.round(totalAdvanceDeposit)))} / ${escapeHtmlText(
               formatTaka(Math.round(totalBazaarCredit))
-            )}
+            )}${
+              totalGasCredit > 0
+                ? ` / ${escapeHtmlText(formatTaka(Math.round(totalGasCredit)))}`
+                : ''
+            }
           </div>
         </div>
       </div>
@@ -1774,9 +1801,9 @@ export function buildMemberLedgerWhatsAppText(payload: MemberLedgerPngPayload): 
     lines.push(
       `  মোট খরচ: ${formatTaka(Math.round(row.totalPayable))} | জমা: ${formatTaka(
         Math.round(row.totalCredit)
-      )} (বাজার ${formatTaka(Math.round(row.totalBazaarCredit))} + এডভান্স ${formatTaka(
-        Math.round(row.totalAdvanceDeposit)
-      )})`
+      )} (বাজার ${formatTaka(Math.round(row.totalBazaarCredit))}${
+        row.totalGasCredit > 0 ? ` + গ্যাস ${formatTaka(Math.round(row.totalGasCredit))}` : ''
+      } + এডভান্স ${formatTaka(Math.round(row.totalAdvanceDeposit))})`
     );
     lines.push(`  👉 *${status}*`);
     lines.push('');
@@ -1861,22 +1888,34 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
               ${expenseItemsHtml}
             </div>
 
-            <div style="margin-top:9px;padding-top:9px;border-top:1px dashed #cbd5e1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;text-align:center;">
+            <div style="margin-top:9px;padding-top:9px;border-top:1px dashed #cbd5e1;display:grid;grid-template-columns:repeat(${
+              row.totalGasCredit > 0 ? 4 : 3
+            },minmax(0,1fr));gap:6px;text-align:center;">
               <div style="background-color:#f1f5f9;border-radius:8px;padding:6px 4px;">
-                <div style="font-size:11.5px;font-weight:600;color:#475569;">সর্বমোট খরচ</div>
-                <div style="font-size:14px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                <div style="font-size:11px;font-weight:600;color:#475569;">সর্বমোট খরচ</div>
+                <div style="font-size:13.5px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.totalPayable))
                 )}</div>
               </div>
               <div style="background-color:#ecfdf5;border-radius:8px;padding:6px 4px;">
-                <div style="font-size:11.5px;font-weight:600;color:#065f46;">বাজার জমা</div>
-                <div style="font-size:14px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                <div style="font-size:11px;font-weight:600;color:#065f46;">বাজার জমা</div>
+                <div style="font-size:13.5px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.totalBazaarCredit))
                 )}</div>
               </div>
+              ${
+                row.totalGasCredit > 0
+                  ? `<div style="background-color:#fffbeb;border-radius:8px;padding:6px 4px;">
+                      <div style="font-size:11px;font-weight:600;color:#92400e;">গ্যাস বাবদ</div>
+                      <div style="font-size:13.5px;font-weight:700;color:#b45309;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                        formatTaka(Math.round(row.totalGasCredit))
+                      )}</div>
+                    </div>`
+                  : ''
+              }
               <div style="background-color:#eff6ff;border-radius:8px;padding:6px 4px;">
-                <div style="font-size:11.5px;font-weight:600;color:#1e40af;">এডভান্স জমা</div>
-                <div style="font-size:14px;font-weight:700;color:#1d4ed8;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                <div style="font-size:11px;font-weight:600;color:#1e40af;">এডভান্স জমা</div>
+                <div style="font-size:13.5px;font-weight:700;color:#1d4ed8;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.totalAdvanceDeposit))
                 )}</div>
               </div>
@@ -1957,10 +1996,14 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
               formatTaka(Math.round(calc.grandTotalCost))
             )}</span>
           </div>
-          <div style="display:flex;justify-content:space-between;font-size:14px;font-weight:700;color:#86efac;">
+          <div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:700;color:#86efac;">
             <span>মোট জমা (বাজার ${escapeHtmlText(
               formatTaka(Math.round(calc.grandTotalBazaarCredit))
-            )} + এডভান্স ${escapeHtmlText(
+            )}${
+              calc.grandTotalGasCredit > 0
+                ? ` + গ্যাস ${escapeHtmlText(formatTaka(Math.round(calc.grandTotalGasCredit)))}`
+                : ''
+            } + এডভান্স ${escapeHtmlText(
               formatTaka(Math.round(calc.grandTotalAdvanceDeposit))
             )})</span>
             <span style="font-variant-numeric:tabular-nums;">${escapeHtmlText(

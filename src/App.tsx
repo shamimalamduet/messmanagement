@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import {
   BarChart3,
   Bell,
   BellRing,
   ClipboardEdit,
+  Loader2,
+  Lock,
+  LogIn,
   Settings,
+  ShieldCheck,
   ShoppingBasket,
   X,
 } from 'lucide-react';
@@ -13,6 +18,7 @@ import { BorderPortalView } from './components/BorderPortalView';
 import { MealEntryTab } from './components/MealEntryTab';
 import { MonthlySummaryTab } from './components/MonthlySummaryTab';
 import { NotificationDrawer } from './components/NotificationDrawer';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SettingsTab } from './components/SettingsTab';
 import {
   createEmptyMonthData,
@@ -20,11 +26,14 @@ import {
   loadAppState,
   saveAppState,
 } from './data/initialState';
+import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from './firebase';
 import {
   addBazaarToCloud,
   addDepositToCloud,
+  addMealLeaveToCloud,
   archiveAndResetMonthInCloud,
   clearAllNotificationsInCloud,
+  copyMealsBatchToCloud,
   DEFAULT_ACTOR_ID,
   DEFAULT_OWNER_ID,
   deleteArchiveFromCloud,
@@ -33,18 +42,23 @@ import {
   deleteDepositFromCloud,
   deleteExpenseHeadFromCloud,
   deleteExpenseTemplateFromCloud,
+  deleteMealLeaveFromCloud,
   deleteMemberFromCloud,
   deleteMemberMealFromCloud,
   ensureMessWorkspaceInitialized,
   markAllNotificationsReadInCloud,
   migrateStateToCloud,
   pushNotificationToCloud,
+  restoreArchiveToActiveMonthInCloud,
   saveCurrentMonthBackupToCloud,
   saveMealAndDepositToCloud,
+  saveMonthMetaToCloud,
   saveWorkspaceSettingsToCloud,
   setManagerMemberInCloud,
   subscribeToMessData,
   updateActiveMonthKeyInCloud,
+  updateBazaarInCloud,
+  updateDepositInCloud,
   upsertExpenseHeadToCloud,
   upsertExpenseTemplateToCloud,
   upsertMemberToCloud,
@@ -53,15 +67,22 @@ import {
   ActiveTab,
   AppSettings,
   AppState,
+  BazaarRosterConfig,
   DailyMealEntry,
   DefaultExpenseTemplate,
   ExpenseHead,
   ManagerNotification,
   MealChangeItem,
+  MealLeave,
   MealUpdateLog,
   Member,
   MonthlyArchive,
 } from './types';
+import {
+  calculateMonthlySummary,
+  getMemberAdvanceBalances,
+  round2,
+} from './utils/calculations';
 import {
   checkIsLateEntry,
   formatBengaliDate,
@@ -70,9 +91,11 @@ import {
   getDhakaDateString,
   getDhakaMonthKey,
   getDhakaTimeString,
+  shiftDateString,
   toBnDigits,
 } from './utils/dateAndFormat';
 import { formatUpdateLogSentence, playReminderChime } from './utils/exports';
+import { getActiveLeaveForMember } from './utils/rosterAndMedia';
 
 interface ToastState {
   id: number;
@@ -126,12 +149,26 @@ export default function App() {
   const [isBorderUrlMode, setIsBorderUrlMode] = useState<boolean>(() => checkIsBorderUrl());
   const [isBorderPreview, setIsBorderPreview] = useState<boolean>(false);
   const [fatalCloudError, setFatalCloudError] = useState<Error | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(() => auth.currentUser);
+  const [authLoading, setAuthLoading] = useState<boolean>(false);
+  const [showManagerLoginModal, setShowManagerLoginModal] = useState<boolean>(false);
 
   const ownerIdRef = useRef<string>(DEFAULT_OWNER_ID);
   const cloudReadyRef = useRef<boolean>(false);
   const initialLocalStateRef = useRef<AppState>(state);
   const firedRemindersRef = useRef<Set<string>>(new Set());
   const toastTimeoutRef = useRef<number | null>(null);
+
+  const isAuthenticatedAdmin = Boolean(
+    authUser?.emailVerified &&
+      authUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+  );
+  const isManagerLocked = Boolean(state.settings.managerLockEnabled) && !isAuthenticatedAdmin;
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => setAuthUser(u));
+    return () => unsub();
+  }, []);
 
   if (fatalCloudError) {
     throw fatalCloudError;
@@ -212,6 +249,101 @@ export default function App() {
     },
     [showToast]
   );
+
+  const handleSignInWithGoogle = useCallback(async () => {
+    setAuthLoading(true);
+    try {
+      const res = await signInWithPopup(auth, googleProvider);
+      const email = res.user.email || '';
+      if (
+        res.user.emailVerified &&
+        email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+      ) {
+        setShowManagerLoginModal(false);
+        showToast(`✅ ম্যানেজার হিসেবে সাইন ইন সম্পন্ন (${email})!`, 'success');
+      } else {
+        showToast(
+          `সাইন ইন হয়েছে (${email}), তবে ম্যানেজার আনলকের জন্য ${BOOTSTRAPPED_ADMIN_EMAIL} প্রয়োজন।`,
+          'info'
+        );
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        showToast('Google সাইন ইন করা যায়নি। পপআপ অনুমতি পরীক্ষা করুন।', 'error');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    try {
+      await signOut(auth);
+      showToast('সাইন আউট সম্পন্ন হয়েছে।', 'info');
+    } catch {
+      showToast('সাইন আউট করতে সমস্যা হয়েছে।', 'error');
+    }
+  }, [showToast]);
+
+  const guardManagerAction = useCallback((): boolean => {
+    if (!isManagerLocked) return true;
+    setShowManagerLoginModal(true);
+    showToast('🔒 এই কাজের জন্য ম্যানেজার Google লগইন প্রয়োজন।', 'info');
+    return false;
+  }, [isManagerLocked, showToast]);
+
+  // Helper to delta-sync gas cylinder entries into the monthly fixed expense head (`exp_gas`)
+  const applyGasExpenseDelta = useCallback(
+    (
+      heads: ExpenseHead[],
+      delta: number
+    ): { nextHeads: ExpenseHead[]; changedHead: ExpenseHead | null; order: number } => {
+      const roundedDelta = Math.round(delta * 100) / 100;
+      if (Math.abs(roundedDelta) < 0.001) {
+        return { nextHeads: heads, changedHead: null, order: 0 };
+      }
+      let idx = heads.findIndex((h) => h.id === 'exp_gas');
+      if (idx < 0) {
+        idx = heads.findIndex((h) => h.name.includes('গ্যাস'));
+      }
+      if (idx >= 0) {
+        const current = heads[idx];
+        const nextAmount = Math.max(
+          0,
+          Math.round(((current.amount || 0) + roundedDelta) * 100) / 100
+        );
+        const updated: ExpenseHead = { ...current, amount: nextAmount };
+        const nextHeads = heads.map((h, i) => (i === idx ? updated : h));
+        return { nextHeads, changedHead: updated, order: idx + 1 };
+      }
+      if (roundedDelta > 0) {
+        const created: ExpenseHead = {
+          id: 'exp_gas',
+          name: 'গ্যাস সিলিন্ডার',
+          amount: roundedDelta,
+          isDefault: true,
+          splitMode: 'equal',
+          excludedMemberIds: [],
+          includedMemberIds: [],
+          customMemberAmounts: {},
+        };
+        return {
+          nextHeads: [...heads, created],
+          changedHead: created,
+          order: heads.length + 1,
+        };
+      }
+      return { nextHeads: heads, changedHead: null, order: 0 };
+    },
+    []
+  );
+
+  // Live monthly calculation for Border Portal advance balance display
+  const activeAdvanceCashAvailable = useMemo(() => {
+    if (!isBorderUrlMode && !isBorderPreview) return undefined;
+    return calculateMonthlySummary(state.activeMonth, state.members).cashInHandBeforeFixed;
+  }, [isBorderUrlMode, isBorderPreview, state.activeMonth, state.members]);
 
   const unreadCount = useMemo(
     () => state.notifications.filter((n) => !n.read).length,
@@ -628,22 +760,58 @@ export default function App() {
     ]
   );
 
-  // Tab 2 & Border Portal: Bazaar, Expense Heads & Deposits Handlers
+  // Tab 2 & Border Portal: Bazaar, Gas Cylinder, Expense Heads & Deposits Handlers
   const handleAddBazaar = useCallback(
     (entry: {
       date: string;
       memberId: string;
+      category?: 'bazaar' | 'gas';
       description: string;
       amount: number;
       addToDeposit: boolean;
+      advanceAmount?: number;
+      cashAmount?: number;
+      receiptImage?: string;
     }) => {
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
       const nowDhakaTime = getDhakaTimeString();
+      const category: 'bazaar' | 'gas' = entry.category === 'gas' ? 'gas' : 'bazaar';
+      const isGas = category === 'gas';
+      const cleanDesc = isGas ? 'গ্যাস সিলিন্ডার' : entry.description.trim() || 'দৈনিক বাজার';
+      const totalAmt = round2(entry.amount);
+
+      let advAmt = 0;
+      let cashAmt = totalAmt;
+      if (!entry.addToDeposit) {
+        if (
+          typeof entry.advanceAmount === 'number' &&
+          typeof entry.cashAmount === 'number' &&
+          !Number.isNaN(entry.advanceAmount) &&
+          !Number.isNaN(entry.cashAmount)
+        ) {
+          advAmt = round2(Math.min(totalAmt, Math.max(0, entry.advanceAmount)));
+          cashAmt = round2(Math.max(0, totalAmt - advAmt));
+        } else {
+          const balances = getMemberAdvanceBalances(
+            state.activeMonth.bazaarEntries,
+            state.activeMonth.deposits
+          );
+          const memberAvail = Math.max(0, balances[entry.memberId]?.available ?? 0);
+          advAmt = round2(Math.min(totalAmt, memberAvail));
+          cashAmt = round2(Math.max(0, totalAmt - advAmt));
+        }
+      }
+      const isSplit = advAmt > 0 && cashAmt > 0;
+      const depNote = isSplit
+        ? `${isGas ? 'গ্যাস সিলিন্ডার' : `বাজার বাবদ (${cleanDesc})`} · নগদ অংশ (এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)})`
+        : isGas
+          ? 'গ্যাস সিলিন্ডার বাবদ'
+          : `বাজার বাবদ (${cleanDesc})`;
+
       const bazaarId = `baz_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
-      const linkedDepositId = entry.addToDeposit
-        ? `dep_baz_${nowMs}_${Math.random().toString(36).slice(2, 6)}`
-        : undefined;
+      const linkedDepositId =
+        cashAmt > 0 ? `dep_baz_${nowMs}_${Math.random().toString(36).slice(2, 6)}` : undefined;
       const memberName =
         state.members.find((m) => m.id === entry.memberId)?.name || 'সদস্য';
 
@@ -667,51 +835,68 @@ export default function App() {
           ? entryMonthKey
           : state.activeMonth.monthKey;
 
-      setState((prev) => ({
-        ...prev,
-        activeMonth: {
-          ...prev.activeMonth,
-          monthKey: nextMonthKey,
-          bazaarEntries: [
-            ...prev.activeMonth.bazaarEntries,
-            {
-              id: bazaarId,
-              date: entry.date,
-              memberId: entry.memberId,
-              description: entry.description,
-              amount: entry.amount,
-              linkedDepositId,
-              createdAt: nowIso,
-            },
-          ],
-          deposits: linkedDepositId
-            ? [
-                ...prev.activeMonth.deposits,
-                {
-                  id: linkedDepositId,
-                  date: entry.date,
-                  memberId: entry.memberId,
-                  amount: entry.amount,
-                  note: `বাজার বাবদ (${entry.description})`,
-                  source: 'bazaar',
-                  createdAt: nowIso,
-                },
-              ]
-            : prev.activeMonth.deposits,
-        },
-        notifications: [
-          {
-            id: `notif_${nowMs}`,
-            title: '🛒 নতুন বাজার এন্ট্রি',
-            message: `${memberName} — ${entry.description} (৳${entry.amount})`,
-            date: entry.date,
-            time: nowDhakaTime,
-            type: 'bazaar' as const,
-            read: false,
+      const gasSync = isGas
+        ? applyGasExpenseDelta(state.activeMonth.expenseHeads, totalAmt)
+        : { nextHeads: state.activeMonth.expenseHeads, changedHead: null, order: 0 };
+
+      setState((prev) => {
+        const innerGas = isGas
+          ? applyGasExpenseDelta(prev.activeMonth.expenseHeads, totalAmt)
+          : { nextHeads: prev.activeMonth.expenseHeads };
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            monthKey: nextMonthKey,
+            expenseHeads: innerGas.nextHeads,
+            bazaarEntries: [
+              ...prev.activeMonth.bazaarEntries,
+              {
+                id: bazaarId,
+                date: entry.date,
+                memberId: entry.memberId,
+                category,
+                description: cleanDesc,
+                amount: totalAmt,
+                advanceAmount: advAmt,
+                cashAmount: cashAmt,
+                linkedDepositId,
+                receiptImage: entry.receiptImage,
+                createdAt: nowIso,
+              },
+            ],
+            deposits:
+              linkedDepositId && cashAmt > 0
+                ? [
+                    ...prev.activeMonth.deposits,
+                    {
+                      id: linkedDepositId,
+                      date: entry.date,
+                      memberId: entry.memberId,
+                      amount: cashAmt,
+                      note: depNote,
+                      source: 'bazaar',
+                      createdAt: nowIso,
+                    },
+                  ]
+                : prev.activeMonth.deposits,
           },
-          ...prev.notifications,
-        ].slice(0, 60),
-      }));
+          notifications: [
+            {
+              id: `notif_${nowMs}`,
+              title: isGas ? '🔥 নতুন গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 নতুন বাজার এন্ট্রি',
+              message: isSplit
+                ? `${memberName} — ${cleanDesc} (মোট ৳${toBnDigits(totalAmt)}: এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)})`
+                : `${memberName} — ${cleanDesc} (৳${toBnDigits(totalAmt)})`,
+              date: entry.date,
+              time: nowDhakaTime,
+              type: 'bazaar' as const,
+              read: false,
+            },
+            ...prev.notifications,
+          ].slice(0, 60),
+        };
+      });
 
       runCloudWrite(
         (async () => {
@@ -720,49 +905,324 @@ export default function App() {
           }
           await addBazaarToCloud({
             ownerId: ownerIdRef.current,
-            submittedByUid: DEFAULT_ACTOR_ID,
+            submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
             monthKey: nextMonthKey,
             bazaarId,
             date: entry.date,
             memberId: entry.memberId,
             memberName,
-            description: entry.description,
-            amount: entry.amount,
+            category,
+            description: cleanDesc,
+            amount: totalAmt,
+            advanceAmount: advAmt,
+            cashAmount: cashAmt,
             linkedDepositId,
+            linkedDepositAmount: cashAmt > 0 ? cashAmt : undefined,
+            linkedDepositNote: depNote,
+            receiptImage: entry.receiptImage,
             dhakaTime: nowDhakaTime,
           });
+          if (gasSync.changedHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: nextMonthKey,
+              head: gasSync.changedHead,
+              order: gasSync.order,
+            });
+          }
         })()
       );
 
-      showToast('✅ বাজার এন্ট্রি সফলভাবে যুক্ত হয়েছে!', 'success');
+      showToast(
+        isSplit
+          ? `✅ মোট ৳${toBnDigits(totalAmt)} সংরক্ষিত — এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)} (জমায় যুক্ত)!`
+          : isGas
+            ? '🔥 গ্যাস সিলিন্ডার যুক্ত ও মাসিক খরচের হিসাবে আপডেট হয়েছে!'
+            : cashAmt > 0
+              ? '✅ বাজার এন্ট্রি (নগদ · জমায় যুক্ত) সংরক্ষিত হয়েছে!'
+              : `✅ বাজার এন্ট্রি (এ্যাডভান্স থেকে ৳${toBnDigits(advAmt)}) সংরক্ষিত হয়েছে!`,
+        'success'
+      );
     },
     [
       state.members,
       state.activeMonth.monthKey,
       state.activeMonth.mealsByDate,
       state.activeMonth.bazaarEntries,
+      state.activeMonth.deposits,
+      state.activeMonth.expenseHeads,
+      authUser?.uid,
+      applyGasExpenseDelta,
       showToast,
       runCloudWrite,
     ]
   );
 
-  const handleDeleteBazaar = useCallback(
-    (id: string) => {
-      const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
+  const handleUpdateBazaar = useCallback(
+    (entry: {
+      id: string;
+      date: string;
+      memberId: string;
+      category: 'bazaar' | 'gas';
+      description: string;
+      amount: number;
+      addToDeposit: boolean;
+      advanceAmount?: number;
+      cashAmount?: number;
+      receiptImage?: string;
+    }) => {
+      if (!guardManagerAction()) return;
+      const existing = state.activeMonth.bazaarEntries.find((b) => b.id === entry.id);
+      if (!existing) return;
+
+      const prevIsGas = existing.category === 'gas';
+      const nextIsGas = entry.category === 'gas';
+      const cleanDesc = nextIsGas ? 'গ্যাস সিলিন্ডার' : entry.description.trim() || 'দৈনিক বাজার';
+      const totalAmt = round2(entry.amount);
+      const gasDelta = (nextIsGas ? totalAmt : 0) - (prevIsGas ? existing.amount : 0);
+
+      let advAmt = 0;
+      let cashAmt = totalAmt;
+      if (!entry.addToDeposit) {
+        if (
+          typeof entry.advanceAmount === 'number' &&
+          typeof entry.cashAmount === 'number' &&
+          !Number.isNaN(entry.advanceAmount) &&
+          !Number.isNaN(entry.cashAmount)
+        ) {
+          advAmt = round2(Math.min(totalAmt, Math.max(0, entry.advanceAmount)));
+          cashAmt = round2(Math.max(0, totalAmt - advAmt));
+        } else {
+          const balances = getMemberAdvanceBalances(
+            state.activeMonth.bazaarEntries,
+            state.activeMonth.deposits,
+            entry.id
+          );
+          const memberAvail = Math.max(0, balances[entry.memberId]?.available ?? 0);
+          advAmt = round2(Math.min(totalAmt, memberAvail));
+          cashAmt = round2(Math.max(0, totalAmt - advAmt));
+        }
+      }
+      const isSplit = advAmt > 0 && cashAmt > 0;
+      const prevDepId = existing.linkedDepositId || undefined;
+      const nextDepId =
+        cashAmt > 0
+          ? prevDepId || `dep_baz_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
+          : undefined;
+      const depNote = isSplit
+        ? `${nextIsGas ? 'গ্যাস সিলিন্ডার' : `বাজার বাবদ (${cleanDesc})`} · নগদ অংশ (এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)})`
+        : nextIsGas
+          ? 'গ্যাস সিলিন্ডার বাবদ'
+          : `বাজার বাবদ (${cleanDesc})`;
+      const nowIso = new Date().toISOString();
+
+      const gasSync = applyGasExpenseDelta(state.activeMonth.expenseHeads, gasDelta);
+
+      setState((prev) => {
+        const innerGas = applyGasExpenseDelta(prev.activeMonth.expenseHeads, gasDelta);
+        let nextDeposits = [...prev.activeMonth.deposits];
+        if (prevDepId && nextDepId && prevDepId === nextDepId) {
+          const found = nextDeposits.some((d) => d.id === prevDepId);
+          if (found) {
+            nextDeposits = nextDeposits.map((d) =>
+              d.id === prevDepId
+                ? {
+                    ...d,
+                    date: entry.date,
+                    memberId: entry.memberId,
+                    amount: cashAmt,
+                    note: depNote,
+                    source: 'bazaar' as const,
+                  }
+                : d
+            );
+          } else {
+            nextDeposits.push({
+              id: nextDepId,
+              date: entry.date,
+              memberId: entry.memberId,
+              amount: cashAmt,
+              note: depNote,
+              source: 'bazaar' as const,
+              createdAt: nowIso,
+            });
+          }
+        } else {
+          if (prevDepId) {
+            nextDeposits = nextDeposits.filter((d) => d.id !== prevDepId);
+          }
+          if (nextDepId && cashAmt > 0) {
+            nextDeposits.push({
+              id: nextDepId,
+              date: entry.date,
+              memberId: entry.memberId,
+              amount: cashAmt,
+              note: depNote,
+              source: 'bazaar' as const,
+              createdAt: nowIso,
+            });
+          }
+        }
+
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            expenseHeads: innerGas.nextHeads,
+            bazaarEntries: prev.activeMonth.bazaarEntries.map((b) =>
+              b.id === entry.id
+                ? {
+                    ...b,
+                    date: entry.date,
+                    memberId: entry.memberId,
+                    category: entry.category,
+                    description: cleanDesc,
+                    amount: totalAmt,
+                    advanceAmount: advAmt,
+                    cashAmount: cashAmt,
+                    linkedDepositId: nextDepId,
+                    receiptImage: entry.receiptImage,
+                  }
+                : b
+            ),
+            deposits: nextDeposits,
+          },
+        };
+      });
+
+      runCloudWrite(
+        (async () => {
+          await updateBazaarInCloud({
+            ownerId: ownerIdRef.current,
+            submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+            monthKey: state.activeMonth.monthKey,
+            bazaarId: entry.id,
+            date: entry.date,
+            memberId: entry.memberId,
+            category: entry.category,
+            description: cleanDesc,
+            amount: totalAmt,
+            advanceAmount: advAmt,
+            cashAmount: cashAmt,
+            prevLinkedDepositId: prevDepId,
+            nextLinkedDepositId: nextDepId,
+            nextLinkedDepositAmount: cashAmt > 0 ? cashAmt : undefined,
+            nextLinkedDepositNote: depNote,
+            receiptImage: entry.receiptImage,
+          });
+          if (gasSync.changedHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: state.activeMonth.monthKey,
+              head: gasSync.changedHead,
+              order: gasSync.order,
+            });
+          }
+        })()
+      );
+
+      showToast(
+        isSplit
+          ? `✅ আপডেট হয়েছে — এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)}!`
+          : '✅ এন্ট্রি সফলভাবে আপডেট হয়েছে!',
+        'success'
+      );
+    },
+    [
+      guardManagerAction,
+      state.activeMonth.bazaarEntries,
+      state.activeMonth.deposits,
+      state.activeMonth.expenseHeads,
+      state.activeMonth.monthKey,
+      authUser?.uid,
+      applyGasExpenseDelta,
+      runCloudWrite,
+      showToast,
+    ]
+  );
+
+  const handleSaveBazaarRoster = useCallback(
+    (nextRoster: BazaarRosterConfig) => {
+      if (!guardManagerAction()) return;
+      const nextSettings: AppSettings = {
+        ...state.settings,
+        bazaarRoster: nextRoster,
+      };
       setState((prev) => ({
         ...prev,
-        activeMonth: {
-          ...prev.activeMonth,
-          bazaarEntries: prev.activeMonth.bazaarEntries.filter((b) => b.id !== id),
-          deposits: target?.linkedDepositId
-            ? prev.activeMonth.deposits.filter((d) => d.id !== target.linkedDepositId)
-            : prev.activeMonth.deposits,
+        settings: {
+          ...prev.settings,
+          bazaarRoster: nextRoster,
         },
       }));
-      runCloudWrite(deleteBazaarFromCloud(id, target?.linkedDepositId));
-      showToast('বাজার এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
+      runCloudWrite(
+        saveWorkspaceSettingsToCloud({
+          ownerId: ownerIdRef.current,
+          activeMonthKey: state.activeMonth.monthKey,
+          settings: nextSettings,
+        })
+      );
     },
-    [state.activeMonth.bazaarEntries, showToast, runCloudWrite]
+    [guardManagerAction, state.settings, state.activeMonth.monthKey, runCloudWrite]
+  );
+
+  const handleDeleteBazaar = useCallback(
+    (id: string) => {
+      if (!guardManagerAction()) return;
+      const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
+      const isGas = target?.category === 'gas';
+      const gasSync =
+        isGas && target
+          ? applyGasExpenseDelta(state.activeMonth.expenseHeads, -target.amount)
+          : { nextHeads: state.activeMonth.expenseHeads, changedHead: null, order: 0 };
+
+      setState((prev) => {
+        const innerGas =
+          isGas && target
+            ? applyGasExpenseDelta(prev.activeMonth.expenseHeads, -target.amount)
+            : { nextHeads: prev.activeMonth.expenseHeads };
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            expenseHeads: innerGas.nextHeads,
+            bazaarEntries: prev.activeMonth.bazaarEntries.filter((b) => b.id !== id),
+            deposits: target?.linkedDepositId
+              ? prev.activeMonth.deposits.filter((d) => d.id !== target.linkedDepositId)
+              : prev.activeMonth.deposits,
+          },
+        };
+      });
+
+      runCloudWrite(
+        (async () => {
+          await deleteBazaarFromCloud(id, target?.linkedDepositId);
+          if (gasSync.changedHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: state.activeMonth.monthKey,
+              head: gasSync.changedHead,
+              order: gasSync.order,
+            });
+          }
+        })()
+      );
+      showToast(
+        isGas
+          ? '🔥 গ্যাস সিলিন্ডার এন্ট্রি মুছে ফেলা ও মাসিক হিসাব সমন্বয় করা হয়েছে।'
+          : 'বাজার এন্ট্রি মুছে ফেলা হয়েছে।',
+        'info'
+      );
+    },
+    [
+      guardManagerAction,
+      state.activeMonth.bazaarEntries,
+      state.activeMonth.expenseHeads,
+      state.activeMonth.monthKey,
+      applyGasExpenseDelta,
+      showToast,
+      runCloudWrite,
+    ]
   );
 
   const syncExpenseHeadOrder = useCallback(
@@ -988,8 +1448,49 @@ export default function App() {
     [state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
+  const handleUpdateDeposit = useCallback(
+    (entry: { id: string; date: string; memberId: string; amount: number; note?: string }) => {
+      if (!guardManagerAction()) return;
+      const existing = state.activeMonth.deposits.find((d) => d.id === entry.id);
+      if (!existing) return;
+
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          deposits: prev.activeMonth.deposits.map((d) =>
+            d.id === entry.id
+              ? {
+                  ...d,
+                  date: entry.date,
+                  memberId: entry.memberId,
+                  amount: entry.amount,
+                  note: entry.note,
+                }
+              : d
+          ),
+        },
+      }));
+
+      runCloudWrite(
+        updateDepositInCloud({
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          depositId: entry.id,
+          date: entry.date,
+          memberId: entry.memberId,
+          amount: entry.amount,
+          note: entry.note,
+          source: existing.source,
+        })
+      );
+      showToast('✅ জমা এন্ট্রি আপডেট হয়েছে!', 'success');
+    },
+    [guardManagerAction, state.activeMonth.deposits, authUser?.uid, runCloudWrite, showToast]
+  );
+
   const handleDeleteDeposit = useCallback(
     (id: string) => {
+      if (!guardManagerAction()) return;
       setState((prev) => ({
         ...prev,
         activeMonth: {
@@ -1000,7 +1501,243 @@ export default function App() {
       runCloudWrite(deleteDepositFromCloud(id));
       showToast('জমা এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
     },
-    [showToast, runCloudWrite]
+    [guardManagerAction, showToast, runCloudWrite]
+  );
+
+  // Copy Yesterday's Meals (for all active members skipping existing entries & active leaves)
+  const handleCopyYesterdayMeals = useCallback(
+    (targetDate: string) => {
+      const yesterday = shiftDateString(targetDate, -1);
+      const yDay = state.activeMonth.mealsByDate[yesterday] || {};
+      const tDay = state.activeMonth.mealsByDate[targetDate] || {};
+      const nowIso = new Date().toISOString();
+      const toCopy: Array<{
+        memberId: string;
+        morning: number | null;
+        noon: number | null;
+        night: number | null;
+        isLate: boolean;
+      }> = [];
+      let skippedLeaves = 0;
+
+      for (const m of state.members) {
+        if (!m.enabled) continue;
+        const existingTarget = tDay[m.id];
+        if (
+          existingTarget &&
+          ((existingTarget.morning !== null && existingTarget.morning > 0) ||
+            (existingTarget.noon !== null && existingTarget.noon > 0) ||
+            (existingTarget.night !== null && existingTarget.night > 0))
+        ) {
+          continue;
+        }
+        const yEntry = yDay[m.id];
+        if (!yEntry) continue;
+        const mVal = yEntry.morning !== null && yEntry.morning > 0 ? yEntry.morning : null;
+        const nVal = yEntry.noon !== null && yEntry.noon > 0 ? yEntry.noon : null;
+        const niVal = yEntry.night !== null && yEntry.night > 0 ? yEntry.night : null;
+        if (mVal === null && nVal === null && niVal === null) continue;
+
+        if (getActiveLeaveForMember(state.mealLeaves, m.id, targetDate)) {
+          skippedLeaves += 1;
+          continue;
+        }
+        toCopy.push({ memberId: m.id, morning: mVal, noon: nVal, night: niVal, isLate: false });
+      }
+
+      if (toCopy.length === 0) {
+        showToast(
+          skippedLeaves > 0
+            ? `কপি করার মতো নতুন মিল নেই (${toBnDigits(skippedLeaves)} জন ছুটিতে আছেন)।`
+            : 'কপি করার মতো নতুন কোনো মিল পাওয়া যায়নি।',
+          'info'
+        );
+        return;
+      }
+
+      setState((prev) => {
+        const nextDay = { ...(prev.activeMonth.mealsByDate[targetDate] || {}) };
+        for (const item of toCopy) {
+          nextDay[item.memberId] = {
+            memberId: item.memberId,
+            morning: item.morning,
+            noon: item.noon,
+            night: item.night,
+            updatedAt: nowIso,
+            isLate: false,
+          };
+        }
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            mealsByDate: {
+              ...prev.activeMonth.mealsByDate,
+              [targetDate]: nextDay,
+            },
+          },
+        };
+      });
+
+      runCloudWrite(
+        copyMealsBatchToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          monthKey: state.activeMonth.monthKey,
+          targetDate,
+          entries: toCopy,
+        })
+      );
+
+      showToast(
+        `✅ ${toBnDigits(toCopy.length)} জন সদস্যের গতকালের মিল কপি হয়েছে${
+          skippedLeaves > 0 ? ` (${toBnDigits(skippedLeaves)} জন ছুটি বাদে)` : ''
+        }!`,
+        'success'
+      );
+    },
+    [
+      state.activeMonth.mealsByDate,
+      state.activeMonth.monthKey,
+      state.members,
+      state.mealLeaves,
+      authUser?.uid,
+      runCloudWrite,
+      showToast,
+    ]
+  );
+
+  // Meal-Off / Leave Mode Handlers
+  const handleAddMealLeave = useCallback(
+    (payload: { memberId: string; startDate: string; endDate: string; reason?: string }) => {
+      const leave: MealLeave = {
+        id: `leave_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        memberId: payload.memberId,
+        startDate: payload.startDate,
+        endDate: payload.endDate,
+        reason: payload.reason,
+        createdAt: new Date().toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        mealLeaves: [leave, ...(prev.mealLeaves || [])],
+      }));
+      runCloudWrite(
+        addMealLeaveToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          leave,
+        })
+      );
+      showToast('🏖️ ছুটি / মিল অফ সংরক্ষিত হয়েছে!', 'success');
+    },
+    [authUser?.uid, runCloudWrite, showToast]
+  );
+
+  const handleDeleteMealLeave = useCallback(
+    (leaveId: string) => {
+      if (!guardManagerAction()) return;
+      setState((prev) => ({
+        ...prev,
+        mealLeaves: (prev.mealLeaves || []).filter((l) => l.id !== leaveId),
+      }));
+      runCloudWrite(deleteMealLeaveFromCloud(leaveId));
+      showToast('ছুটি তালিকা থেকে মুছে ফেলা হয়েছে।', 'info');
+    },
+    [guardManagerAction, runCloudWrite, showToast]
+  );
+
+  // Allows borders to cancel/remove their own meal-off schedule from the Border Portal
+  const handleBorderDeleteMealLeave = useCallback(
+    (leaveId: string) => {
+      setState((prev) => ({
+        ...prev,
+        mealLeaves: (prev.mealLeaves || []).filter((l) => l.id !== leaveId),
+      }));
+      runCloudWrite(deleteMealLeaveFromCloud(leaveId));
+      showToast('মিল অফ (ছুটি) বাতিল করা হয়েছে।', 'info');
+    },
+    [runCloudWrite, showToast]
+  );
+
+  // Month Meta: Opening Balance (Carry-Forward) & Monthly Settled Status
+  const handleUpdateOpeningBalance = useCallback(
+    (memberId: string, amount: number) => {
+      if (!guardManagerAction()) return;
+      const nextOpening: Record<string, number> = {
+        ...(state.activeMonth.openingBalances || {}),
+      };
+      if (Math.abs(amount) < 0.01) {
+        delete nextOpening[memberId];
+      } else {
+        nextOpening[memberId] = Math.round(amount * 100) / 100;
+      }
+      const currentSettled = state.activeMonth.settledMemberIds || [];
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          openingBalances: nextOpening,
+        },
+      }));
+      runCloudWrite(
+        saveMonthMetaToCloud({
+          ownerId: ownerIdRef.current,
+          monthKey: state.activeMonth.monthKey,
+          openingBalances: nextOpening,
+          settledMemberIds: currentSettled,
+        })
+      );
+      showToast('✅ পূর্বের জের আপডেট হয়েছে!', 'success');
+    },
+    [
+      guardManagerAction,
+      state.activeMonth.openingBalances,
+      state.activeMonth.settledMemberIds,
+      state.activeMonth.monthKey,
+      runCloudWrite,
+      showToast,
+    ]
+  );
+
+  const handleToggleMemberSettled = useCallback(
+    (memberId: string) => {
+      if (!guardManagerAction()) return;
+      const prevSettled = state.activeMonth.settledMemberIds || [];
+      const isNowSettled = !prevSettled.includes(memberId);
+      const nextSettled = isNowSettled
+        ? [...prevSettled, memberId]
+        : prevSettled.filter((id) => id !== memberId);
+      const currentOpening = state.activeMonth.openingBalances || {};
+
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          settledMemberIds: nextSettled,
+        },
+      }));
+      runCloudWrite(
+        saveMonthMetaToCloud({
+          ownerId: ownerIdRef.current,
+          monthKey: state.activeMonth.monthKey,
+          openingBalances: currentOpening,
+          settledMemberIds: nextSettled,
+        })
+      );
+      showToast(
+        isNowSettled ? '✅ পরিশোধিত হিসেবে চিহ্নিত করা হয়েছে!' : 'বাকি হিসেবে পরিবর্তন করা হয়েছে।',
+        isNowSettled ? 'success' : 'info'
+      );
+    },
+    [
+      guardManagerAction,
+      state.activeMonth.settledMemberIds,
+      state.activeMonth.openingBalances,
+      state.activeMonth.monthKey,
+      runCloudWrite,
+      showToast,
+    ]
   );
 
   // Recurring Monthly Default Expense Head Templates (Settings Control)
@@ -1207,6 +1944,7 @@ export default function App() {
   // Settings & Member Management Handlers
   const handleUpdateSettings = useCallback(
     (next: AppSettings) => {
+      if (!guardManagerAction()) return;
       setState((prev) => ({ ...prev, settings: next }));
       runCloudWrite(
         saveWorkspaceSettingsToCloud({
@@ -1217,7 +1955,7 @@ export default function App() {
       );
       showToast('✅ সেটিংস সফলভাবে সংরক্ষিত হয়েছে!', 'success');
     },
-    [state.activeMonth.monthKey, showToast, runCloudWrite]
+    [guardManagerAction, state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleAddMember = useCallback(
@@ -1311,10 +2049,12 @@ export default function App() {
   );
 
   const handleResetAndArchiveMonth = useCallback(
-    (nextMonthKey: string) => {
+    (nextMonthKey: string, carryForwardBalances?: Record<string, number>) => {
+      if (!guardManagerAction()) return;
       const oldMonthKey = state.activeMonth.monthKey;
       const isSameMonthReset = oldMonthKey === nextMonthKey;
       const nextExpenseHeads = createExpenseHeadsFromTemplates(state.expenseTemplates);
+      const nextOpening = !isSameMonthReset && carryForwardBalances ? carryForwardBalances : {};
 
       const archiveId =
         isSameMonthReset || Boolean(state.archives[oldMonthKey])
@@ -1332,6 +2072,8 @@ export default function App() {
         const freshMonth = {
           ...createEmptyMonthData(nextMonthKey, prev.expenseTemplates),
           expenseHeads: nextExpenseHeads,
+          openingBalances: nextOpening,
+          settledMemberIds: [],
         };
 
         return {
@@ -1347,13 +2089,14 @@ export default function App() {
       runCloudWrite(
         archiveAndResetMonthInCloud({
           ownerId: ownerIdRef.current,
-          archivedByUid: DEFAULT_ACTOR_ID,
+          archivedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
           oldMonthKey,
           nextMonthKey,
           archiveId,
           archiveSnapshot: archiveEntry,
           settings: state.settings,
           expenseTemplates: state.expenseTemplates,
+          nextOpeningBalances: nextOpening,
         })
       );
 
@@ -1365,23 +2108,93 @@ export default function App() {
         setSelectedDate(`${nextMonthKey}-01`);
       }
 
+      const carryCount = Object.keys(nextOpening).length;
       showToast(
         isSameMonthReset
           ? `🔄 ${formatBengaliMonth(nextMonthKey)} এর ব্যাকআপ আর্কাইভ ভল্টে সংরক্ষণ করে রিসেট করা হয়েছে!`
-          : `🔄 ${formatBengaliMonth(oldMonthKey)} আর্কাইভ ভল্টে ব্যাকআপ হয়েছে এবং ${formatBengaliMonth(
+          : `🔄 ${formatBengaliMonth(oldMonthKey)} আর্কাইভ হয়েছে এবং ${formatBengaliMonth(
               nextMonthKey
-            )} শুরু হয়েছে!`,
+            )} শুরু হয়েছে${carryCount > 0 ? ` (${toBnDigits(carryCount)} জনের জের যুক্ত)` : ''}!`,
         'success'
       );
     },
     [
+      guardManagerAction,
       state.activeMonth,
       state.archives,
       state.members,
       state.expenseTemplates,
       state.settings,
+      authUser?.uid,
       showToast,
       runCloudWrite,
+    ]
+  );
+
+  const handleRestoreArchive = useCallback(
+    (archiveKey: string, autoBackupCurrent: boolean) => {
+      if (!guardManagerAction()) return;
+      const targetArchive = state.archives[archiveKey];
+      if (!targetArchive) return;
+
+      let autoBackup: { archiveId: string; snapshot: MonthlyArchive } | undefined;
+      if (autoBackupCurrent) {
+        const curMk = state.activeMonth.monthKey;
+        const backupId = `${curMk}__backup_${Date.now()}`;
+        autoBackup = {
+          archiveId: backupId,
+          snapshot: {
+            ...state.activeMonth,
+            archivedAt: new Date().toISOString(),
+            backupType: 'manual_backup',
+            membersSnapshot: state.members.map((m) => ({ ...m })),
+          },
+        };
+      }
+
+      const restoredMonth = {
+        monthKey: targetArchive.monthKey,
+        mealsByDate: targetArchive.mealsByDate || {},
+        updateLogsByDate: targetArchive.updateLogsByDate || {},
+        bazaarEntries: targetArchive.bazaarEntries || [],
+        expenseHeads: targetArchive.expenseHeads || [],
+        deposits: targetArchive.deposits || [],
+        openingBalances: targetArchive.openingBalances || {},
+        settledMemberIds: targetArchive.settledMemberIds || [],
+      };
+
+      setState((prev) => ({
+        ...prev,
+        archives: autoBackup
+          ? { ...prev.archives, [autoBackup.archiveId]: autoBackup.snapshot }
+          : prev.archives,
+        activeMonth: restoredMonth,
+      }));
+
+      runCloudWrite(
+        restoreArchiveToActiveMonthInCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          archive: targetArchive,
+          settings: state.settings,
+          autoBackupBeforeRestore: autoBackup,
+        })
+      );
+
+      showToast(
+        `♻️ ${formatBengaliMonth(targetArchive.monthKey)} এর ব্যাকআপ সফলভাবে রিস্টোর হয়েছে!`,
+        'success'
+      );
+    },
+    [
+      guardManagerAction,
+      state.archives,
+      state.activeMonth,
+      state.members,
+      state.settings,
+      authUser?.uid,
+      runCloudWrite,
+      showToast,
     ]
   );
 
@@ -1445,6 +2258,7 @@ export default function App() {
 
   const handleDeleteArchive = useCallback(
     (archiveKey: string) => {
+      if (!guardManagerAction()) return;
       const targetMonthKey = state.archives[archiveKey]?.monthKey || archiveKey.slice(0, 7);
       setState((prev) => {
         const nextArchives = { ...prev.archives };
@@ -1460,11 +2274,12 @@ export default function App() {
         'info'
       );
     },
-    [state.archives, showToast, runCloudWrite]
+    [guardManagerAction, state.archives, showToast, runCloudWrite]
   );
 
   const handleDeleteDayMeals = useCallback(
     (dateStr: string) => {
+      if (!guardManagerAction()) return;
       if (!dateStr) return;
       const monthKey = state.activeMonth.monthKey;
       setState((prev) => {
@@ -1484,7 +2299,7 @@ export default function App() {
       runCloudWrite(deleteDayMealsFromCloud({ monthKey, date: dateStr }));
       showToast(`🗑️ ${formatBengaliDate(dateStr)} তারিখের রো ডিলিট করা হয়েছে।`, 'info');
     },
-    [state.activeMonth.monthKey, showToast, runCloudWrite]
+    [guardManagerAction, state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleEditCellMeals = useCallback(
@@ -1615,13 +2430,20 @@ export default function App() {
           mealsByDate={state.activeMonth.mealsByDate}
           updateLogsByDate={state.activeMonth.updateLogsByDate}
           bazaarEntries={state.activeMonth.bazaarEntries}
+          deposits={state.activeMonth.deposits}
+          mealLeaves={state.mealLeaves}
+          advanceCashAvailable={activeAdvanceCashAvailable}
           settings={state.settings}
           isPreviewFromManager={!isBorderUrlMode && isBorderPreview}
           onExitPreview={() => setIsBorderPreview(false)}
           onToast={showToast}
           onSaveMealAndDeposit={handleSaveMealAndDeposit}
           onAddBazaar={handleAddBazaar}
+          onAddMealLeave={handleAddMealLeave}
+          onDeleteMealLeave={handleBorderDeleteMealLeave}
         />
+
+        <OfflineIndicator />
 
         {toast && (
           <div
@@ -1682,21 +2504,44 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Contextual Action */}
-          <button
-            type="button"
-            onClick={() => setNotifOpen(true)}
-            className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition"
-          >
-            <Bell className="w-4 h-4" />
-            <span>
-              নোটিফিকেশন{unreadCount > 0 ? ` (${toBnDigits(unreadCount)})` : ''}
-            </span>
-          </button>
+          {/* Zone 3: PWA Install + Manager Lock Pill + Notifications */}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact onToast={showToast} />
+            {isManagerLocked ? (
+              <button
+                type="button"
+                onClick={() => setShowManagerLoginModal(true)}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>আনলক</span>
+              </button>
+            ) : isAuthenticatedAdmin ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                title={`ম্যানেজার: ${authUser?.email || ''}`}
+                className="min-h-[40px] px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>অ্যাডমিন</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setNotifOpen(true)}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition"
+            >
+              <Bell className="w-4 h-4" />
+              <span>
+                নোটিফিকেশন{unreadCount > 0 ? ` (${toBnDigits(unreadCount)})` : ''}
+              </span>
+            </button>
+          </div>
         </div>
 
         {/* Mobile Compact Top App Bar (52px height) */}
-        <div className="flex md:hidden h-[52px] px-4 items-center justify-between gap-3">
+        <div className="flex md:hidden h-[52px] px-4 items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('entry')}
@@ -1704,24 +2549,52 @@ export default function App() {
           >
             {state.settings.messName}
           </button>
-          <button
-            type="button"
-            onClick={() => setNotifOpen(true)}
-            aria-label="নোটিফিকেশন"
-            className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
-          >
-            <Bell className="w-4 h-4" />
-            {unreadCount > 0 && (
-              <span className="font-mono-num text-rose-600 font-bold">
-                {toBnDigits(unreadCount)}
-              </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PWAInstallButton compact onToast={showToast} />
+            {isManagerLocked && (
+              <button
+                type="button"
+                onClick={() => setShowManagerLoginModal(true)}
+                aria-label="ম্যানেজার আনলক"
+                className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 inline-flex items-center justify-center"
+              >
+                <Lock className="w-4 h-4" />
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={() => setNotifOpen(true)}
+              aria-label="নোটিফিকেশন"
+              className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadCount > 0 && (
+                <span className="font-mono-num text-rose-600 font-bold">
+                  {toBnDigits(unreadCount)}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content Area */}
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12">
+        {isManagerLocked && (
+          <div className="no-print mb-4 px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              ম্যানেজার সিকিউরিটি লক চালু আছে — এডিট, ডিলিট ও রিসেটের জন্য Google সাইন ইন করুন।
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowManagerLoginModal(true)}
+              className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold whitespace-nowrap transition"
+            >
+              Google দিয়ে আনলক
+            </button>
+          </div>
+        )}
         {/* In-App Alarm / Reminder Alert Banner (only shown when reminder triggers or tested) */}
         {alarmBanner && (
           <div className="no-print mb-5 bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1768,9 +2641,15 @@ export default function App() {
             mealsByDate={state.activeMonth.mealsByDate}
             updateLogsByDate={state.activeMonth.updateLogsByDate}
             deposits={state.activeMonth.deposits}
+            mealLeaves={state.mealLeaves}
             settings={state.settings}
             scrollToReportToken={scrollToReportToken}
+            isManagerLocked={isManagerLocked}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
             onSaveMealAndDeposit={handleSaveMealAndDeposit}
+            onCopyYesterdayMeals={handleCopyYesterdayMeals}
+            onAddMealLeave={handleAddMealLeave}
+            onDeleteMealLeave={handleDeleteMealLeave}
             onToast={showToast}
           />
         )}
@@ -1779,11 +2658,19 @@ export default function App() {
           <BazaarExpensesTab
             members={state.members}
             activeMonth={state.activeMonth}
+            mealLeaves={state.mealLeaves}
             settings={state.settings}
+            isManagerLocked={isManagerLocked}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
             onAddBazaar={handleAddBazaar}
+            onUpdateBazaar={handleUpdateBazaar}
             onDeleteBazaar={handleDeleteBazaar}
             onAddDeposit={handleAddDeposit}
+            onUpdateDeposit={handleUpdateDeposit}
             onDeleteDeposit={handleDeleteDeposit}
+            onSaveBazaarRoster={handleSaveBazaarRoster}
+            onAddMealLeave={handleAddMealLeave}
+            onDeleteMealLeave={handleDeleteMealLeave}
             onToast={showToast}
           />
         )}
@@ -1794,17 +2681,43 @@ export default function App() {
             archives={state.archives}
             members={state.members}
             settings={state.settings}
-            onUpdateExpenseHeadAmount={handleUpdateExpenseHeadAmount}
-            onAddExpenseHead={handleAddExpenseHead}
-            onDeleteExpenseHead={handleDeleteExpenseHead}
-            onToggleExpenseMember={handleToggleExpenseMember}
-            onToggleExpenseSplitMode={handleToggleExpenseSplitMode}
-            onSetExpenseCustomAmount={handleSetExpenseCustomAmount}
+            onUpdateExpenseHeadAmount={(headId, amount) => {
+              if (!guardManagerAction()) return;
+              handleUpdateExpenseHeadAmount(headId, amount);
+            }}
+            onAddExpenseHead={(name, amount, splitMode) => {
+              if (!guardManagerAction()) return;
+              handleAddExpenseHead(name, amount, splitMode);
+            }}
+            onDeleteExpenseHead={(headId) => {
+              if (!guardManagerAction()) return;
+              handleDeleteExpenseHead(headId);
+            }}
+            onToggleExpenseMember={(headId, memberId, currentlyParticipating) => {
+              if (!guardManagerAction()) return;
+              handleToggleExpenseMember(headId, memberId, currentlyParticipating);
+            }}
+            onToggleExpenseSplitMode={(headId, nextMode) => {
+              if (!guardManagerAction()) return;
+              handleToggleExpenseSplitMode(headId, nextMode);
+            }}
+            onSetExpenseCustomAmount={(headId, memberId, amount) => {
+              if (!guardManagerAction()) return;
+              handleSetExpenseCustomAmount(headId, memberId, amount);
+            }}
             onDeleteDayMeals={handleDeleteDayMeals}
-            onEditCellMeals={handleEditCellMeals}
+            onEditCellMeals={(payload) => {
+              if (!guardManagerAction()) return;
+              handleEditCellMeals(payload);
+            }}
             onSaveCurrentMonthBackup={handleSaveCurrentMonthBackup}
+            onUpdateOpeningBalance={handleUpdateOpeningBalance}
+            onToggleMemberSettled={handleToggleMemberSettled}
             onResetAndArchiveMonth={handleResetAndArchiveMonth}
+            onRestoreArchive={handleRestoreArchive}
             onDeleteArchive={handleDeleteArchive}
+            isManagerLocked={isManagerLocked}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
             onToast={showToast}
           />
         )}
@@ -1816,18 +2729,56 @@ export default function App() {
             activeMonth={state.activeMonth}
             settings={state.settings}
             expenseTemplates={state.expenseTemplates}
+            userEmail={authUser?.email}
+            userPhotoUrl={authUser?.photoURL}
+            isAuthenticatedAdmin={isAuthenticatedAdmin}
+            isManagerLocked={isManagerLocked}
+            authLoading={authLoading}
+            onSignInWithGoogle={() => void handleSignInWithGoogle()}
+            onSignOut={() => void handleSignOut()}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
             onUpdateSettings={handleUpdateSettings}
-            onAddExpenseTemplate={handleAddExpenseTemplate}
-            onToggleExpenseTemplate={handleToggleExpenseTemplate}
-            onUpdateExpenseTemplate={handleUpdateExpenseTemplate}
-            onDeleteExpenseTemplate={handleDeleteExpenseTemplate}
-            onAddMember={handleAddMember}
-            onUpdateMember={handleUpdateMember}
-            onToggleMemberEnabled={handleToggleMemberEnabled}
-            onSetManager={handleSetManager}
-            onDeleteMember={handleDeleteMember}
+            onAddExpenseTemplate={(name, splitMode) => {
+              if (!guardManagerAction()) return;
+              handleAddExpenseTemplate(name, splitMode);
+            }}
+            onToggleExpenseTemplate={(id) => {
+              if (!guardManagerAction()) return;
+              handleToggleExpenseTemplate(id);
+            }}
+            onUpdateExpenseTemplate={(id, name, splitMode) => {
+              if (!guardManagerAction()) return;
+              handleUpdateExpenseTemplate(id, name, splitMode);
+            }}
+            onDeleteExpenseTemplate={(id) => {
+              if (!guardManagerAction()) return;
+              handleDeleteExpenseTemplate(id);
+            }}
+            onAddMember={(name, phone) => {
+              if (!guardManagerAction()) return;
+              handleAddMember(name, phone);
+            }}
+            onUpdateMember={(id, name, phone) => {
+              if (!guardManagerAction()) return;
+              handleUpdateMember(id, name, phone);
+            }}
+            onToggleMemberEnabled={(id) => {
+              if (!guardManagerAction()) return;
+              handleToggleMemberEnabled(id);
+            }}
+            onSetManager={(id) => {
+              if (!guardManagerAction()) return;
+              handleSetManager(id);
+            }}
+            onDeleteMember={(id) => {
+              if (!guardManagerAction()) return;
+              handleDeleteMember(id);
+            }}
             onResetAndArchiveMonth={handleResetAndArchiveMonth}
-            onImportFullState={handleImportFullState}
+            onImportFullState={(imported) => {
+              if (!guardManagerAction()) return;
+              handleImportFullState(imported);
+            }}
             onTriggerTestReminder={handleTriggerTestReminder}
             onPreviewBorderPortal={() => setIsBorderPreview(true)}
             onToast={showToast}
@@ -1895,6 +2846,76 @@ export default function App() {
           setScrollToReportToken((t) => t + 1);
         }}
       />
+
+      {/* Manager Google Login Modal (shown when Manager Lock intercepts an action) */}
+      {showManagerLoginModal && (
+        <div
+          className="no-print fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowManagerLoginModal(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">ম্যানেজার লগইন প্রয়োজন</h3>
+                  <p className="text-xs text-slate-500">সিকিউরিটি লক চালু রয়েছে</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowManagerLoginModal(false)}
+                aria-label="বন্ধ করুন"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+              এডিট, ডিলিট, মাস রিসেট, ব্যাকআপ রিস্টোর ও সেটিংস পরিবর্তনের জন্য অনুমোদিত ম্যানেজার
+              Google অ্যাকাউন্ট (
+              <strong className="font-mono-num text-slate-900">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>)
+              দিয়ে সাইন ইন করুন।
+            </p>
+            {authUser?.email && !isAuthenticatedAdmin && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                বর্তমান লগইন ({authUser.email}) অনুমোদিত ম্যানেজার ইমেইল নয়। অন্য অ্যাকাউন্ট নির্বাচন
+                করুন।
+              </div>
+            )}
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowManagerLoginModal(false)}
+                className="flex-1 min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={() => void handleSignInWithGoogle()}
+                className="flex-[1.6] min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2"
+              >
+                {authLoading ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogIn className="w-4 h-4" />
+                )}
+                Google সাইন ইন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
 
       {/* Feedback Toast */}
       {toast && (

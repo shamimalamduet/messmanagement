@@ -1,4 +1,106 @@
-import { BazaarEntry, DailyMealEntry, ExpenseHead, Member, MonthData } from '../types';
+import {
+  BazaarEntry,
+  DailyMealEntry,
+  DepositEntry,
+  ExpenseHead,
+  Member,
+  MonthData,
+} from '../types';
+
+export interface BazaarPaymentSplit {
+  advanceAmount: number;
+  cashAmount: number;
+  isSplit: boolean;
+}
+
+export interface MemberAdvanceBalanceInfo {
+  deposited: number;
+  used: number;
+  available: number;
+}
+
+/** Identifies whether a deposit record was auto-generated from a gas cylinder purchase (not pure bazaar). */
+export function isGasLinkedDeposit(
+  dep: Pick<DepositEntry, 'id' | 'source' | 'note'>,
+  gasLinkedDepositIds: Set<string>
+): boolean {
+  if (gasLinkedDepositIds.has(dep.id)) return true;
+  if (dep.source === 'bazaar' && (dep.note || '').includes('গ্যাস সিলিন্ডার')) return true;
+  return false;
+}
+
+/** Resolves exact advance vs own-pocket cash split for a bazaar/gas entry (backward-compatible). */
+export function getBazaarPaymentSplit(
+  item: Pick<BazaarEntry, 'amount' | 'advanceAmount' | 'cashAmount' | 'linkedDepositId'>,
+  depositAmountById?: Map<string, number>
+): BazaarPaymentSplit {
+  const total = Math.max(0, round2(Number(item.amount) || 0));
+  if (total <= 0) return { advanceAmount: 0, cashAmount: 0, isSplit: false };
+
+  if (
+    typeof item.advanceAmount === 'number' &&
+    !Number.isNaN(item.advanceAmount) &&
+    typeof item.cashAmount === 'number' &&
+    !Number.isNaN(item.cashAmount) &&
+    Math.abs(item.advanceAmount + item.cashAmount - total) <= 0.05
+  ) {
+    const adv = round2(Math.min(total, Math.max(0, item.advanceAmount)));
+    const cash = round2(Math.max(0, total - adv));
+    return { advanceAmount: adv, cashAmount: cash, isSplit: adv > 0 && cash > 0 };
+  }
+
+  if (item.linkedDepositId) {
+    const depAmt = depositAmountById?.get(item.linkedDepositId);
+    if (typeof depAmt === 'number' && !Number.isNaN(depAmt) && depAmt >= 0) {
+      const cash = round2(Math.min(total, depAmt));
+      const adv = round2(Math.max(0, total - cash));
+      return { advanceAmount: adv, cashAmount: cash, isSplit: adv > 0 && cash > 0 };
+    }
+    return { advanceAmount: 0, cashAmount: total, isSplit: false };
+  }
+
+  return { advanceAmount: total, cashAmount: 0, isSplit: false };
+}
+
+/** Computes per-member advance deposit deposited, used on bazaar/gas, and remaining balance. */
+export function getMemberAdvanceBalances(
+  bazaarEntries: BazaarEntry[] | undefined,
+  deposits: DepositEntry[] | undefined,
+  excludeBazaarId?: string
+): Record<string, MemberAdvanceBalanceInfo> {
+  const depositAmountById = new Map<string, number>();
+  const depositedByMember: Record<string, number> = {};
+
+  for (const dep of deposits || []) {
+    const amt = Math.max(0, Number(dep.amount) || 0);
+    depositAmountById.set(dep.id, amt);
+    if (dep.source !== 'bazaar') {
+      depositedByMember[dep.memberId] = (depositedByMember[dep.memberId] || 0) + amt;
+    }
+  }
+
+  const usedByMember: Record<string, number> = {};
+  for (const b of bazaarEntries || []) {
+    if (excludeBazaarId && b.id === excludeBazaarId) continue;
+    const split = getBazaarPaymentSplit(b, depositAmountById);
+    if (split.advanceAmount > 0) {
+      usedByMember[b.memberId] = (usedByMember[b.memberId] || 0) + split.advanceAmount;
+    }
+  }
+
+  const result: Record<string, MemberAdvanceBalanceInfo> = {};
+  const allIds = new Set([...Object.keys(depositedByMember), ...Object.keys(usedByMember)]);
+  for (const id of allIds) {
+    const deposited = round2(depositedByMember[id] || 0);
+    const used = round2(usedByMember[id] || 0);
+    result[id] = {
+      deposited,
+      used,
+      available: round2(deposited - used),
+    };
+  }
+  return result;
+}
 
 export interface DailyReportRow {
   member: Member;
@@ -109,16 +211,22 @@ export interface MemberMonthlyFinancialRow {
   fixedCostBreakdown: Record<string, number>; // expenseHeadId -> amount
   totalFixedCost: number;
   totalPayable: number; // mealCost + totalFixedCost
-  /** Total bazaar entries recorded under this member */
+  /** Total bazaar entries recorded under this member (excluding gas cylinder) */
   totalBazaarSpent: number;
-  /** Bazaar spend credited to this member's account (paid out of pocket) */
+  /** Pure bazaar spend credited to this member's account (paid out of pocket, excluding gas) */
   totalBazaarCredit: number;
-  /** Cash / advance deposits (manual + home_entry, excluding bazaar deposits) */
+  /** Gas cylinder spend credited to this member's account (paid out of pocket) */
+  totalGasCredit: number;
+  /** Cash / advance deposits (manual + home_entry, excluding bazaar/gas deposits) */
   totalAdvanceDeposit: number;
   totalDeposit: number;
-  /** Effective credit for settlement = totalBazaarCredit + totalAdvanceDeposit */
+  /** Carry-forward balance from previous month (+ = পাবে, - = দিবে) */
+  openingBalance: number;
+  /** Whether this member's monthly settlement is marked paid/settled */
+  isSettled: boolean;
+  /** Effective credit for this month = totalBazaarCredit + totalGasCredit + totalAdvanceDeposit */
   totalCredit: number;
-  balance: number; // totalCredit - totalPayable (+ means টাকা পাবে, - means টাকা দিবে)
+  balance: number; // totalCredit + openingBalance - totalPayable (+ means টাকা পাবে, - means টাকা দিবে)
 }
 
 export interface MonthlyCalculationResult {
@@ -131,13 +239,29 @@ export interface MonthlyCalculationResult {
   grandMeals: number;
   mealEatersCount: number;
   totalBazaarCost: number;
+  /** Bazaar paid directly from mess fund (not credited as shopper's deposit) */
+  messFundBazaarCost: number;
+  /** Bazaar paid out of shopper's own pocket (credited to deposit) */
+  pocketBazaarCost: number;
+  /** Gas cylinder purchases recorded via Bazaar tab (routed to fixed expense head) */
+  totalGasEntryCost: number;
+  /** Gas cylinder purchases paid out of pocket (credited to shopper's deposit) */
+  pocketGasCost: number;
+  /** Gas cylinder purchases paid from mess advance cash fund */
+  messFundGasCost: number;
   mealRate: number;
   totalFixedExpenses: number;
   grandTotalCost: number;
   grandTotalBazaarCredit: number;
+  grandTotalGasCredit: number;
   grandTotalAdvanceDeposit: number;
   grandTotalDeposits: number;
   grandTotalCredit: number;
+  grandOpeningBalance: number;
+  /** Cash in manager's hand after advance-funded bazaar & gas (before other fixed bills) */
+  cashInHandBeforeFixed: number;
+  /** Cash in manager's hand after paying all fixed bills (excluding pocket-paid gas) */
+  cashInHandAfterFixed: number;
   messNetBalance: number;
   loggedDaysCount: number;
 }
@@ -170,40 +294,90 @@ export function calculateMonthlySummary(
     if (dayHasData) loggedDates.add(dateStr);
   }
 
-  // 2. Aggregate deposits split cleanly into Bazaar Credit vs Cash Advance
+  const pureBazaarEntries = (monthData.bazaarEntries || []).filter(
+    (item) => item.category !== 'gas'
+  );
+  const gasBazaarEntries = (monthData.bazaarEntries || []).filter(
+    (item) => item.category === 'gas'
+  );
+  const gasLinkedDepositIds = new Set(
+    gasBazaarEntries.map((g) => g.linkedDepositId).filter((id): id is string => Boolean(id))
+  );
+
+  // 2. Aggregate deposits split cleanly into Pure Bazaar Credit, Gas Credit, and Cash Advance
   const depositAgg: Record<string, number> = {};
   const bazaarCreditAgg: Record<string, number> = {};
+  const gasCreditAgg: Record<string, number> = {};
   const advanceDepositAgg: Record<string, number> = {};
 
   for (const dep of monthData.deposits || []) {
     const amt = Number(dep.amount) || 0;
     depositAgg[dep.memberId] = (depositAgg[dep.memberId] || 0) + amt;
     if (dep.source === 'bazaar') {
-      bazaarCreditAgg[dep.memberId] = (bazaarCreditAgg[dep.memberId] || 0) + amt;
+      if (isGasLinkedDeposit(dep, gasLinkedDepositIds)) {
+        gasCreditAgg[dep.memberId] = (gasCreditAgg[dep.memberId] || 0) + amt;
+      } else {
+        bazaarCreditAgg[dep.memberId] = (bazaarCreditAgg[dep.memberId] || 0) + amt;
+      }
     } else {
       advanceDepositAgg[dep.memberId] = (advanceDepositAgg[dep.memberId] || 0) + amt;
     }
   }
 
   const bazaarAgg: Record<string, number> = {};
-  for (const b of monthData.bazaarEntries || []) {
+  for (const b of pureBazaarEntries) {
     const amt = Number(b.amount) || 0;
     bazaarAgg[b.memberId] = (bazaarAgg[b.memberId] || 0) + amt;
   }
 
-  // 3. Total Bazaar Cost -> Meal Rate
-  const totalBazaarCost = round2(
-    (monthData.bazaarEntries || []).reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
-  );
+  const depositAmountById = new Map<string, number>();
+  for (const dep of monthData.deposits || []) {
+    depositAmountById.set(dep.id, Math.max(0, Number(dep.amount) || 0));
+  }
 
-  // Visible members: all enabled + any disabled who had meals, bazaar, or deposits this month
+  // 3. Total Bazaar Cost (excluding gas cylinder fixed-bill entries) -> Meal Rate & Mess-Fund vs Pocket split
+  const totalBazaarCost = round2(
+    pureBazaarEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+  );
+  const messFundBazaarCost = round2(
+    pureBazaarEntries.reduce(
+      (sum, item) => sum + getBazaarPaymentSplit(item, depositAmountById).advanceAmount,
+      0
+    )
+  );
+  const pocketBazaarCost = round2(
+    pureBazaarEntries.reduce(
+      (sum, item) => sum + getBazaarPaymentSplit(item, depositAmountById).cashAmount,
+      0
+    )
+  );
+  const totalGasEntryCost = round2(
+    gasBazaarEntries.reduce((sum, item) => sum + (Number(item.amount) || 0), 0)
+  );
+  const pocketGasCost = round2(
+    gasBazaarEntries.reduce(
+      (sum, item) => sum + getBazaarPaymentSplit(item, depositAmountById).cashAmount,
+      0
+    )
+  );
+  const messFundGasCost = round2(
+    gasBazaarEntries.reduce(
+      (sum, item) => sum + getBazaarPaymentSplit(item, depositAmountById).advanceAmount,
+      0
+    )
+  );
+  const openingMap = monthData.openingBalances || {};
+  const settledSet = new Set(monthData.settledMemberIds || []);
+
+  // Visible members: all enabled + any disabled who had meals, bazaar, deposits, or opening balance
   const visibleMembers = sortedMembers.filter((m) => {
     if (m.enabled) return true;
     const agg = mealAgg[m.id];
     const hasMeals = agg && agg.morning + agg.noon + agg.night > 0;
     const hasDeposit = (depositAgg[m.id] || 0) > 0;
     const hasBazaar = (bazaarAgg[m.id] || 0) > 0;
-    return hasMeals || hasDeposit || hasBazaar;
+    const hasOpening = Math.abs(Number(openingMap[m.id]) || 0) > 0.001;
+    return hasMeals || hasDeposit || hasBazaar || hasOpening;
   });
 
   // Total meals per member map
@@ -317,10 +491,13 @@ export function calculateMonthlySummary(
     const totalPayable = round2(mealCost + totalFixedCost);
     const totalBazaarSpent = round2(bazaarAgg[member.id] || 0);
     const totalBazaarCredit = round2(bazaarCreditAgg[member.id] || 0);
+    const totalGasCredit = round2(gasCreditAgg[member.id] || 0);
     const totalAdvanceDeposit = round2(advanceDepositAgg[member.id] || 0);
     const totalDeposit = round2(depositAgg[member.id] || 0);
-    const totalCredit = round2(totalBazaarCredit + totalAdvanceDeposit);
-    const balance = round2(totalCredit - totalPayable);
+    const openingBalance = round2(Number(openingMap[member.id]) || 0);
+    const isSettled = settledSet.has(member.id);
+    const totalCredit = round2(totalBazaarCredit + totalGasCredit + totalAdvanceDeposit);
+    const balance = round2(totalCredit + openingBalance - totalPayable);
 
     return {
       member,
@@ -334,19 +511,32 @@ export function calculateMonthlySummary(
       totalPayable,
       totalBazaarSpent,
       totalBazaarCredit,
+      totalGasCredit,
       totalAdvanceDeposit,
       totalDeposit,
+      openingBalance,
+      isSettled,
       totalCredit,
       balance,
     };
   });
 
   const grandTotalBazaarCredit = round2(rows.reduce((s, r) => s + r.totalBazaarCredit, 0));
+  const grandTotalGasCredit = round2(rows.reduce((s, r) => s + r.totalGasCredit, 0));
   const grandTotalAdvanceDeposit = round2(rows.reduce((s, r) => s + r.totalAdvanceDeposit, 0));
   const grandTotalDeposits = round2(rows.reduce((s, r) => s + r.totalDeposit, 0));
   const grandTotalCredit = round2(rows.reduce((s, r) => s + r.totalCredit, 0));
+  const grandOpeningBalance = round2(rows.reduce((s, r) => s + r.openingBalance, 0));
   const grandTotalCost = round2(totalBazaarCost + totalFixedExpenses);
-  const messNetBalance = round2(grandTotalCredit - grandTotalCost);
+  const cashInHandBeforeFixed = round2(
+    grandTotalAdvanceDeposit - messFundBazaarCost - messFundGasCost
+  );
+  const cashInHandAfterFixed = round2(
+    grandTotalAdvanceDeposit -
+      messFundBazaarCost -
+      Math.max(0, totalFixedExpenses - pocketGasCost)
+  );
+  const messNetBalance = round2(grandTotalCredit + grandOpeningBalance - grandTotalCost);
 
   return {
     monthKey: monthData.monthKey,
@@ -358,13 +548,22 @@ export function calculateMonthlySummary(
     grandMeals,
     mealEatersCount,
     totalBazaarCost,
+    messFundBazaarCost,
+    pocketBazaarCost,
+    totalGasEntryCost,
+    pocketGasCost,
+    messFundGasCost,
     mealRate,
     totalFixedExpenses,
     grandTotalCost,
     grandTotalBazaarCredit,
+    grandTotalGasCredit,
     grandTotalAdvanceDeposit,
     grandTotalDeposits,
     grandTotalCredit,
+    grandOpeningBalance,
+    cashInHandBeforeFixed,
+    cashInHandAfterFixed,
     messNetBalance,
     loggedDaysCount: loggedDates.size,
   };
@@ -457,11 +656,11 @@ export function buildMonthlyPdfSheetData(
     });
   }
 
-  // Page 2: Bazaar Grid (each member's bazaar entries sorted chronologically)
+  // Page 2: Bazaar Grid (each member's pure bazaar entries sorted chronologically; gas goes to Fixed Expense table)
   const bazaarByMember: Record<string, BazaarEntry[]> = {};
-  const sortedBazaar = [...(monthData.bazaarEntries || [])].sort((a, b) =>
-    a.date.localeCompare(b.date)
-  );
+  const sortedBazaar = [...(monthData.bazaarEntries || [])]
+    .filter((item) => item.category !== 'gas')
+    .sort((a, b) => a.date.localeCompare(b.date));
   for (const item of sortedBazaar) {
     if (!bazaarByMember[item.memberId]) {
       bazaarByMember[item.memberId] = [];

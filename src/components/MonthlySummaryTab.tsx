@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Archive,
   BarChart3,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Download,
@@ -20,9 +21,11 @@ import {
   Printer,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Save,
   ShieldCheck,
   Trash2,
+  Wallet,
   X,
 } from 'lucide-react';
 import { AppSettings, Member, MonthData, MonthlyArchive } from '../types';
@@ -43,12 +46,18 @@ import {
 } from '../utils/dateAndFormat';
 import {
   buildMemberLedgerWhatsAppText,
+  buildWhatsAppShareUrl,
   captureMemberLedgerPng,
   exportMonthlyCsv,
   exportMonthlyExcel,
   sharePngDirectlyToWhatsApp,
   triggerPngDownload,
 } from '../utils/exports';
+import {
+  buildBulkDueReminderText,
+  buildMemberDueReminderText,
+  normalizeBdWhatsAppNumber,
+} from '../utils/rosterAndMedia';
 
 interface MonthlySummaryTabProps {
   activeMonth: MonthData;
@@ -81,8 +90,16 @@ interface MonthlySummaryTabProps {
     night: number | null;
   }) => void;
   onSaveCurrentMonthBackup?: () => void;
-  onResetAndArchiveMonth: (nextMonthKey: string) => void;
+  onUpdateOpeningBalance?: (memberId: string, amount: number) => void;
+  onToggleMemberSettled?: (memberId: string) => void;
+  onResetAndArchiveMonth: (
+    nextMonthKey: string,
+    carryForwardBalances?: Record<string, number>
+  ) => void;
+  onRestoreArchive?: (archiveKey: string, autoBackupCurrent: boolean) => void;
   onDeleteArchive: (monthKey: string) => void;
+  isManagerLocked?: boolean;
+  onRequireManagerLogin?: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
@@ -145,8 +162,13 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   onDeleteDayMeals,
   onEditCellMeals,
   onSaveCurrentMonthBackup,
+  onUpdateOpeningBalance,
+  onToggleMemberSettled,
   onResetAndArchiveMonth,
+  onRestoreArchive,
   onDeleteArchive,
+  isManagerLocked = false,
+  onRequireManagerLogin,
   onToast,
 }) => {
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ACTIVE');
@@ -182,6 +204,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   };
 
   const openDeleteArchiveModal = (key: string) => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
     setArchiveMathChallenge(createArchiveMathChallenge());
     setArchiveMathInput('');
     setPendingDeleteArchiveKey(key);
@@ -224,9 +250,18 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   );
   const [downloadExcelBeforeReset, setDownloadExcelBeforeReset] = useState<boolean>(true);
   const [downloadJsonBeforeReset, setDownloadJsonBeforeReset] = useState<boolean>(true);
+  const [carryForwardOnNewMonth, setCarryForwardOnNewMonth] = useState<boolean>(true);
   const [nextMonthInput, setNextMonthInput] = useState<string>(() =>
     getNextMonthKey(activeMonth.monthKey)
   );
+
+  // Inline opening balance edit state (পূর্বের জের)
+  const [editingOpeningMemberId, setEditingOpeningMemberId] = useState<string | null>(null);
+  const [openingDraft, setOpeningDraft] = useState<string>('');
+
+  // Archive Restore Modal state
+  const [pendingRestoreArchiveKey, setPendingRestoreArchiveKey] = useState<string | null>(null);
+  const [autoBackupBeforeRestore, setAutoBackupBeforeRestore] = useState<boolean>(true);
 
   const page1Ref = useRef<HTMLDivElement>(null);
   const page2Ref = useRef<HTMLDivElement>(null);
@@ -287,6 +322,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
 
   const openCellEditor = (dateStr: string, displayDate: string, member: Member) => {
     if (isViewingArchive || !onEditCellMeals || !dateStr) return;
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
     const entry = targetMonthData.mealsByDate[dateStr]?.[member.id];
     setCellMorningInput(
       entry?.morning !== null && entry?.morning !== undefined && entry.morning > 0
@@ -495,18 +534,43 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   };
 
   const openCurrentMonthResetModal = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
     setResetModalMode('reset_current');
     setNextMonthInput(activeMonth.monthKey);
     setShowResetModal(true);
   };
 
   const openStartNewMonthModal = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
     setResetModalMode('start_new_month');
     setNextMonthInput(getNextMonthKey(activeMonth.monthKey));
+    setCarryForwardOnNewMonth(true);
     setShowResetModal(true);
   };
 
+  const unsettledCarryForwardMap = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const r of activeCalc.rows) {
+      if (r.isSettled) continue;
+      const rounded = Math.round(r.balance);
+      if (rounded !== 0) {
+        map[r.member.id] = rounded;
+      }
+    }
+    return map;
+  }, [activeCalc.rows]);
+
   const handleConfirmSystemReset = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
     if (downloadExcelBeforeReset) {
       exportMonthlyExcel(activeCalc, activeMonth, members, settings.messName);
     }
@@ -519,9 +583,36 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
         : /^\d{4}-\d{2}$/.test(nextMonthInput)
           ? nextMonthInput
           : getNextMonthKey(activeMonth.monthKey);
-    onResetAndArchiveMonth(cleanNext);
+    const carryMap =
+      resetModalMode === 'start_new_month' &&
+      carryForwardOnNewMonth &&
+      Object.keys(unsettledCarryForwardMap).length > 0
+        ? unsettledCarryForwardMap
+        : undefined;
+    onResetAndArchiveMonth(cleanNext, carryMap);
     setSelectedMonthKey('ACTIVE');
     setShowResetModal(false);
+  };
+
+  const handleCommitOpeningBalance = (memberId: string) => {
+    if (!onUpdateOpeningBalance) {
+      setEditingOpeningMemberId(null);
+      return;
+    }
+    const raw = openingDraft.trim();
+    if (raw === '' || raw === '-' || raw === '+') {
+      onUpdateOpeningBalance(memberId, 0);
+      setEditingOpeningMemberId(null);
+      return;
+    }
+    const isNeg = raw.startsWith('-');
+    const numericPart = raw.replace(/^[+-]/, '');
+    const parsed = parseBnOrEnNumber(numericPart);
+    if (!Number.isNaN(parsed)) {
+      const signed = Math.round((isNeg ? -Math.abs(parsed) : Math.abs(parsed)) * 100) / 100;
+      onUpdateOpeningBalance(memberId, signed);
+    }
+    setEditingOpeningMemberId(null);
   };
 
   const handleDownloadSheetPng = async (pageNum: 1 | 2) => {
@@ -1131,7 +1222,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   পাতা ২: বাজার হিসাব, মোট খরচ ও দেনা পাওনার হিসাব ({formatBengaliMonth(calc.monthKey)})
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  তারিখসহ বাজার তালিকা, গ্যাস সিলিন্ডার (মিল খাওয়া বর্ডার অনুযায়ী), মোট খরচ এবং বাজার ও এডভান্স অনুযায়ী পাওনা-দেনা
+                  তারিখসহ বাজার তালিকা, গ্যাস সিলিন্ডার (সবার সমান ভাগ / কাস্টম), মোট খরচ এবং বাজার, গ্যাস ও এডভান্স অনুযায়ী পাওনা-দেনা
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -2096,6 +2187,37 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       </td>
                     </tr>
 
+                    {calc.grandTotalGasCredit > 0 && (
+                      <tr style={{ backgroundColor: '#fffbeb' }}>
+                        <td style={{ ...cellBorder, fontWeight: 700, color: '#92400e' }}>
+                          গ্যাস বাবদ দিয়েছে
+                        </td>
+                        {calc.rows.map((r) => (
+                          <td
+                            key={`dp-gas-${r.member.id}`}
+                            style={{
+                              ...cellBorder,
+                              fontWeight: 600,
+                              color: r.totalGasCredit > 0 ? '#92400e' : '#64748b',
+                              fontVariantNumeric: 'tabular-nums',
+                            }}
+                          >
+                            {toBnRound(r.totalGasCredit)}
+                          </td>
+                        ))}
+                        <td
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            color: '#92400e',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          {toBnRound(calc.grandTotalGasCredit)}
+                        </td>
+                      </tr>
+                    )}
+
                     <tr style={{ backgroundColor: '#ffffff' }}>
                       <td style={{ ...cellBorder, fontWeight: 700 }}>এডভান্স জমা করেছে</td>
                       {calc.rows.map((r) => (
@@ -2123,7 +2245,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
 
                     <tr style={{ backgroundColor: '#f1f5f9' }}>
                       <td style={{ ...cellBorder, fontWeight: 700 }}>
-                        মোট জমা (বাজার + এডভান্স)
+                        {calc.grandTotalGasCredit > 0
+                          ? 'মোট জমা (বাজার + গ্যাস + এডভান্স)'
+                          : 'মোট জমা (বাজার + এডভান্স)'}
                       </td>
                       {calc.rows.map((r) => (
                         <td
@@ -2147,6 +2271,40 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                         {toBnRound(calc.grandTotalCredit)}
                       </td>
                     </tr>
+
+                    {calc.rows.some((r) => Math.abs(r.openingBalance) >= 1) && (
+                      <tr style={{ backgroundColor: '#eef2ff' }}>
+                        <td style={{ ...cellBorder, fontWeight: 700, color: '#312e81' }}>
+                          পূর্বের জের (+পাবে / -দিবে)
+                        </td>
+                        {calc.rows.map((r) => {
+                          const ob = Math.round(r.openingBalance);
+                          return (
+                            <td
+                              key={`dp-ob-${r.member.id}`}
+                              style={{
+                                ...cellBorder,
+                                fontWeight: 700,
+                                fontVariantNumeric: 'tabular-nums',
+                                color: ob > 0 ? '#065f46' : ob < 0 ? '#991b1b' : '#475569',
+                              }}
+                            >
+                              {ob > 0 ? `+${toBnDigits(ob)}` : ob < 0 ? toBnDigits(ob) : '০'}
+                            </td>
+                          );
+                        })}
+                        <td
+                          style={{
+                            ...cellBorder,
+                            fontWeight: 700,
+                            fontVariantNumeric: 'tabular-nums',
+                            color: '#312e81',
+                          }}
+                        >
+                          {toBnRound(calc.grandOpeningBalance)}
+                        </td>
+                      </tr>
+                    )}
 
                     <tr style={{ ...headerShade, borderTop: '2px solid #0f172a' }}>
                       <td rowSpan={2} style={{ ...cellBorder, fontWeight: 700, fontSize: '14px' }}>
@@ -2229,8 +2387,34 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   </p>
                 </div>
 
-                {/* PNG Download & Direct WhatsApp Share Buttons */}
+                {/* PNG Download, Direct WhatsApp Share & Bulk Due Reminder Buttons */}
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {(() => {
+                    const unsettledDueRows = calc.rows.filter(
+                      (r) => Math.round(r.balance) < 0 && !r.isSettled
+                    );
+                    if (unsettledDueRows.length === 0) return null;
+                    const bulkText = buildBulkDueReminderText({
+                      messName: settings.messName,
+                      monthKey: calc.monthKey,
+                      dueMembers: unsettledDueRows.map((r) => ({
+                        name: r.member.name,
+                        dueAmount: Math.abs(Math.round(r.balance)),
+                      })),
+                      paymentInfo: settings.paymentInfo,
+                    });
+                    return (
+                      <a
+                        href={buildWhatsAppShareUrl(bulkText)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+                      >
+                        <MessageCircle className="w-4 h-4 text-amber-700" />
+                        সব বকেয়া রিমাইন্ডার ({toBnDigits(unsettledDueRows.length)})
+                      </a>
+                    );
+                  })()}
                   <button
                     type="button"
                     onClick={handleDownloadMemberLedgerPng}
@@ -2258,6 +2442,49 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     WhatsApp-এ পাঠান (PNG)
                   </button>
                 </div>
+              </div>
+
+              {/* Compact Manager Cashbox & Gas Auto-Sync Summary Strip */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                  <Wallet className="w-3.5 h-3.5 text-teal-700" />
+                  ম্যানেজারের হাতে ক্যাশ (এ্যাডভান্স ফান্ড):{' '}
+                  <strong
+                    className={`font-mono-num ${
+                      calc.cashInHandBeforeFixed < 0 ? 'text-rose-700' : 'text-teal-800'
+                    }`}
+                  >
+                    {formatTaka(Math.round(calc.cashInHandBeforeFixed))}
+                  </strong>
+                </span>
+                <span className="text-slate-400 hidden sm:inline">·</span>
+                <span>
+                  ফিক্সড বিল বাদে:{' '}
+                  <strong
+                    className={`font-mono-num ${
+                      calc.cashInHandAfterFixed < 0 ? 'text-rose-700' : 'text-slate-900'
+                    }`}
+                  >
+                    {formatTaka(Math.round(calc.cashInHandAfterFixed))}
+                  </strong>
+                </span>
+                {calc.totalGasEntryCost > 0 && (
+                  <>
+                    <span className="text-slate-400 hidden sm:inline">·</span>
+                    <span className="text-orange-800 font-medium">
+                      🔥 গ্যাস সিলিন্ডার এন্ট্রি: {formatTaka(Math.round(calc.totalGasEntryCost))}
+                    </span>
+                  </>
+                )}
+                {Math.abs(calc.grandOpeningBalance) >= 1 && (
+                  <>
+                    <span className="text-slate-400 hidden sm:inline">·</span>
+                    <span className="text-indigo-800 font-medium">
+                      মোট পূর্বের জের: {calc.grandOpeningBalance > 0 ? '+' : ''}
+                      {formatTaka(Math.round(calc.grandOpeningBalance))}
+                    </span>
+                  </>
+                )}
               </div>
 
               {ledgerWaFallback && (
@@ -2309,8 +2536,19 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     ))}
                     <th className="py-3.5 px-3 text-right whitespace-nowrap">মোট খরচ</th>
                     <th className="py-3.5 px-3 text-right whitespace-nowrap">বাজার</th>
+                    {calc.grandTotalGasCredit > 0 && (
+                      <th className="py-3.5 px-3 text-right whitespace-nowrap text-amber-800">
+                        গ্যাস বাবদ
+                      </th>
+                    )}
                     <th className="py-3.5 px-3 text-right whitespace-nowrap">এডভান্স</th>
+                    <th className="py-3.5 px-3 text-right whitespace-nowrap text-indigo-900">
+                      পূর্বের জের
+                    </th>
                     <th className="py-3.5 px-4 text-right whitespace-nowrap">পাওনা / দেনা</th>
+                    <th className="py-3.5 px-3 text-center whitespace-nowrap">
+                      স্ট্যাটাস / রিমাইন্ডার
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -2377,11 +2615,94 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                           <td className="py-3.5 px-3 text-right font-mono-num text-slate-800 whitespace-nowrap">
                             {formatTaka(Math.round(row.totalBazaarCredit))}
                           </td>
+                          {calc.grandTotalGasCredit > 0 && (
+                            <td className="py-3.5 px-3 text-right font-mono-num text-amber-800 font-semibold whitespace-nowrap">
+                              {formatTaka(Math.round(row.totalGasCredit))}
+                            </td>
+                          )}
                           <td className="py-3.5 px-3 text-right font-mono-num text-slate-800 whitespace-nowrap">
                             {formatTaka(Math.round(row.totalAdvanceDeposit))}
                           </td>
+                          <td
+                            onClick={(e) => e.stopPropagation()}
+                            className="py-3 px-3 text-right font-mono-num whitespace-nowrap"
+                          >
+                            {!isViewingArchive &&
+                            onUpdateOpeningBalance &&
+                            editingOpeningMemberId === row.member.id ? (
+                              <input
+                                type="text"
+                                inputMode="text"
+                                autoFocus
+                                value={openingDraft}
+                                placeholder="যেমন: -২০০ বা ৫০০"
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const lead = raw.startsWith('-')
+                                    ? '-'
+                                    : raw.startsWith('+')
+                                      ? '+'
+                                      : '';
+                                  setOpeningDraft(
+                                    lead + sanitizeBnNumberInput(raw.replace(/^[+-]/, ''), false)
+                                  );
+                                }}
+                                onBlur={() => handleCommitOpeningBalance(row.member.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') handleCommitOpeningBalance(row.member.id);
+                                  if (e.key === 'Escape') setEditingOpeningMemberId(null);
+                                }}
+                                className="w-24 px-2 py-1 rounded-lg border border-indigo-400 bg-white text-right text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-400/30"
+                              />
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isViewingArchive || !onUpdateOpeningBalance}
+                                onClick={() => {
+                                  if (isManagerLocked) {
+                                    onRequireManagerLogin?.();
+                                    return;
+                                  }
+                                  const roundedOb = Math.round(row.openingBalance);
+                                  setOpeningDraft(
+                                    roundedOb === 0 ? '' : toBnDigits(String(roundedOb))
+                                  );
+                                  setEditingOpeningMemberId(row.member.id);
+                                }}
+                                title={
+                                  isViewingArchive
+                                    ? 'পূর্বের জের'
+                                    : 'পূর্বের মাসের জের এডিট করতে ক্লিক করুন (+পাবে, -দিবে)'
+                                }
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-xs font-semibold transition ${
+                                  Math.round(row.openingBalance) > 0
+                                    ? 'text-emerald-700 bg-emerald-50'
+                                    : Math.round(row.openingBalance) < 0
+                                      ? 'text-rose-700 bg-rose-50'
+                                      : 'text-slate-400 hover:text-indigo-700 hover:bg-indigo-50'
+                                } disabled:cursor-default`}
+                              >
+                                {Math.round(row.openingBalance) > 0
+                                  ? `+${formatTaka(Math.round(row.openingBalance))}`
+                                  : Math.round(row.openingBalance) < 0
+                                    ? `-${formatTaka(Math.abs(Math.round(row.openingBalance)))}`
+                                    : '৳০'}
+                                {!isViewingArchive && onUpdateOpeningBalance && (
+                                  <Pencil className="w-2.5 h-2.5 opacity-60" />
+                                )}
+                              </button>
+                            )}
+                          </td>
                           <td className="py-3.5 px-4 text-right font-mono-num font-bold whitespace-nowrap">
-                            {roundedBal > 0 ? (
+                            {row.isSettled ? (
+                              <span className="text-emerald-700 line-through opacity-75">
+                                {roundedBal > 0
+                                  ? `+${formatTaka(roundedBal)}`
+                                  : roundedBal < 0
+                                    ? `-${formatTaka(Math.abs(roundedBal))}`
+                                    : '৳০'}
+                              </span>
+                            ) : roundedBal > 0 ? (
                               <span className="text-emerald-700">
                                 পাবে +{formatTaka(roundedBal)}
                               </span>
@@ -2393,12 +2714,75 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                               <span className="text-slate-600">পরিশোধিত</span>
                             )}
                           </td>
+                          <td
+                            onClick={(e) => e.stopPropagation()}
+                            className="py-2.5 px-3 text-center whitespace-nowrap"
+                          >
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              {roundedBal !== 0 && !isViewingArchive && onToggleMemberSettled ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isManagerLocked) {
+                                      onRequireManagerLogin?.();
+                                      return;
+                                    }
+                                    onToggleMemberSettled(row.member.id);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition ${
+                                    row.isSettled
+                                      ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                                      : 'bg-white border-slate-300 text-slate-700 hover:border-emerald-500 hover:text-emerald-700'
+                                  }`}
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  {row.isSettled ? 'পরিশোধিত' : 'বাকি'}
+                                </button>
+                              ) : row.isSettled || roundedBal === 0 ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 text-[11px] font-semibold">
+                                  পরিশোধিত ✓
+                                </span>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">বাকি</span>
+                              )}
+
+                              {roundedBal < 0 && !row.isSettled && (
+                                <a
+                                  href={buildWhatsAppShareUrl(
+                                    buildMemberDueReminderText({
+                                      messName: settings.messName,
+                                      monthKey: calc.monthKey,
+                                      memberName: row.member.name,
+                                      dueAmount: Math.abs(roundedBal),
+                                      totalPayable: row.totalPayable,
+                                      totalCredit: row.totalCredit,
+                                      openingBalance: row.openingBalance,
+                                      paymentInfo: settings.paymentInfo,
+                                    }),
+                                    normalizeBdWhatsAppNumber(row.member.phone) || undefined
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title={`${row.member.name}-কে WhatsApp-এ বকেয়া রিমাইন্ডার পাঠান`}
+                                  className="p-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-700 hover:bg-emerald-100 inline-flex items-center justify-center transition"
+                                >
+                                  <MessageCircle className="w-3.5 h-3.5" />
+                                </a>
+                              )}
+                            </div>
+                          </td>
                         </tr>
 
                         {/* Expanded Challenge-Proof Breakdown */}
                         {isExpanded && (
                           <tr className="bg-slate-50/90">
-                            <td colSpan={7 + calc.expenseHeadCalcs.length} className="p-4 sm:p-5">
+                            <td
+                              colSpan={
+                                (calc.grandTotalGasCredit > 0 ? 10 : 9) +
+                                calc.expenseHeadCalcs.length
+                              }
+                              className="p-4 sm:p-5"
+                            >
                               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs sm:text-sm">
                                 {/* 1. Meal & Expense Head Breakdown */}
                                 <div className="bg-white border border-slate-200 rounded-xl p-3.5 space-y-2">
@@ -2534,11 +2918,24 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
                       {formatTaka(Math.round(calc.grandTotalBazaarCredit))}
                     </td>
+                    {calc.grandTotalGasCredit > 0 && (
+                      <td className="py-3.5 px-3 text-right font-mono-num text-amber-900 whitespace-nowrap">
+                        {formatTaka(Math.round(calc.grandTotalGasCredit))}
+                      </td>
+                    )}
                     <td className="py-3.5 px-3 text-right font-mono-num whitespace-nowrap">
                       {formatTaka(Math.round(calc.grandTotalAdvanceDeposit))}
                     </td>
+                    <td className="py-3.5 px-3 text-right font-mono-num text-indigo-900 whitespace-nowrap">
+                      {Math.round(calc.grandOpeningBalance) > 0 ? '+' : ''}
+                      {formatTaka(Math.round(calc.grandOpeningBalance))}
+                    </td>
                     <td className="py-3.5 px-4 text-right font-mono-num whitespace-nowrap">
                       {formatTaka(Math.round(calc.messNetBalance))}
+                    </td>
+                    <td className="py-3.5 px-3 text-center text-xs text-slate-600 whitespace-nowrap">
+                      {toBnDigits(calc.rows.filter((r) => r.isSettled).length)}/
+                      {toBnDigits(calc.rows.length)} পরিশোধিত
                     </td>
                   </tr>
                 </tfoot>
@@ -2754,6 +3151,24 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                         <FileJson className="w-3.5 h-3.5" />
                         JSON
                       </button>
+                      {onRestoreArchive && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isManagerLocked) {
+                              onRequireManagerLogin?.();
+                              return;
+                            }
+                            setAutoBackupBeforeRestore(true);
+                            setPendingRestoreArchiveKey(key);
+                          }}
+                          title={`${archLabel} ব্যাকআপটি বর্তমান মাস হিসেবে রিস্টোর করুন`}
+                          className="min-h-[40px] px-3 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          রিস্টোর
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => openDeleteArchiveModal(key)}
@@ -2915,6 +3330,25 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
             )}
 
             <div className="space-y-2">
+              {resetModalMode === 'start_new_month' && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-indigo-50 border border-indigo-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={carryForwardOnNewMonth}
+                    onChange={(e) => setCarryForwardOnNewMonth(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-indigo-400 text-indigo-700"
+                  />
+                  <span className="text-xs text-indigo-950 leading-relaxed">
+                    <strong>আগের মাসের জের (পাবে/দিবে) নতুন মাসে যুক্ত করুন</strong>
+                    <span className="block text-[11px] text-indigo-800 mt-0.5">
+                      {Object.keys(unsettledCarryForwardMap).length > 0
+                        ? `অপরিশোধিত ${toBnDigits(Object.keys(unsettledCarryForwardMap).length)} জন সদস্যের ব্যালেন্স “পূর্বের জের” হিসেবে যাবে (পরিশোধিত সদস্য বাদে)।`
+                        : 'বর্তমানে কোনো অপরিশোধিত ব্যালেন্স নেই।'}
+                    </span>
+                  </span>
+                </label>
+              )}
+
               <label className="flex items-start gap-2.5 p-3 rounded-xl bg-teal-50 border border-teal-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -2956,6 +3390,75 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 {resetModalMode === 'reset_current'
                   ? 'ব্যাকআপ নিয়ে রিসেট করুন'
                   : 'ব্যাকআপ নিন ও নতুন মাস শুরু করুন'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ARCHIVE ONE-CLICK RESTORE CONFIRMATION MODAL */}
+      {pendingRestoreArchiveKey && archives[pendingRestoreArchiveKey] && onRestoreArchive && (
+        <div
+          className="no-print fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPendingRestoreArchiveKey(null);
+          }}
+        >
+          <div className="bg-white border border-indigo-200 rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-indigo-100 text-indigo-700 shrink-0">
+                <RotateCcw className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">ব্যাকআপ থেকে রিস্টোর করবেন?</h3>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  <strong>
+                    {getArchiveDisplayLabel(
+                      pendingRestoreArchiveKey,
+                      archives[pendingRestoreArchiveKey]
+                    )}
+                  </strong>{' '}
+                  এর সমস্ত মিল, বাজার, ফিক্সড বিল ও জমা বর্তমান সক্রিয় মাসে ফিরিয়ে আনা হবে।
+                </p>
+              </div>
+            </div>
+
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-teal-50 border border-teal-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoBackupBeforeRestore}
+                onChange={(e) => setAutoBackupBeforeRestore(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-teal-400 text-teal-700"
+              />
+              <span className="text-xs text-teal-900 leading-relaxed">
+                <strong>রিস্টোর করার আগে বর্তমান ডেটার অটো ব্যাকআপ রাখুন</strong> (প্রস্তাবিত — এতে
+                বর্তমান হিসাব নিরাপদ থাকবে)
+              </span>
+            </label>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingRestoreArchiveKey(null)}
+                className="flex-1 min-h-[44px] px-4 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const key = pendingRestoreArchiveKey;
+                  onRestoreArchive(key, autoBackupBeforeRestore);
+                  setPendingRestoreArchiveKey(null);
+                  setSelectedMonthKey('ACTIVE');
+                  setViewMode('pdf_sheet');
+                }}
+                className="flex-[1.4] min-h-[44px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+              >
+                <RotateCcw className="w-4 h-4" />
+                হ্যাঁ, রিস্টোর করুন
               </button>
             </div>
           </div>

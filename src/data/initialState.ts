@@ -1,5 +1,5 @@
 import { AppState, DefaultExpenseTemplate, ExpenseHead, Member, MonthData } from '../types';
-import { getDhakaMonthKey } from '../utils/dateAndFormat';
+import { getDhakaDateString, getDhakaMonthKey } from '../utils/dateAndFormat';
 
 export const STORAGE_KEY = 'daily_meal_management_bn_v1';
 
@@ -23,7 +23,7 @@ export function createDefaultExpenseTemplates(): DefaultExpenseTemplate[] {
       name: 'গ্যাস সিলিন্ডার',
       enabled: true,
       isDefault: true,
-      splitMode: 'meal_eaters',
+      splitMode: 'equal',
       excludedMemberIds: [],
       order: 1,
     },
@@ -90,7 +90,8 @@ export function createDefaultExpenseHeads(): ExpenseHead[] {
 
 export function createEmptyMonthData(
   monthKey: string,
-  templates?: DefaultExpenseTemplate[]
+  templates?: DefaultExpenseTemplate[],
+  openingBalances?: Record<string, number>
 ): MonthData {
   return {
     monthKey,
@@ -101,14 +102,17 @@ export function createEmptyMonthData(
       ? createExpenseHeadsFromTemplates(templates)
       : createDefaultExpenseHeads(),
     deposits: [],
+    openingBalances: openingBalances ? { ...openingBalances } : {},
+    settledMemberIds: [],
   };
 }
 
 export function createInitialState(): AppState {
   const currentMonthKey = getDhakaMonthKey();
+  const todayDhaka = getDhakaDateString();
   const defaultTemplates = createDefaultExpenseTemplates();
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     members: DEFAULT_MEMBERS.map((m) => ({ ...m })),
     expenseTemplates: defaultTemplates,
     activeMonth: createEmptyMonthData(currentMonthKey, defaultTemplates),
@@ -125,8 +129,24 @@ export function createInitialState(): AppState {
       reminderTimes: ['09:30', '09:50'],
       reminderSound: true,
       autoPngOnScheduledReport: true,
+      warnFutureDateEntry: true,
+      borderPortalDateMode: 'today_tomorrow',
+      managerLockEnabled: false,
+      paymentInfo: {
+        bkash: '',
+        nagad: '',
+        rocket: '',
+        note: '',
+      },
+      bazaarRoster: {
+        enabled: true,
+        startDate: `${currentMonthKey}-01` || todayDhaka,
+        memberOrder: DEFAULT_MEMBERS.filter((m) => m.id !== 'm10').map((m) => m.id),
+        customAssignments: {},
+      },
     },
     notifications: [],
+    mealLeaves: [],
   };
 }
 
@@ -213,6 +233,10 @@ export function loadAppState(): AppState {
           bazaarEntries,
           expenseHeads,
           deposits,
+          openingBalances: parsed.activeMonth?.openingBalances || {},
+          settledMemberIds: Array.isArray(parsed.activeMonth?.settledMemberIds)
+            ? parsed.activeMonth.settledMemberIds
+            : [],
         };
       })(),
       archives: parsed.archives || {},
@@ -236,8 +260,26 @@ export function loadAppState(): AppState {
           Array.isArray(parsed.settings?.reminderTimes)
             ? parsed.settings.reminderTimes
             : fallback.settings.reminderTimes,
+        warnFutureDateEntry:
+          parsed.settings?.warnFutureDateEntry !== undefined
+            ? Boolean(parsed.settings.warnFutureDateEntry)
+            : true,
+        borderPortalDateMode:
+          parsed.settings?.borderPortalDateMode === 'today_only' ||
+          parsed.settings?.borderPortalDateMode === 'any'
+            ? parsed.settings.borderPortalDateMode
+            : 'today_tomorrow',
+        managerLockEnabled: Boolean(parsed.settings?.managerLockEnabled),
+        paymentInfo: {
+          bkash: parsed.settings?.paymentInfo?.bkash || '',
+          nagad: parsed.settings?.paymentInfo?.nagad || '',
+          rocket: parsed.settings?.paymentInfo?.rocket || '',
+          note: parsed.settings?.paymentInfo?.note || '',
+        },
+        bazaarRoster: parsed.settings?.bazaarRoster || fallback.settings.bazaarRoster,
       },
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      mealLeaves: Array.isArray(parsed.mealLeaves) ? parsed.mealLeaves : [],
     };
   } catch {
     return createInitialState();

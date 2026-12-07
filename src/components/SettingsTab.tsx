@@ -1,16 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Bell,
   BellRing,
+  Calendar,
   Check,
   Copy,
+  CreditCard,
   Crown,
   Download,
   Edit3,
   ExternalLink,
   FileSpreadsheet,
   Link2,
+  Loader2,
+  Lock,
+  LogIn,
   LogOut,
   Mail,
   MessageCircle,
@@ -18,19 +25,26 @@ import {
   Receipt,
   RefreshCw,
   Save,
+  ShieldCheck,
+  ShoppingBasket,
+  Smartphone,
   Trash2,
+  Unlock,
   Upload,
   UserPlus,
   Volume2,
   X,
 } from 'lucide-react';
+import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
 import { AppSettings, AppState, DefaultExpenseTemplate, Member, MonthData } from '../types';
 import { calculateMonthlySummary } from '../utils/calculations';
 import {
   BN_MONTHS,
+  formatBengaliDate,
   formatBengaliMonth,
   formatMealCount,
   formatTaka,
+  getDhakaDateString,
   getDhakaMonthKey,
   getNextMonthKey,
   toBnDigits,
@@ -40,6 +54,7 @@ import {
   exportMonthlyExcel,
   getBorderPortalUrl,
 } from '../utils/exports';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsTabProps {
   state: AppState;
@@ -48,7 +63,13 @@ interface SettingsTabProps {
   settings: AppSettings;
   expenseTemplates: DefaultExpenseTemplate[];
   userEmail?: string | null;
+  userPhotoUrl?: string | null;
+  isAuthenticatedAdmin?: boolean;
+  isManagerLocked?: boolean;
+  authLoading?: boolean;
+  onSignInWithGoogle?: () => void;
   onSignOut?: () => void;
+  onRequireManagerLogin?: () => void;
   onUpdateSettings: (next: AppSettings) => void;
   onAddExpenseTemplate: (name: string, splitMode: 'equal' | 'meal_eaters' | 'custom') => void;
   onToggleExpenseTemplate: (id: string) => void;
@@ -63,7 +84,10 @@ interface SettingsTabProps {
   onToggleMemberEnabled: (id: string) => void;
   onSetManager: (id: string) => void;
   onDeleteMember: (id: string) => void;
-  onResetAndArchiveMonth: (nextMonthKey: string) => void;
+  onResetAndArchiveMonth: (
+    nextMonthKey: string,
+    carryForwardBalances?: Record<string, number>
+  ) => void;
   onImportFullState: (imported: AppState) => void;
   onTriggerTestReminder: () => void;
   onPreviewBorderPortal: () => void;
@@ -83,7 +107,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   settings,
   expenseTemplates,
   userEmail,
+  userPhotoUrl,
+  isAuthenticatedAdmin = false,
+  isManagerLocked = false,
+  authLoading = false,
+  onSignInWithGoogle,
   onSignOut,
+  onRequireManagerLogin,
   onUpdateSettings,
   onAddExpenseTemplate,
   onToggleExpenseTemplate,
@@ -111,6 +141,28 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [reminderEnabled, setReminderEnabled] = useState(settings.reminderEnabled);
   const [reminderStr, setReminderStr] = useState(settings.reminderTimes.join(', '));
   const [reminderSound, setReminderSound] = useState(settings.reminderSound);
+  const [warnFutureDateEntry, setWarnFutureDateEntry] = useState(
+    settings.warnFutureDateEntry !== false
+  );
+  const [borderPortalDateMode, setBorderPortalDateMode] = useState<
+    'today_tomorrow' | 'today_only' | 'any'
+  >(settings.borderPortalDateMode || 'today_tomorrow');
+  const [bkash, setBkash] = useState(settings.paymentInfo?.bkash || '');
+  const [nagad, setNagad] = useState(settings.paymentInfo?.nagad || '');
+  const [rocket, setRocket] = useState(settings.paymentInfo?.rocket || '');
+  const [paymentNote, setPaymentNote] = useState(settings.paymentInfo?.note || '');
+  const [rosterEnabled, setRosterEnabled] = useState(settings.bazaarRoster?.enabled ?? true);
+  const [rosterStartDate, setRosterStartDate] = useState(
+    settings.bazaarRoster?.startDate || `${activeMonth.monthKey}-01`
+  );
+  const [rosterOrder, setRosterOrder] = useState<string[]>(
+    settings.bazaarRoster?.memberOrder || []
+  );
+  const [rosterCustom, setRosterCustom] = useState<Record<string, string>>(
+    settings.bazaarRoster?.customAssignments || {}
+  );
+  const [overrideDate, setOverrideDate] = useState<string>(() => getDhakaDateString());
+  const [overrideMemberId, setOverrideMemberId] = useState<string>('');
 
   // Keep draft inputs aligned when cloud settings sync
   useEffect(() => {
@@ -124,7 +176,17 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setReminderEnabled(settings.reminderEnabled);
     setReminderStr(settings.reminderTimes.join(', '));
     setReminderSound(settings.reminderSound);
-  }, [settings]);
+    setWarnFutureDateEntry(settings.warnFutureDateEntry !== false);
+    setBorderPortalDateMode(settings.borderPortalDateMode || 'today_tomorrow');
+    setBkash(settings.paymentInfo?.bkash || '');
+    setNagad(settings.paymentInfo?.nagad || '');
+    setRocket(settings.paymentInfo?.rocket || '');
+    setPaymentNote(settings.paymentInfo?.note || '');
+    setRosterEnabled(settings.bazaarRoster?.enabled ?? true);
+    setRosterStartDate(settings.bazaarRoster?.startDate || `${activeMonth.monthKey}-01`);
+    setRosterOrder(settings.bazaarRoster?.memberOrder || []);
+    setRosterCustom(settings.bazaarRoster?.customAssignments || {});
+  }, [settings, activeMonth.monthKey]);
 
   // Recurring monthly default expense template add/edit state
   const [newTplName, setNewTplName] = useState('');
@@ -225,8 +287,59 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     return valid.length > 0 ? valid : fallback;
   };
 
+  const effectiveRosterOrder = useMemo(() => {
+    const enabledIds = sortedMembers
+      .filter((m) => m.enabled && !m.name.includes('গেস্ট'))
+      .map((m) => m.id);
+    if (rosterOrder.length === 0) return enabledIds;
+    return rosterOrder.filter((id) => members.some((m) => m.id === id && m.enabled));
+  }, [rosterOrder, sortedMembers, members]);
+
+  const moveRosterMember = (id: string, direction: -1 | 1) => {
+    const list = [...effectiveRosterOrder];
+    const idx = list.indexOf(id);
+    if (idx < 0) return;
+    const nextIdx = idx + direction;
+    if (nextIdx < 0 || nextIdx >= list.length) return;
+    [list[idx], list[nextIdx]] = [list[nextIdx], list[idx]];
+    setRosterOrder(list);
+  };
+
+  const toggleRosterMember = (id: string) => {
+    const list = [...effectiveRosterOrder];
+    if (list.includes(id)) {
+      setRosterOrder(list.filter((item) => item !== id));
+    } else {
+      setRosterOrder([...list, id]);
+    }
+  };
+
+  const handleToggleManagerLock = () => {
+    const nextLocked = !Boolean(settings.managerLockEnabled);
+    if (nextLocked && !isAuthenticatedAdmin) {
+      onToast(
+        `ম্যানেজার লক চালু করতে আগে অনুমোদিত Google অ্যাকাউন্ট (${BOOTSTRAPPED_ADMIN_EMAIL}) দিয়ে সাইন ইন করুন।`,
+        'info'
+      );
+      onSignInWithGoogle?.();
+      return;
+    }
+    if (!nextLocked && isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
+    onUpdateSettings({
+      ...settings,
+      managerLockEnabled: nextLocked,
+    });
+  };
+
   const handleSaveSettings = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
     onUpdateSettings({
       messName: messName.trim() || 'মেসখাতা',
       managerEmails: managerEmails.trim(),
@@ -239,6 +352,24 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       reminderTimes: parseTimesList(reminderStr, ['09:30', '09:50']),
       reminderSound,
       autoPngOnScheduledReport: false,
+      warnFutureDateEntry,
+      borderPortalDateMode,
+      managerLockEnabled: Boolean(settings.managerLockEnabled),
+      paymentInfo: {
+        bkash: bkash.trim(),
+        nagad: nagad.trim(),
+        rocket: rocket.trim(),
+        note: paymentNote.trim(),
+      },
+      bazaarRoster: {
+        ...settings.bazaarRoster,
+        enabled: rosterEnabled,
+        startDate: /^\d{4}-\d{2}-\d{2}$/.test(rosterStartDate)
+          ? rosterStartDate
+          : `${activeMonth.monthKey}-01`,
+        memberOrder: effectiveRosterOrder,
+        customAssignments: rosterCustom,
+      },
     });
   };
 
@@ -377,6 +508,115 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <MessageCircle className="w-4 h-4" />
             WhatsApp-এ শেয়ার
           </a>
+        </div>
+      </section>
+
+      {/* Manager Google Sign-In & Optional Security Lock Card */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div
+            className={`p-2.5 rounded-xl shrink-0 ${
+              settings.managerLockEnabled
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-slate-100 text-slate-600'
+            }`}
+          >
+            {settings.managerLockEnabled ? (
+              <Lock className="w-5 h-5" />
+            ) : (
+              <Unlock className="w-5 h-5" />
+            )}
+          </div>
+          <div className="space-y-1">
+            <h3 className="text-base sm:text-lg font-bold text-slate-900 flex flex-wrap items-center gap-2">
+              <span>ম্যানেজার Google লগইন ও সিকিউরিটি লক</span>
+              {settings.managerLockEnabled && (
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800">
+                  লক চালু
+                </span>
+              )}
+            </h3>
+            <p className="text-xs text-slate-600 leading-relaxed max-w-2xl">
+              চালু থাকলে বর্ডাররা স্বাভাবিকভাবে মিল ও বাজার এন্ট্রি দিতে পারবেন, কিন্তু এডিট, ডিলিট,
+              মাস রিসেট, ব্যাকআপ রিস্টোর ও সেটিংস পরিবর্তনে ম্যানেজার Google লগইন (
+              <span className="font-mono-num">{BOOTSTRAPPED_ADMIN_EMAIL}</span>) লাগবে।
+            </p>
+            {userEmail && (
+              <div className="flex items-center gap-2 pt-1 text-xs text-slate-700">
+                {userPhotoUrl && (
+                  <img
+                    src={userPhotoUrl}
+                    alt=""
+                    className="w-5 h-5 rounded-full border border-slate-200"
+                    referrerPolicy="no-referrer"
+                  />
+                )}
+                <span>
+                  সাইন ইন: <strong className="text-slate-900">{userEmail}</strong>
+                </span>
+                {isAuthenticatedAdmin ? (
+                  <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-0.5">
+                    <ShieldCheck className="w-3.5 h-3.5" /> অনুমোদিত ম্যানেজার
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-semibold text-amber-700">
+                    (ম্যানেজার ইমেইল নয়)
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {userEmail ? (
+            onSignOut && (
+              <button
+                type="button"
+                onClick={onSignOut}
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                সাইন আউট
+              </button>
+            )
+          ) : (
+            onSignInWithGoogle && (
+              <button
+                type="button"
+                disabled={authLoading}
+                onClick={onSignInWithGoogle}
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+              >
+                {authLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <LogIn className="w-3.5 h-3.5" />
+                )}
+                Google দিয়ে সাইন ইন
+              </button>
+            )
+          )}
+
+          <button
+            type="button"
+            onClick={handleToggleManagerLock}
+            className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition ${
+              settings.managerLockEnabled
+                ? 'bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-slate-50 border-slate-300 text-slate-800 hover:bg-slate-100'
+            }`}
+          >
+            {settings.managerLockEnabled ? (
+              <>
+                <Lock className="w-3.5 h-3.5" /> লক বন্ধ করুন
+              </>
+            ) : (
+              <>
+                <Unlock className="w-3.5 h-3.5" /> ম্যানেজার লক চালু করুন
+              </>
+            )}
+          </button>
         </div>
       </section>
 
@@ -572,13 +812,309 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
 
             <button
-              type="submit"
-              className="w-full min-h-[46px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-semibold text-sm flex items-center justify-center gap-2 transition"
-            >
-              <Save className="w-4 h-4" />
-              সেটিংস সেভ করুন
-            </button>
+              type="button"
+              onClick={onTriggerTestReminder}
+              className="hidden"
+              aria-hidden="true"
+            />
           </section>
+
+          {/* Card 2C: Date Entry Guard */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <Calendar className="w-5 h-5 text-teal-700" />
+                তারিখ এন্ট্রি সুরক্ষা (ভুল তারিখ রোধ)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                ভবিষ্যতের তারিখে ভুল করে মিল এন্ট্রি দেওয়া ঠেকাতে নিয়ম নির্ধারণ করুন
+              </p>
+            </div>
+
+            <label className="flex items-start gap-3 p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={warnFutureDateEntry}
+                onChange={(e) => setWarnFutureDateEntry(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-amber-400 text-teal-700"
+              />
+              <span className="text-xs sm:text-sm text-slate-800 leading-relaxed">
+                <strong className="block text-slate-900">
+                  ভবিষ্যতের তারিখে মিল সেভ করার আগে সতর্কতা দেখান
+                </strong>
+                <span className="text-xs text-slate-600">
+                  আগামী কোনো তারিখে মিল দিতে গেলে কনফার্মেশন পপআপ দেখাবে।
+                </span>
+              </span>
+            </label>
+
+            <div>
+              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
+                বর্ডার পোর্টালে অনুমোদিত তারিখ
+              </label>
+              <select
+                value={borderPortalDateMode}
+                onChange={(e) =>
+                  setBorderPortalDateMode(
+                    e.target.value as 'today_tomorrow' | 'today_only' | 'any'
+                  )
+                }
+                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900"
+              >
+                <option value="today_tomorrow">শুধুমাত্র আজ ও আগামীকাল (প্রস্তাবিত)</option>
+                <option value="today_only">শুধুমাত্র আজকের তারিখ</option>
+                <option value="any">যেকোনো তারিখ (সীমাহীন)</option>
+              </select>
+            </div>
+          </section>
+
+          {/* Card 2D: Mobile Banking Payment Info (for WhatsApp Due Reminders) */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                <CreditCard className="w-5 h-5 text-teal-700" />
+                মোবাইল ব্যাংকিং নম্বর (বকেয়া রিমাইন্ডার)
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                মাসিক সামারি থেকে WhatsApp বকেয়া রিমাইন্ডার পাঠালে এই নম্বরগুলো স্বয়ংক্রিয়ভাবে যুক্ত হবে
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">bKash</label>
+                <input
+                  type="text"
+                  placeholder="01XXXXXXXXX"
+                  value={bkash}
+                  onChange={(e) => setBkash(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nagad</label>
+                <input
+                  type="text"
+                  placeholder="01XXXXXXXXX"
+                  value={nagad}
+                  onChange={(e) => setNagad(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Rocket</label>
+                <input
+                  type="text"
+                  placeholder="01XXXXXXXXX"
+                  value={rocket}
+                  onChange={(e) => setRocket(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                অতিরিক্ত নোট (ঐচ্ছিক)
+              </label>
+              <input
+                type="text"
+                placeholder="যেমন: পার্সোনাল নম্বর, Send Money করবেন"
+                value={paymentNote}
+                onChange={(e) => setPaymentNote(e.target.value)}
+                className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
+              />
+            </div>
+          </section>
+
+          {/* Card 2E: Rotating Daily Bazaar Duty Roster */}
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <ShoppingBasket className="w-5 h-5 text-teal-700" />
+                  বাজার ডিউটি রোস্টার (আজ কার বাজার)
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  নির্ধারিত ক্রম অনুযায়ী প্রতিদিন কার বাজারের পালা তা হোম ও বাজার ট্যাবে দেখাবে
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRosterEnabled((v) => !v)}
+                aria-label="বাজার রোস্টার টগল"
+                className={`w-12 h-7 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                  rosterEnabled ? 'bg-teal-600 justify-end' : 'bg-slate-300 justify-start'
+                }`}
+              >
+                <span className="w-6 h-6 rounded-full bg-white shadow-xs block" />
+              </button>
+            </div>
+
+            {rosterEnabled && (
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    রোস্টার শুরুর তারিখ (প্রথম সদস্যের পালা)
+                  </label>
+                  <input
+                    type="date"
+                    value={rosterStartDate}
+                    onChange={(e) => setRosterStartDate(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-semibold tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="text-xs font-semibold text-slate-700">
+                    রোস্টারের ক্রম (উপর/নিচ করে সাজান)
+                  </div>
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {effectiveRosterOrder.map((id, idx) => {
+                      const mem = members.find((m) => m.id === id);
+                      if (!mem) return null;
+                      return (
+                        <div
+                          key={id}
+                          className="px-3 py-2 bg-white flex items-center justify-between gap-2 text-xs sm:text-sm"
+                        >
+                          <span className="font-medium text-slate-900 truncate">
+                            <span className="text-slate-400 font-mono-num mr-1.5">
+                              {toBnDigits(idx + 1)}.
+                            </span>
+                            {mem.name}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => moveRosterMember(id, -1)}
+                              aria-label="উপরে নিন"
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                            >
+                              <ArrowUp className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === effectiveRosterOrder.length - 1}
+                              onClick={() => moveRosterMember(id, 1)}
+                              aria-label="নিচে নিন"
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-30"
+                            >
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleRosterMember(id)}
+                              aria-label="রোস্টার থেকে বাদ দিন"
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {sortedMembers.some(
+                    (m) => m.enabled && !effectiveRosterOrder.includes(m.id)
+                  ) && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {sortedMembers
+                        .filter((m) => m.enabled && !effectiveRosterOrder.includes(m.id))
+                        .map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => toggleRosterMember(m.id)}
+                            className="px-2.5 py-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:bg-teal-50 hover:border-teal-400 text-[11px] font-semibold text-slate-700 inline-flex items-center gap-1"
+                          >
+                            <Plus className="w-3 h-3" /> {m.name}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Single-date custom override */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="text-xs font-semibold text-slate-700">
+                    নির্দিষ্ট তারিখের পালা বদল (ঐচ্ছিক)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input
+                      type="date"
+                      value={overrideDate}
+                      onChange={(e) => setOverrideDate(e.target.value)}
+                      className="sm:col-span-5 min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold tabular-nums"
+                    />
+                    <select
+                      value={overrideMemberId}
+                      onChange={(e) => setOverrideMemberId(e.target.value)}
+                      className="sm:col-span-5 min-h-[38px] px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
+                    >
+                      <option value="">সদস্য নির্বাচন...</option>
+                      {sortedMembers
+                        .filter((m) => m.enabled)
+                        .map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!overrideDate || !overrideMemberId) return;
+                        setRosterCustom((prev) => ({
+                          ...prev,
+                          [overrideDate]: overrideMemberId,
+                        }));
+                        setOverrideMemberId('');
+                      }}
+                      className="sm:col-span-2 min-h-[38px] px-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold"
+                    >
+                      যোগ
+                    </button>
+                  </div>
+                  {Object.keys(rosterCustom).length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {Object.entries(rosterCustom)
+                        .sort(([a], [b]) => a.localeCompare(b))
+                        .map(([d, mid]) => (
+                          <span
+                            key={d}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-teal-200 text-[11px] font-medium text-slate-800"
+                          >
+                            {formatBengaliDate(d).split(',')[0]}:{' '}
+                            <strong>{members.find((m) => m.id === mid)?.name || mid}</strong>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setRosterCustom((prev) => {
+                                  const next = { ...prev };
+                                  delete next[d];
+                                  return next;
+                                })
+                              }
+                              className="text-slate-400 hover:text-rose-600"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+
+          <button
+            type="submit"
+            className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition"
+          >
+            <Save className="w-4 h-4" />
+            সব সেটিংস সেভ করুন
+          </button>
         </form>
 
         {/* Right Column: Recurring Expense Heads + Member Management + Month-End Reset + Backup */}
@@ -1032,6 +1568,27 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </button>
               </div>
             )}
+          </section>
+
+          {/* Card 6: Install Mobile App (PWA) */}
+          <section className="bg-white border border-teal-200 rounded-2xl p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-teal-50 text-teal-700 shrink-0">
+                <Smartphone className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h4 className="text-sm font-bold text-slate-900">
+                  মোবাইল অ্যাপ হিসেবে ইনস্টল করুন (PWA)
+                </h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  প্লে-স্টোর ছাড়াই সরাসরি Android, iPhone বা কম্পিউটারের হোম স্ক্রিনে মেসখাতা অ্যাপ
+                  ইনস্টল করে অফলাইন সাপোর্টসহ দ্রুত ব্যবহার করুন।
+                </p>
+              </div>
+            </div>
+            <div>
+              <PWAInstallButton showFallbackAlways onToast={onToast} />
+            </div>
           </section>
         </div>
       </div>

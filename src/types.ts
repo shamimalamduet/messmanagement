@@ -39,10 +39,48 @@ export interface BazaarEntry {
   id: string;
   date: string; // YYYY-MM-DD
   memberId: string;
+  category?: 'bazaar' | 'gas';
   description: string;
   amount: number;
+  /** Portion paid from the shopper's advance deposit balance */
+  advanceAmount?: number;
+  /** Portion paid out of shopper's own pocket (credited via linkedDepositId) */
+  cashAmount?: number;
   linkedDepositId?: string;
+  receiptImage?: string; // Compressed JPEG/WebP data URL (<= 160KB)
   createdAt: string;
+}
+
+export interface MealLeave {
+  id: string;
+  memberId: string;
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD
+  reason?: string;
+  createdAt: string;
+}
+
+export interface BazaarRosterConfig {
+  enabled: boolean;
+  startDate: string; // YYYY-MM-DD anchor date
+  memberOrder: string[]; // Ordered member IDs in rotation
+  /** 'all_days' = every day except offDates; 'selected_days' = only scheduledDates */
+  scheduleMode?: 'all_days' | 'selected_days';
+  /** Explicit YYYY-MM-DD bazaar dates when scheduleMode is 'selected_days' */
+  scheduledDates?: string[];
+  /** Explicit YYYY-MM-DD dates deleted/marked no-bazaar when scheduleMode is 'all_days' */
+  offDates?: string[];
+  /** Optional single-date primary shopper overrides: YYYY-MM-DD -> memberId */
+  customAssignments?: Record<string, string>;
+  /** Optional single-date alternate shopper overrides: YYYY-MM-DD -> memberId */
+  alternateAssignments?: Record<string, string>;
+}
+
+export interface PaymentInfo {
+  bkash?: string;
+  nagad?: string;
+  rocket?: string;
+  note?: string;
 }
 
 export interface ExpenseHead {
@@ -98,6 +136,16 @@ export interface AppSettings {
   reminderSound: boolean;
   /** Auto-download PNG report when a scheduled report time triggers */
   autoPngOnScheduledReport?: boolean;
+  /** Warn and require confirmation before saving meals on a future date */
+  warnFutureDateEntry?: boolean;
+  /** Restrict allowed dates in Border Self-Entry portal */
+  borderPortalDateMode?: 'today_tomorrow' | 'today_only' | 'any';
+  /** When true, destructive/manager actions require Google Sign-In with an authorized manager email */
+  managerLockEnabled?: boolean;
+  /** Optional mobile banking numbers shown in WhatsApp due reminders */
+  paymentInfo?: PaymentInfo;
+  /** Rotating daily bazaar duty schedule */
+  bazaarRoster?: BazaarRosterConfig;
 }
 
 export interface ManagerNotification {
@@ -121,6 +169,10 @@ export interface MonthData {
   bazaarEntries: BazaarEntry[];
   expenseHeads: ExpenseHead[];
   deposits: DepositEntry[];
+  /** Carry-forward balance from previous month (+ = পাবে/credit, - = দিবে/due) */
+  openingBalances?: Record<string, number>;
+  /** Member IDs whose monthly balance has been settled (পরিশোধিত) */
+  settledMemberIds?: string[];
 }
 
 export interface MonthlyArchive extends MonthData {
@@ -137,6 +189,7 @@ export interface AppState {
   archives: Record<string, MonthlyArchive>;
   settings: AppSettings;
   notifications: ManagerNotification[];
+  mealLeaves: MealLeave[];
 }
 
 export type ActiveTab = 'entry' | 'bazaar' | 'summary' | 'settings';

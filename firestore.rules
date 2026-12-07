@@ -8,7 +8,7 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------
-    // Global Validation Primitives (Direct Access Mode — No Login Required)
+    // Global Validation & Tiered Identity Primitives
     // ---------------------------------------------------------
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
@@ -30,12 +30,32 @@ service cloud.firestore {
       return resource.data;
     }
 
+    function isSignedInVerified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedInVerified() && request.auth.token.email == 'shamimalam.doict@gmail.com';
+    }
+
     function messExists(messId) {
       return exists(/databases/$(database)/documents/messes/$(messId));
     }
 
+    function messDoc(messId) {
+      return get(/databases/$(database)/documents/messes/$(messId)).data;
+    }
+
     function messOwnerId(messId) {
-      return get(/databases/$(database)/documents/messes/$(messId)).data.ownerId;
+      return messDoc(messId).ownerId;
+    }
+
+    // Allows open workspace writes until the manager activates Google Sign-In Manager Lock (`managerLockEnabled == true`).
+    // Once locked, manager/destructive actions require verified Google Sign-In as the admin.
+    function isManagerUnlocked(messId) {
+      return !('managerLockEnabled' in messDoc(messId)) ||
+        messDoc(messId).managerLockEnabled == false ||
+        isBootstrappedAdmin();
     }
 
     function isOptionalMealVal(val) {
@@ -60,6 +80,8 @@ service cloud.firestore {
           'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
           'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
+          'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
+          'paymentInfo', 'bazaarRoster',
           'ownerId', 'updatedAt'
         ]) &&
         data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 80 &&
@@ -72,6 +94,11 @@ service cloud.firestore {
         isValidStringList(data.reminderTimes, 6) &&
         data.reminderSound is bool &&
         data.autoPngOnScheduledReport is bool &&
+        (!('warnFutureDateEntry' in data) || data.warnFutureDateEntry is bool) &&
+        (!('borderPortalDateMode' in data) || data.borderPortalDateMode in ['today_tomorrow', 'today_only', 'any']) &&
+        (!('managerLockEnabled' in data) || data.managerLockEnabled is bool) &&
+        (!('paymentInfo' in data) || (data.paymentInfo is map && data.paymentInfo.size() <= 6)) &&
+        (!('bazaarRoster' in data) || (data.bazaarRoster is map && data.bazaarRoster.size() <= 10)) &&
         isValidId(data.ownerId) &&
         data.updatedAt is timestamp;
     }
@@ -135,17 +162,22 @@ service cloud.firestore {
           'description', 'amount', 'linkedDepositId', 'submittedByUid', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'messId', 'ownerId', 'monthKey', 'date', 'memberId',
-          'description', 'amount', 'linkedDepositId', 'submittedByUid', 'createdAt'
+          'messId', 'ownerId', 'monthKey', 'date', 'memberId', 'category',
+          'description', 'amount', 'advanceAmount', 'cashAmount',
+          'linkedDepositId', 'receiptImage', 'submittedByUid', 'createdAt'
         ]) &&
         data.messId == messId &&
         isValidId(data.ownerId) &&
         isValidMonthKey(data.monthKey) &&
         isValidDateStr(data.date) &&
         isValidId(data.memberId) &&
+        (!('category' in data) || data.category in ['bazaar', 'gas']) &&
         data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
         data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        (!('advanceAmount' in data) || (data.advanceAmount is number && data.advanceAmount >= 0 && data.advanceAmount <= 10000000)) &&
+        (!('cashAmount' in data) || (data.cashAmount is number && data.cashAmount >= 0 && data.cashAmount <= 10000000)) &&
         data.linkedDepositId is string && data.linkedDepositId.size() <= 128 &&
+        (!('receiptImage' in data) || (data.receiptImage is string && data.receiptImage.size() <= 180000)) &&
         isValidId(data.submittedByUid) &&
         data.createdAt is timestamp;
     }
@@ -252,7 +284,7 @@ service cloud.firestore {
         isValidMonthKey(data.monthKey) &&
         data.archivedAt is timestamp &&
         isValidId(data.archivedByUid) &&
-        (!('backupType' in data) || data.backupType in ['month_close', 'current_reset']) &&
+        (!('backupType' in data) || data.backupType in ['month_close', 'current_reset', 'manual_backup']) &&
         (!('snapshotJson' in data) || (data.snapshotJson is string && data.snapshotJson.size() <= 900000));
     }
 
@@ -276,6 +308,31 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMonthMeta(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerId', 'monthKey', 'openingBalances', 'settledMemberIds', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'monthKey', 'openingBalances', 'settledMemberIds', 'updatedAt']) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidMonthKey(data.monthKey) &&
+        data.openingBalances is map && data.openingBalances.size() <= 50 &&
+        isValidStringList(data.settledMemberIds, 50) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMealLeave(data, messId) {
+      return data.keys().hasAll(['messId', 'ownerId', 'memberId', 'startDate', 'endDate', 'reason', 'submittedByUid', 'createdAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'memberId', 'startDate', 'endDate', 'reason', 'submittedByUid', 'createdAt']) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidId(data.memberId) &&
+        isValidDateStr(data.startDate) &&
+        isValidDateStr(data.endDate) &&
+        data.endDate >= data.startDate &&
+        data.reason is string && data.reason.size() <= 120 &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Mess Workspace & Subcollections (Scoped to valid messId)
     // ---------------------------------------------------------
@@ -289,10 +346,14 @@ service cloud.firestore {
         isValidMessWorkspace(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().updatedAt == request.time &&
+        (!('managerLockEnabled' in existing()) || existing().managerLockEnabled == false || isBootstrappedAdmin()) &&
+        (!('managerLockEnabled' in incoming()) || incoming().managerLockEnabled == false || isBootstrappedAdmin()) &&
         incoming().diff(existing()).affectedKeys().hasOnly([
           'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
-          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport', 'updatedAt'
+          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
+          'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
+          'paymentInfo', 'bazaarRoster', 'updatedAt'
         ]);
       allow delete: if false;
 
@@ -305,7 +366,8 @@ service cloud.firestore {
           isValidManagerPrivate(incoming(), messId) &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
         allow update: if isValidId(messId) &&
           isValidId(docId) &&
           isValidManagerPrivate(incoming(), messId) &&
@@ -313,8 +375,9 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
+          isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['managerEmails', 'managerWhatsApp', 'updatedAt']);
-        allow delete: if isValidId(messId) && isValidId(docId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(docId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
       // Border Directory
@@ -326,7 +389,8 @@ service cloud.firestore {
           isValidMember(incoming(), messId) &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
         allow update: if isValidId(messId) &&
           isValidId(memberId) &&
           isValidMember(incoming(), messId) &&
@@ -334,8 +398,9 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
+          isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['name', 'enabled', 'isManager', 'order', 'updatedAt']);
-        allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
       // Border Phone Numbers
@@ -347,7 +412,8 @@ service cloud.firestore {
           isValidMemberPrivate(incoming(), messId) &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
         allow update: if isValidId(messId) &&
           isValidId(memberId) &&
           isValidMemberPrivate(incoming(), messId) &&
@@ -355,11 +421,12 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
+          isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'updatedAt']);
-        allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
-      // Daily Meals
+      // Daily Meals (Borders can always self-enter & update)
       match /meals/{mealDocId} {
         allow get: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -385,7 +452,7 @@ service cloud.firestore {
         allow delete: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
       }
 
-      // Bazaar Entries
+      // Bazaar Entries (Create open for borders; edit/delete protected by Manager Lock)
       match /bazaar/{bazaarId} {
         allow get: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -395,11 +462,22 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           messExists(messId) &&
           incoming().ownerId == messOwnerId(messId);
-        allow update: if false;
-        allow delete: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(bazaarId) &&
+          isValidBazaar(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().createdAt == existing().createdAt &&
+          messExists(messId) &&
+          isManagerUnlocked(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'memberId', 'category', 'description', 'amount', 'advanceAmount', 'cashAmount', 'linkedDepositId', 'receiptImage', 'submittedByUid'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(bazaarId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
-      // Deposits
+      // Deposits (Create open for border bazaar/home deposit; edit/delete protected by Manager Lock)
       match /deposits/{depositId} {
         allow get: if isValidId(messId) && isValidId(depositId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -409,11 +487,22 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           messExists(messId) &&
           incoming().ownerId == messOwnerId(messId);
-        allow update: if false;
-        allow delete: if isValidId(messId) && isValidId(depositId) && messExists(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(depositId) &&
+          isValidDeposit(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().createdAt == existing().createdAt &&
+          messExists(messId) &&
+          isManagerUnlocked(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'memberId', 'amount', 'note', 'source', 'submittedByUid'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(depositId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
-      // Monthly Expense Heads
+      // Monthly Expense Heads (Manager-protected when lock is ON)
       match /expenseHeads/{expenseDocId} {
         allow get: if isValidId(messId) && isValidId(expenseDocId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -422,7 +511,8 @@ service cloud.firestore {
           isValidExpenseHead(incoming(), messId) &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
         allow update: if isValidId(messId) &&
           isValidId(expenseDocId) &&
           isValidExpenseHead(incoming(), messId) &&
@@ -432,12 +522,13 @@ service cloud.firestore {
           incoming().headId == existing().headId &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
+          isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'amount', 'isDefault', 'splitMode',
             'excludedMemberIds', 'includedMemberIds', 'customMemberAmounts',
             'order', 'updatedAt'
           ]);
-        allow delete: if isValidId(messId) && isValidId(expenseDocId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(expenseDocId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
       // Meal Update / Late Audit Logs
@@ -451,7 +542,7 @@ service cloud.firestore {
           messExists(messId) &&
           incoming().ownerId == messOwnerId(messId);
         allow update: if false;
-        allow delete: if isValidId(messId) && isValidId(logId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(logId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
       // Notifications
@@ -473,10 +564,10 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           messExists(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly(['read']);
-        allow delete: if isValidId(messId) && isValidId(notifId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(notifId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
-      // Monthly Archives Metadata & Reset Snapshots
+      // Monthly Archives Metadata & Reset/Manual Snapshots
       match /archives/{archiveId} {
         allow get: if isValidId(messId) && isValidId(archiveId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -485,9 +576,10 @@ service cloud.firestore {
           isValidArchive(incoming(), messId) &&
           incoming().archivedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
         allow update: if false;
-        allow delete: if isValidId(messId) && isValidId(archiveId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(archiveId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
       // Recurring Default Expense Head Templates
@@ -499,7 +591,8 @@ service cloud.firestore {
           isValidExpenseTemplate(incoming(), messId) &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
         allow update: if isValidId(messId) &&
           isValidId(templateId) &&
           isValidExpenseTemplate(incoming(), messId) &&
@@ -507,10 +600,52 @@ service cloud.firestore {
           incoming().ownerId == existing().ownerId &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
+          isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'enabled', 'isDefault', 'splitMode', 'excludedMemberIds', 'order', 'updatedAt'
           ]);
-        allow delete: if isValidId(messId) && isValidId(templateId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(templateId) && messExists(messId) && isManagerUnlocked(messId);
+      }
+
+      // Per-month Carry-Forward Opening Balances & Settled Member Statuses
+      match /monthMeta/{monthKey} {
+        allow get: if isValidId(messId) && isValidMonthKey(monthKey) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidMonthKey(monthKey) &&
+          isValidMonthMeta(incoming(), messId) &&
+          incoming().monthKey == monthKey &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
+        allow update: if isValidId(messId) &&
+          isValidMonthKey(monthKey) &&
+          isValidMonthMeta(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().monthKey == existing().monthKey &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          isManagerUnlocked(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'openingBalances', 'settledMemberIds', 'updatedAt'
+          ]);
+        allow delete: if isValidId(messId) && isValidMonthKey(monthKey) && messExists(messId) && isManagerUnlocked(messId);
+      }
+
+      // Border Meal-Off / Leave Schedules
+      match /mealLeaves/{leaveId} {
+        allow get: if isValidId(messId) && isValidId(leaveId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(leaveId) &&
+          isValidMealLeave(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if false;
+        allow delete: if isValidId(messId) && isValidId(leaveId) && messExists(messId);
       }
     }
   }

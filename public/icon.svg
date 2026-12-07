@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#0d5e58" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <!-- Ledger sheet with rounded corners -->
+  <rect x="118" y="96" width="276" height="320" rx="28" fill="#ffffff" />
+  <!-- Ledger header bar -->
+  <path d="M146 96 H366 A28 28 0 0 1 394 124 V166 H118 V124 A28 28 0 0 1 146 96 Z" fill="#ccfbf1" />
+  <!-- Binder dots -->
+  <circle cx="176" cy="131" r="10" fill="#0f766e" />
+  <circle cx="256" cy="131" r="10" fill="#0f766e" />
+  <circle cx="336" cy="131" r="10" fill="#0f766e" />
+  <!-- Meal bowl icon accent -->
+  <path d="M180 248 H332 C332 288 298 318 256 318 C214 318 180 288 180 248 Z" fill="#0f766e" />
+  <rect x="218" y="324" width="76" height="14" rx="7" fill="#0f766e" />
+  <!-- Steam lines -->
+  <path d="M222 224 C222 210 232 210 232 196" stroke="#14b8a6" stroke-width="10" stroke-linecap="round" fill="none" />
+  <path d="M256 220 C256 204 266 204 266 190" stroke="#14b8a6" stroke-width="10" stroke-linecap="round" fill="none" />
+  <path d="M290 224 C290 210 300 210 300 196" stroke="#14b8a6" stroke-width="10" stroke-linecap="round" fill="none" />
+  <!-- Ledger check lines -->
+  <rect x="164" y="362" width="110" height="16" rx="8" fill="#cbd5e1" />
+  <circle cx="322" cy="370" r="18" fill="#059669" />
+  <path d="M313 370 L320 377 L332 363" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</svg>

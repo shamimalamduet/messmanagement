@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
+  CalendarOff,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -8,6 +10,7 @@ import {
   ChevronUp,
   Clock,
   Copy,
+  CopyPlus,
   Download,
   Link2,
   Loader2,
@@ -16,11 +19,25 @@ import {
   Plus,
   RotateCcw,
   Save,
+  ShoppingBasket,
+  Trash2,
   Wallet,
   X,
 } from 'lucide-react';
-import { AppSettings, DailyMealEntry, DepositEntry, MealUpdateLog, Member } from '../types';
+import {
+  AppSettings,
+  DailyMealEntry,
+  DepositEntry,
+  MealLeave,
+  MealUpdateLog,
+  Member,
+} from '../types';
 import { calculateDailySummary } from '../utils/calculations';
+import {
+  getActiveLeaveForMember,
+  getBazaarDutyMember,
+  getLeavesOnDate,
+} from '../utils/rosterAndMedia';
 import {
   checkIsLateEntry,
   formatBengaliDate,
@@ -52,8 +69,11 @@ interface MealEntryTabProps {
   mealsByDate: Record<string, Record<string, DailyMealEntry>>;
   updateLogsByDate: Record<string, MealUpdateLog[]>;
   deposits: DepositEntry[];
+  mealLeaves?: MealLeave[];
   settings: AppSettings;
   scrollToReportToken?: number;
+  isManagerLocked?: boolean;
+  onRequireManagerLogin?: () => void;
   onSaveMealAndDeposit: (payload: {
     date: string;
     memberId: string;
@@ -68,6 +88,14 @@ interface MealEntryTabProps {
     shouldOfferEmail: boolean;
     updateLog?: MealUpdateLog;
   };
+  onCopyYesterdayMeals?: (targetDate: string) => void;
+  onAddMealLeave?: (leave: {
+    memberId: string;
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  }) => void;
+  onDeleteMealLeave?: (leaveId: string) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
@@ -80,9 +108,15 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   mealsByDate,
   updateLogsByDate,
   deposits,
+  mealLeaves = [],
   settings,
   scrollToReportToken = 0,
+  isManagerLocked = false,
+  onRequireManagerLogin,
   onSaveMealAndDeposit,
+  onCopyYesterdayMeals,
+  onAddMealLeave,
+  onDeleteMealLeave,
   onToast,
 }) => {
   const reportSectionRef = useRef<HTMLElement>(null);
@@ -124,7 +158,59 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   const [copiedText, setCopiedText] = useState(false);
   const [showTextPreview, setShowTextPreview] = useState(false);
 
+  // Leave modal, Copy-Yesterday confirm, Future-Date confirm states
+  const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
+  const [leaveMemberId, setLeaveMemberId] = useState<string>('');
+  const [leaveStartDate, setLeaveStartDate] = useState<string>(() => getDhakaDateString());
+  const [leaveEndDate, setLeaveEndDate] = useState<string>(() => shiftDateString(getDhakaDateString(), 2));
+  const [leaveReason, setLeaveReason] = useState<string>('');
+  const [confirmCopyOpen, setConfirmCopyOpen] = useState(false);
+  const [pendingFutureSubmit, setPendingFutureSubmit] = useState<{
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+    depositAmount: number | null;
+  } | null>(null);
+
   const todayDhaka = getDhakaDateString();
+  const isFutureDate = selectedDate > todayDhaka;
+  const yesterdayDate = shiftDateString(selectedDate, -1);
+  const yesterdayMeals = mealsByDate[yesterdayDate] || {};
+  const yesterdayEnteredCount = useMemo(
+    () =>
+      Object.values(yesterdayMeals).filter(
+        (e) =>
+          (e.morning !== null && e.morning > 0) ||
+          (e.noon !== null && e.noon > 0) ||
+          (e.night !== null && e.night > 0)
+      ).length,
+    [yesterdayMeals]
+  );
+
+  const leavesToday = useMemo(
+    () => getLeavesOnDate(mealLeaves, selectedDate),
+    [mealLeaves, selectedDate]
+  );
+  const selectedMemberLeave = useMemo(
+    () => getActiveLeaveForMember(mealLeaves, selectedMemberId, selectedDate),
+    [mealLeaves, selectedMemberId, selectedDate]
+  );
+  const selectedMemberYesterday = selectedMemberId ? yesterdayMeals[selectedMemberId] : undefined;
+  const dutyToday = useMemo(
+    () => getBazaarDutyMember(selectedDate, members, settings.bazaarRoster, mealLeaves),
+    [selectedDate, members, settings.bazaarRoster, mealLeaves]
+  );
+  const dutyTomorrow = useMemo(
+    () =>
+      getBazaarDutyMember(
+        shiftDateString(selectedDate, 1),
+        members,
+        settings.bazaarRoster,
+        mealLeaves
+      ),
+    [selectedDate, members, settings.bazaarRoster, mealLeaves]
+  );
+
   const dayMeals = mealsByDate[selectedDate] || {};
   const dayLogs = updateLogsByDate[selectedDate] || [];
   const hasUpdates = dayLogs.length > 0;
@@ -343,6 +429,47 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     setIsEntryModalOpen(true);
   };
 
+  const executeMealSave = (vals: {
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+    depositAmount: number | null;
+  }) => {
+    persistSelectedMember(selectedMemberId);
+
+    const result = onSaveMealAndDeposit({
+      date: selectedDate,
+      memberId: selectedMemberId,
+      morning: vals.morning,
+      noon: vals.noon,
+      night: vals.night,
+      depositAmount: vals.depositAmount,
+      depositNote: 'হোম পেজ থেকে দৈনিক জমা',
+      isExistingEdit: hasExistingMealEntry,
+    });
+
+    if (result.saved) {
+      handleClearFields();
+      setIsEntryModalOpen(false);
+      setPendingFutureSubmit(null);
+      if (result.shouldOfferEmail && result.updateLog) {
+        const sentence = formatUpdateLogSentence(result.updateLog);
+        const subject = `🔄 মিল আপডেট অ্যালার্ট (${formatBengaliDate(selectedDate)}) — ${settings.messName}`;
+        const waLine = settings.managerWhatsApp.trim()
+          ? `\n• ম্যানেজার WhatsApp: ${settings.managerWhatsApp.trim()}`
+          : '';
+        const body = `সম্মানিত ম্যানেজার,\n\nসময়সীমা পার হওয়ার পর নিচের মিল এন্ট্রি/আপডেট সম্পন্ন হয়েছে:\n\n• ${sentence}\n• তারিখ: ${formatBengaliDate(
+          selectedDate
+        )}${waLine}\n\n(সংযুক্ত PNG রিপোর্ট ছবিটি দেখুন)\n\n— ${settings.messName}`;
+        setLastEmailAlert({
+          subject,
+          body,
+          summaryText: sentence,
+        });
+      }
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedMemberId) return;
@@ -362,38 +489,66 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
       return;
     }
 
-    persistSelectedMember(selectedMemberId);
-
-    const result = onSaveMealAndDeposit({
-      date: selectedDate,
-      memberId: selectedMemberId,
+    const payload = {
       morning: mVal,
       noon: nVal,
       night: niVal,
       depositAmount: depVal && depVal > 0 ? depVal : null,
-      depositNote: 'হোম পেজ থেকে দৈনিক জমা',
-      isExistingEdit: hasExistingMealEntry,
-    });
+    };
 
-    if (result.saved) {
-      handleClearFields();
-      setIsEntryModalOpen(false);
-      if (result.shouldOfferEmail && result.updateLog) {
-        const sentence = formatUpdateLogSentence(result.updateLog);
-        const subject = `🔄 মিল আপডেট অ্যালার্ট (${formatBengaliDate(selectedDate)}) — ${settings.messName}`;
-        const waLine = settings.managerWhatsApp.trim()
-          ? `\n• ম্যানেজার WhatsApp: ${settings.managerWhatsApp.trim()}`
-          : '';
-        const body = `সম্মানিত ম্যানেজার,\n\nসময়সীমা পার হওয়ার পর নিচের মিল এন্ট্রি/আপডেট সম্পন্ন হয়েছে:\n\n• ${sentence}\n• তারিখ: ${formatBengaliDate(
-          selectedDate
-        )}${waLine}\n\n(সংযুক্ত PNG রিপোর্ট ছবিটি দেখুন)\n\n— ${settings.messName}`;
-        setLastEmailAlert({
-          subject,
-          body,
-          summaryText: sentence,
-        });
-      }
+    if (settings.warnFutureDateEntry !== false && selectedDate > todayDhaka) {
+      setPendingFutureSubmit(payload);
+      return;
     }
+
+    executeMealSave(payload);
+  };
+
+  const handleFillSingleYesterday = () => {
+    if (!selectedMemberYesterday) {
+      onToast('গতকাল এই সদস্যের কোনো মিল এন্ট্রি পাওয়া যায়নি।', 'info');
+      return;
+    }
+    setMorningInput(
+      selectedMemberYesterday.morning !== null && selectedMemberYesterday.morning > 0
+        ? toBnDigits(String(selectedMemberYesterday.morning))
+        : ''
+    );
+    setNoonInput(
+      selectedMemberYesterday.noon !== null && selectedMemberYesterday.noon > 0
+        ? toBnDigits(String(selectedMemberYesterday.noon))
+        : ''
+    );
+    setNightInput(
+      selectedMemberYesterday.night !== null && selectedMemberYesterday.night > 0
+        ? toBnDigits(String(selectedMemberYesterday.night))
+        : ''
+    );
+    onToast('গতকালের মিল বসানো হয়েছে — যাচাই করে সেভ করুন।', 'info');
+  };
+
+  const handleOpenLeaveModal = () => {
+    setLeaveMemberId(selectedMemberId || activeMembers[0]?.id || '');
+    setLeaveStartDate(selectedDate);
+    setLeaveEndDate(shiftDateString(selectedDate, 2));
+    setLeaveReason('');
+    setIsLeaveModalOpen(true);
+  };
+
+  const handleLeaveSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddMealLeave || !leaveMemberId || !leaveStartDate || !leaveEndDate) return;
+    if (leaveEndDate < leaveStartDate) {
+      onToast('শেষের তারিখ শুরুর তারিখের আগে হতে পারবে না।', 'error');
+      return;
+    }
+    onAddMealLeave({
+      memberId: leaveMemberId,
+      startDate: leaveStartDate,
+      endDate: leaveEndDate,
+      reason: leaveReason.trim() || undefined,
+    });
+    setLeaveReason('');
   };
 
   const captureReportCanvas = useCallback(async () => {
@@ -580,6 +735,12 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
           <h2 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
             {formatBengaliDate(selectedDate)}
           </h2>
+          {isFutureDate && (
+            <p className="text-xs sm:text-sm text-amber-700 font-medium inline-flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              সতর্কতা: এটি ভবিষ্যতের তারিখ — ভুল করে অগ্রিম মিল এন্ট্রি দেবেন না।
+            </p>
+          )}
           {selectedDate === todayDhaka && lateStatus.isLate && (
             <p className="text-xs sm:text-sm text-amber-700 font-medium">
               ⏰ নির্ধারিত সময় ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) অতিক্রম করেছে — এখন এন্ট্রি বা পরিবর্তন করলে লেট এন্ট্রি হিসেবে আপডেট রিপোর্টে যুক্ত হবে।
@@ -587,7 +748,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
           )}
         </div>
 
-        {/* Right Controls: মিল এন্ট্রি (Popup Trigger) + বর্ডার লিংক কপি + Unified Date Stepper */}
+        {/* Right Controls: মিল এন্ট্রি + গতকালের কপি + ছুটি + বর্ডার লিংক + Date Stepper */}
         <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2.5 self-start lg:self-center">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -598,6 +759,37 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               <Plus className="w-4 h-4" />
               <span>মিল এন্ট্রি</span>
             </button>
+
+            {onCopyYesterdayMeals && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (yesterdayEnteredCount === 0) {
+                    onToast('গতকাল কোনো মিল এন্ট্রি পাওয়া যায়নি।', 'info');
+                    return;
+                  }
+                  setConfirmCopyOpen(true);
+                }}
+                title="গতকালের সকল সক্রিয় বর্ডারের মিল কপি করুন (ছুটির সদস্য বাদে)"
+                className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
+              >
+                <CopyPlus className="w-4 h-4 text-teal-700" />
+                <span>গতকাল কপি</span>
+              </button>
+            )}
+
+            {onAddMealLeave && (
+              <button
+                type="button"
+                onClick={handleOpenLeaveModal}
+                className="min-h-[42px] px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
+              >
+                <CalendarOff className="w-4 h-4 text-amber-700" />
+                <span>
+                  ছুটি{leavesToday.length > 0 ? ` (${toBnDigits(leavesToday.length)})` : ''}
+                </span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -655,6 +847,90 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Compact Contextual Strip: Today's Bazaar Duty Roster & Active Leaves */}
+      {(dutyToday.member || leavesToday.length > 0) && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {dutyToday.member && (
+            <div
+              className={`rounded-2xl px-4 py-3 flex items-center justify-between gap-3 border ${
+                dutyToday.isAlternateActing
+                  ? 'bg-amber-50/85 border-amber-300'
+                  : 'bg-teal-50/75 border-teal-200'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 ${
+                    dutyToday.isAlternateActing ? 'bg-amber-600' : 'bg-teal-700'
+                  }`}
+                >
+                  <ShoppingBasket className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div
+                    className={`text-[11px] font-semibold ${
+                      dutyToday.isAlternateActing ? 'text-amber-800' : 'text-teal-700'
+                    }`}
+                  >
+                    {selectedDate === todayDhaka ? 'আজকের বাজার ডিউটি' : 'নির্বাচিত দিনের বাজার ডিউটি'}
+                    {dutyToday.isAlternateActing
+                      ? ' · 🔄 অলটারনেট দায়িত্ব'
+                      : dutyToday.isCustomOverride
+                        ? ' · নির্ধারিত'
+                        : ''}
+                  </div>
+                  <div className="text-sm font-bold text-slate-900 truncate">
+                    {dutyToday.member.name}
+                  </div>
+                  {dutyToday.isAlternateActing && dutyToday.primaryMember ? (
+                    <div className="text-[11px] text-rose-700 truncate">
+                      মূল: <span className="line-through">{dutyToday.primaryMember.name}</span> (মেসে নেই)
+                    </div>
+                  ) : dutyToday.alternateMember ? (
+                    <div className="text-[11px] text-slate-600 truncate">
+                      অলটারনেট (বিকল্প): <strong className="text-slate-800">{dutyToday.alternateMember.name}</strong>
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+              {dutyTomorrow.member && (
+                <div className="text-right shrink-0">
+                  <div className="text-[11px] text-slate-500">পরের দিন</div>
+                  <div className="text-xs font-semibold text-slate-700">
+                    {dutyTomorrow.member.name}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {leavesToday.length > 0 && (
+            <div className="bg-amber-50/80 border border-amber-200 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-amber-800 inline-flex items-center gap-1">
+                  <CalendarOff className="w-3.5 h-3.5" />
+                  ছুটিতে / মিল অফ আছেন ({toBnDigits(leavesToday.length)} জন)
+                </div>
+                <div className="text-xs font-medium text-amber-950 truncate mt-0.5">
+                  {leavesToday
+                    .map((l) => members.find((m) => m.id === l.memberId)?.name || 'সদস্য')
+                    .join(', ')}
+                </div>
+              </div>
+              {onAddMealLeave && (
+                <button
+                  type="button"
+                  onClick={handleOpenLeaveModal}
+                  className="text-xs font-semibold text-amber-800 hover:underline whitespace-nowrap shrink-0"
+                >
+                  পরিচালনা
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Post-Cutoff Late Update Email Alert Banner */}
       {lastEmailAlert && (
@@ -941,6 +1217,22 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                             }}
                           >
                             {row.member.name}
+                            {getActiveLeaveForMember(mealLeaves, row.member.id, selectedDate) &&
+                            row.total === 0 ? (
+                              <span
+                                style={{
+                                  marginLeft: '6px',
+                                  fontSize: '11px',
+                                  color: '#92400e',
+                                  backgroundColor: '#fef3c7',
+                                  padding: '1px 6px',
+                                  borderRadius: '6px',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                ছুটি
+                              </span>
+                            ) : null}
                             {row.isLate ? (
                               <span
                                 style={{
@@ -1353,13 +1645,43 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                               (entry.noon !== null && entry.noon > 0) ||
                               (entry.night !== null && entry.night > 0))
                         );
+                        const isOnLeave = Boolean(
+                          getActiveLeaveForMember(mealLeaves, m.id, selectedDate)
+                        );
                         return (
                           <option key={m.id} value={m.id}>
-                            {m.name} {m.isManager ? '(ম্যানেজার)' : ''} {hasEntry ? '✓' : ''}
+                            {m.name} {m.isManager ? '(ম্যানেজার)' : ''}{' '}
+                            {isOnLeave ? '[ছুটি]' : ''} {hasEntry ? '✓' : ''}
                           </option>
                         );
                       })}
                     </select>
+
+                    {selectedMemberLeave && (
+                      <div className="mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900">
+                        🏖️ এই সদস্য {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} থেকে{' '}
+                        {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত ছুটিতে আছেন
+                        {selectedMemberLeave.reason ? ` (${selectedMemberLeave.reason})` : ''}।
+                      </div>
+                    )}
+
+                    {selectedMemberYesterday && (
+                      <div className="mt-2 flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                        <span className="text-slate-600">
+                          গতকাল: স {formatMealNum(selectedMemberYesterday.morning)} · দু{' '}
+                          {formatMealNum(selectedMemberYesterday.noon)} · রা{' '}
+                          {formatMealNum(selectedMemberYesterday.night)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleFillSingleYesterday}
+                          className="font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1 whitespace-nowrap"
+                        >
+                          <CopyPlus className="w-3.5 h-3.5" />
+                          গতকালের মিল বসান
+                        </button>
+                      </div>
+                    )}
 
                     {/* Current saved state */}
                     <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600">
@@ -1524,6 +1846,266 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                   </div>
                 </form>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMATION MODAL: Future Date Meal Entry Warning */}
+      {pendingFutureSubmit && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  ভবিষ্যতের তারিখে মিল সেভ করবেন?
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                  <strong>{formatBengaliDate(selectedDate)}</strong> এখনো আসেনি। আপনি কি নিশ্চিতভাবে
+                  এই তারিখে{' '}
+                  <strong>
+                    {activeMembers.find((m) => m.id === selectedMemberId)?.name || 'সদস্য'}
+                  </strong>
+                  -এর মিল এন্ট্রি সংরক্ষণ করতে চান?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingFutureSubmit(null)}
+                className="flex-1 min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => executeMealSave(pendingFutureSubmit)}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold transition"
+              >
+                হ্যাঁ, সেভ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIRMATION MODAL: Copy Yesterday's Meals for All Active Borders */}
+      {confirmCopyOpen && onCopyYesterdayMeals && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setConfirmCopyOpen(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
+                <CopyPlus className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">গতকালের মিল কপি করবেন?</h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                  <strong>{formatBengaliDate(yesterdayDate).split(',')[0]}</strong> তারিখের{' '}
+                  <strong>{toBnDigits(yesterdayEnteredCount)} জন</strong> সদস্যের মিল{' '}
+                  <strong>{formatBengaliDate(selectedDate).split(',')[0]}</strong> তারিখে কপি করা
+                  হবে। যাদের আগে থেকেই এন্ট্রি আছে বা যারা ছুটিতে আছেন তাদের বাদ দেওয়া হবে।
+                </p>
+                {isFutureDate && (
+                  <p className="text-xs font-semibold text-amber-700 mt-2">
+                    ⚠️ সতর্কতা: নির্বাচিত তারিখটি ভবিষ্যতের তারিখ।
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmCopyOpen(false)}
+                className="flex-1 min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800 transition"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyYesterdayMeals(selectedDate);
+                  setConfirmCopyOpen(false);
+                }}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition"
+              >
+                হ্যাঁ, কপি করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: Meal-Off / Leave Manager */}
+      {isLeaveModalOpen && onAddMealLeave && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsLeaveModalOpen(false);
+          }}
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-lg max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+              <div>
+                <h3 className="text-base sm:text-lg font-bold text-slate-900">
+                  ছুটি / মিল অফ ব্যবস্থাপনা
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  ছুটিতে থাকা সদস্যরা গতকালের মিল কপি থেকে স্বয়ংক্রিয়ভাবে বাদ যাবেন
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsLeaveModalOpen(false)}
+                aria-label="বন্ধ করুন"
+                className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto space-y-5">
+              <form onSubmit={handleLeaveSubmit} className="space-y-3 bg-slate-50 border border-slate-200 rounded-xl p-4">
+                <div className="text-xs font-bold text-slate-700">নতুন ছুটি যুক্ত করুন</div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">সদস্য</label>
+                  <select
+                    value={leaveMemberId}
+                    onChange={(e) => setLeaveMemberId(e.target.value)}
+                    required
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-medium text-slate-900"
+                  >
+                    {activeMembers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      শুরুর তারিখ
+                    </label>
+                    <input
+                      type="date"
+                      value={leaveStartDate}
+                      onChange={(e) => setLeaveStartDate(e.target.value)}
+                      required
+                      className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">
+                      শেষের তারিখ
+                    </label>
+                    <input
+                      type="date"
+                      value={leaveEndDate}
+                      min={leaveStartDate}
+                      onChange={(e) => setLeaveEndDate(e.target.value)}
+                      required
+                      className="w-full min-h-[40px] px-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold tabular-nums"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    কারণ (ঐচ্ছিক)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="যেমন: বাড়ি যাওয়া, অফিস ট্যুর..."
+                    value={leaveReason}
+                    onChange={(e) => setLeaveReason(e.target.value)}
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                >
+                  <CalendarOff className="w-4 h-4" />
+                  ছুটি সংরক্ষণ করুন
+                </button>
+              </form>
+
+              <div className="space-y-2">
+                <div className="text-xs font-bold text-slate-700">
+                  সংরক্ষিত ছুটির তালিকা ({toBnDigits(mealLeaves.length)} টি)
+                </div>
+                {mealLeaves.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-xl">
+                    বর্তমানে কোনো ছুটি যুক্ত করা নেই।
+                  </p>
+                ) : (
+                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+                    {[...mealLeaves]
+                      .sort((a, b) => b.startDate.localeCompare(a.startDate))
+                      .map((lv) => {
+                        const mem = members.find((m) => m.id === lv.memberId);
+                        const isActiveOnSelected =
+                          lv.startDate <= selectedDate && selectedDate <= lv.endDate;
+                        return (
+                          <div
+                            key={lv.id}
+                            className={`px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs ${
+                              isActiveOnSelected ? 'bg-amber-50/70' : 'bg-white'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold text-slate-900 truncate">
+                                {mem?.name || 'সদস্য'}
+                                {isActiveOnSelected && (
+                                  <span className="ml-1.5 text-[10px] font-semibold text-amber-800 bg-amber-200/70 px-1.5 py-0.5 rounded">
+                                    চলমান
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-slate-600 mt-0.5">
+                                {formatBengaliDate(lv.startDate).split(',')[0]} —{' '}
+                                {formatBengaliDate(lv.endDate).split(',')[0]}
+                                {lv.reason ? ` · ${lv.reason}` : ''}
+                              </div>
+                            </div>
+                            {onDeleteMealLeave && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (isManagerLocked) {
+                                    onRequireManagerLogin?.();
+                                    return;
+                                  }
+                                  onDeleteMealLeave(lv.id);
+                                }}
+                                aria-label="ছুটি মুছুন"
+                                className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0 transition"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>

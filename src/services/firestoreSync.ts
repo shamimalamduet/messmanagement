@@ -24,15 +24,18 @@ import {
   AppSettings,
   AppState,
   BazaarEntry,
+  BazaarRosterConfig,
   DailyMealEntry,
   DefaultExpenseTemplate,
   DepositEntry,
   ExpenseHead,
   ManagerNotification,
+  MealLeave,
   MealUpdateLog,
   Member,
   MonthData,
   MonthlyArchive,
+  PaymentInfo,
 } from '../types';
 import {
   createDefaultExpenseTemplates,
@@ -268,20 +271,28 @@ export async function migrateStateToCloud(
     for (const baz of monthData.bazaarEntries || []) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(baz.date) || !(baz.amount > 0)) continue;
       const bid = safeDocId(baz.id);
+      const bazData: Record<string, unknown> = {
+        messId: MESS_ID,
+        ownerId,
+        monthKey: mk,
+        date: baz.date,
+        memberId: safeDocId(baz.memberId),
+        category: baz.category === 'gas' ? 'gas' : 'bazaar',
+        description: clipStr(baz.description, 200, 'বাজার'),
+        amount: clampNum(baz.amount, 0.01, 10000000),
+        linkedDepositId: clipStr(baz.linkedDepositId, 128),
+        submittedByUid,
+        createdAt: serverTimestamp(),
+      };
+      if (typeof baz.advanceAmount === 'number' && !Number.isNaN(baz.advanceAmount)) {
+        bazData.advanceAmount = clampNum(baz.advanceAmount, 0, 10000000);
+      }
+      if (typeof baz.cashAmount === 'number' && !Number.isNaN(baz.cashAmount)) {
+        bazData.cashAmount = clampNum(baz.cashAmount, 0, 10000000);
+      }
       ops.push({
         ref: doc(db, 'messes', MESS_ID, 'bazaar', bid),
-        data: {
-          messId: MESS_ID,
-          ownerId,
-          monthKey: mk,
-          date: baz.date,
-          memberId: safeDocId(baz.memberId),
-          description: clipStr(baz.description, 200, 'বাজার'),
-          amount: clampNum(baz.amount, 0.01, 10000000),
-          linkedDepositId: clipStr(baz.linkedDepositId, 128),
-          submittedByUid,
-          createdAt: serverTimestamp(),
-        },
+        data: bazData,
       });
     }
 
@@ -469,6 +480,11 @@ export function subscribeToMessData(
   let allExpenseHeads: ExpenseHeadDocRow[] = [];
   let allUpdateLogs: UpdateLogDocRow[] = [];
   let allNotifications: ManagerNotification[] = [];
+  let allMealLeaves: MealLeave[] = [];
+  let monthMetaByKey: Record<
+    string,
+    { openingBalances: Record<string, number>; settledMemberIds: string[] }
+  > = {};
   let archiveMetaMap: Record<
     string,
     {
@@ -532,6 +548,7 @@ export function subscribeToMessData(
         .sort((a, b) => a.order - b.order)
         .map((h) => h.head);
 
+      const metaForMonth = monthMetaByKey[mk];
       return {
         monthKey: mk,
         mealsByDate,
@@ -542,6 +559,8 @@ export function subscribeToMessData(
             ? monthHeads
             : createExpenseHeadsFromTemplates(expenseTemplates),
         deposits,
+        openingBalances: metaForMonth?.openingBalances || {},
+        settledMemberIds: metaForMonth?.settledMemberIds || [],
       };
     };
 
@@ -587,6 +606,9 @@ export function subscribeToMessData(
         managerWhatsApp: privateConfig.managerWhatsApp,
       },
       notifications: allNotifications.slice(0, 60),
+      mealLeaves: [...allMealLeaves].sort(
+        (a, b) => a.startDate.localeCompare(b.startDate) || a.createdAt.localeCompare(b.createdAt)
+      ),
     };
 
     callbacks.onState(nextState, currentOwnerId);
@@ -609,6 +631,14 @@ export function subscribeToMessData(
         if (snap.exists()) {
           const d = snap.data();
           currentOwnerId = String(d.ownerId || currentOwnerId);
+          const rawPay =
+            d.paymentInfo && typeof d.paymentInfo === 'object'
+              ? (d.paymentInfo as PaymentInfo)
+              : undefined;
+          const rawRoster =
+            d.bazaarRoster && typeof d.bazaarRoster === 'object'
+              ? (d.bazaarRoster as BazaarRosterConfig)
+              : undefined;
           workspaceSettings = {
             messName: String(d.messName || 'মেসখাতা'),
             activeMonthKey: String(d.activeMonthKey || fallback.activeMonth.monthKey),
@@ -626,6 +656,49 @@ export function subscribeToMessData(
               : fallback.settings.reminderTimes,
             reminderSound: Boolean(d.reminderSound),
             autoPngOnScheduledReport: Boolean(d.autoPngOnScheduledReport),
+            warnFutureDateEntry:
+              d.warnFutureDateEntry !== undefined ? Boolean(d.warnFutureDateEntry) : true,
+            borderPortalDateMode:
+              d.borderPortalDateMode === 'today_only' || d.borderPortalDateMode === 'any'
+                ? d.borderPortalDateMode
+                : 'today_tomorrow',
+            managerLockEnabled: Boolean(d.managerLockEnabled),
+            paymentInfo: rawPay
+              ? {
+                  bkash: String(rawPay.bkash || ''),
+                  nagad: String(rawPay.nagad || ''),
+                  rocket: String(rawPay.rocket || ''),
+                  note: String(rawPay.note || ''),
+                }
+              : fallback.settings.paymentInfo,
+            bazaarRoster: rawRoster
+              ? {
+                  enabled: Boolean(rawRoster.enabled),
+                  startDate: String(
+                    rawRoster.startDate || fallback.settings.bazaarRoster?.startDate || ''
+                  ),
+                  memberOrder: Array.isArray(rawRoster.memberOrder)
+                    ? rawRoster.memberOrder.map(String)
+                    : [],
+                  scheduleMode:
+                    rawRoster.scheduleMode === 'selected_days' ? 'selected_days' : 'all_days',
+                  scheduledDates: Array.isArray(rawRoster.scheduledDates)
+                    ? rawRoster.scheduledDates.map(String)
+                    : [],
+                  offDates: Array.isArray(rawRoster.offDates)
+                    ? rawRoster.offDates.map(String)
+                    : [],
+                  customAssignments:
+                    rawRoster.customAssignments && typeof rawRoster.customAssignments === 'object'
+                      ? (rawRoster.customAssignments as Record<string, string>)
+                      : {},
+                  alternateAssignments:
+                    rawRoster.alternateAssignments &&
+                    typeof rawRoster.alternateAssignments === 'object'
+                      ? (rawRoster.alternateAssignments as Record<string, string>)
+                      : {},
+                }
+              : fallback.settings.bazaarRoster,
           };
           emitState();
         }
@@ -704,9 +777,22 @@ export function subscribeToMessData(
               id: docSnap.id,
               date: String(d.date || ''),
               memberId: String(d.memberId || ''),
+              category: d.category === 'gas' ? 'gas' : 'bazaar',
               description: String(d.description || ''),
               amount: Number(d.amount || 0),
+              advanceAmount:
+                typeof d.advanceAmount === 'number' && !Number.isNaN(d.advanceAmount)
+                  ? Number(d.advanceAmount)
+                  : undefined,
+              cashAmount:
+                typeof d.cashAmount === 'number' && !Number.isNaN(d.cashAmount)
+                  ? Number(d.cashAmount)
+                  : undefined,
               linkedDepositId: d.linkedDepositId ? String(d.linkedDepositId) : undefined,
+              receiptImage:
+                typeof d.receiptImage === 'string' && d.receiptImage.length > 0
+                  ? d.receiptImage
+                  : undefined,
               createdAt: tsToIso(d.createdAt),
             },
           };
@@ -767,6 +853,58 @@ export function subscribeToMessData(
     )
   );
 
+  // 4D. Meal Leaves (both Manager & Border Portal read so leave badges appear)
+  unsubs.push(
+    onSnapshot(
+      query(collection(db, 'messes', MESS_ID, 'mealLeaves'), where('messId', '==', MESS_ID)),
+      (snap) => {
+        allMealLeaves = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            id: docSnap.id,
+            memberId: String(d.memberId || ''),
+            startDate: String(d.startDate || ''),
+            endDate: String(d.endDate || ''),
+            reason: d.reason ? String(d.reason) : undefined,
+            createdAt: tsToIso(d.createdAt),
+          };
+        });
+        emitState();
+      },
+      onSubErr(`messes/${MESS_ID}/mealLeaves`)
+    )
+  );
+
+  // 4E. Deposits (both Manager & Border Portal read so live per-member advance balances work accurately)
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'messes', MESS_ID, 'deposits'),
+        where('messId', '==', MESS_ID)
+      ),
+      (snap) => {
+        allDeposits = snap.docs.map((docSnap) => {
+          const d = docSnap.data();
+          return {
+            monthKey: String(d.monthKey || ''),
+            entry: {
+              id: docSnap.id,
+              date: String(d.date || ''),
+              memberId: String(d.memberId || ''),
+              amount: Number(d.amount || 0),
+              note: d.note ? String(d.note) : undefined,
+              source:
+                d.source === 'bazaar' || d.source === 'home_entry' ? d.source : 'manual',
+              createdAt: tsToIso(d.createdAt),
+            },
+          };
+        });
+        emitState();
+      },
+      onSubErr(`messes/${MESS_ID}/deposits`)
+    )
+  );
+
   // Full workspace collections (loaded in Manager panel; skipped in lightweight Border Portal)
   if (isManager) {
     // 6. Member Phones
@@ -785,36 +923,6 @@ export function subscribeToMessData(
           emitState();
         },
         onSubErr(`messes/${MESS_ID}/memberPrivate`)
-      )
-    );
-
-    // 7. Deposits
-    unsubs.push(
-      onSnapshot(
-        query(
-          collection(db, 'messes', MESS_ID, 'deposits'),
-          where('messId', '==', MESS_ID)
-        ),
-        (snap) => {
-          allDeposits = snap.docs.map((docSnap) => {
-            const d = docSnap.data();
-            return {
-              monthKey: String(d.monthKey || ''),
-              entry: {
-                id: docSnap.id,
-                date: String(d.date || ''),
-                memberId: String(d.memberId || ''),
-                amount: Number(d.amount || 0),
-                note: d.note ? String(d.note) : undefined,
-                source:
-                  d.source === 'bazaar' || d.source === 'home_entry' ? d.source : 'manual',
-                createdAt: tsToIso(d.createdAt),
-              },
-            };
-          });
-          emitState();
-        },
-        onSubErr(`messes/${MESS_ID}/deposits`)
       )
     );
 
@@ -977,6 +1085,43 @@ export function subscribeToMessData(
           emitState();
         },
         onSubErr(`messes/${MESS_ID}/archives`)
+      )
+    );
+
+    // 13. Month Meta (carry-forward opening balances & settled member statuses)
+    unsubs.push(
+      onSnapshot(
+        query(collection(db, 'messes', MESS_ID, 'monthMeta'), where('messId', '==', MESS_ID)),
+        (snap) => {
+          const map: Record<
+            string,
+            { openingBalances: Record<string, number>; settledMemberIds: string[] }
+          > = {};
+          snap.docs.forEach((docSnap) => {
+            const d = docSnap.data();
+            const mk = String(d.monthKey || docSnap.id);
+            const rawOpen =
+              d.openingBalances && typeof d.openingBalances === 'object'
+                ? (d.openingBalances as Record<string, number>)
+                : {};
+            const cleanOpen: Record<string, number> = {};
+            for (const [k, v] of Object.entries(rawOpen)) {
+              const num = Number(v);
+              if (!Number.isNaN(num) && Math.abs(num) > 0.001) {
+                cleanOpen[k] = num;
+              }
+            }
+            map[mk] = {
+              openingBalances: cleanOpen,
+              settledMemberIds: Array.isArray(d.settledMemberIds)
+                ? d.settledMemberIds.map(String)
+                : [],
+            };
+          });
+          monthMetaByKey = map;
+          emitState();
+        },
+        onSubErr(`messes/${MESS_ID}/monthMeta`)
       )
     );
   }
@@ -1187,9 +1332,15 @@ export async function addBazaarToCloud(params: {
   date: string;
   memberId: string;
   memberName: string;
+  category?: 'bazaar' | 'gas';
   description: string;
   amount: number;
+  advanceAmount?: number;
+  cashAmount?: number;
   linkedDepositId?: string;
+  linkedDepositAmount?: number;
+  linkedDepositNote?: string;
+  receiptImage?: string;
   dhakaTime: string;
 }): Promise<void> {
   const path = `messes/${MESS_ID}/bazaar/${params.bazaarId}`;
@@ -1197,32 +1348,58 @@ export async function addBazaarToCloud(params: {
     const batch = writeBatch(db);
     const bid = safeDocId(params.bazaarId);
     const mid = safeDocId(params.memberId);
-    const cleanDesc = clipStr(params.description, 200, 'বাজার');
+    const category: 'bazaar' | 'gas' = params.category === 'gas' ? 'gas' : 'bazaar';
+    const cleanDesc =
+      category === 'gas'
+        ? clipStr(params.description || 'গ্যাস সিলিন্ডার', 200, 'গ্যাস সিলিন্ডার')
+        : clipStr(params.description, 200, 'বাজার');
     const cleanAmt = clampNum(params.amount, 0.01, 10000000);
     const depId = params.linkedDepositId ? safeDocId(params.linkedDepositId) : '';
+    const cleanDepAmt = depId
+      ? clampNum(params.linkedDepositAmount ?? cleanAmt, 0.01, 10000000)
+      : 0;
+    const cleanAdvAmt = clampNum(
+      params.advanceAmount ?? (depId ? Math.max(0, cleanAmt - cleanDepAmt) : cleanAmt),
+      0,
+      10000000
+    );
+    const cleanCashAmt = clampNum(
+      params.cashAmount ?? (depId ? cleanDepAmt : 0),
+      0,
+      10000000
+    );
 
-    batch.set(doc(db, 'messes', MESS_ID, 'bazaar', bid), {
+    const bazaarDocPayload: Record<string, unknown> = {
       messId: MESS_ID,
       ownerId: params.ownerId,
       monthKey: params.monthKey,
       date: params.date,
       memberId: mid,
+      category,
       description: cleanDesc,
       amount: cleanAmt,
+      advanceAmount: cleanAdvAmt,
+      cashAmount: cleanCashAmt,
       linkedDepositId: depId,
       submittedByUid: params.submittedByUid,
       createdAt: serverTimestamp(),
-    });
+    };
+    if (params.receiptImage && params.receiptImage.length <= 178000) {
+      bazaarDocPayload.receiptImage = params.receiptImage;
+    }
+    batch.set(doc(db, 'messes', MESS_ID, 'bazaar', bid), bazaarDocPayload);
 
-    if (depId) {
+    if (depId && cleanDepAmt > 0) {
+      const defaultNote =
+        category === 'gas' ? 'গ্যাস সিলিন্ডার বাবদ' : `বাজার বাবদ (${cleanDesc})`;
       batch.set(doc(db, 'messes', MESS_ID, 'deposits', depId), {
         messId: MESS_ID,
         ownerId: params.ownerId,
         monthKey: params.monthKey,
         date: params.date,
         memberId: mid,
-        amount: cleanAmt,
-        note: clipStr(`বাজার বাবদ (${cleanDesc})`, 200),
+        amount: cleanDepAmt,
+        note: clipStr(params.linkedDepositNote || defaultNote, 200),
         source: 'bazaar',
         submittedByUid: params.submittedByUid,
         createdAt: serverTimestamp(),
@@ -1233,7 +1410,7 @@ export async function addBazaarToCloud(params: {
     batch.set(doc(db, 'messes', MESS_ID, 'notifications', notifId), {
       messId: MESS_ID,
       ownerId: params.ownerId,
-      title: '🛒 নতুন বাজার এন্ট্রি',
+      title: category === 'gas' ? '🔥 নতুন গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 নতুন বাজার এন্ট্রি',
       message: clipStr(`${params.memberName} — ${cleanDesc} (৳${cleanAmt})`, 500),
       date: clipStr(params.date, 20),
       time: clipStr(params.dhakaTime, 20),
@@ -1248,6 +1425,121 @@ export async function addBazaarToCloud(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBazaarInCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  monthKey: string;
+  bazaarId: string;
+  date: string;
+  memberId: string;
+  category: 'bazaar' | 'gas';
+  description: string;
+  amount: number;
+  advanceAmount?: number;
+  cashAmount?: number;
+  prevLinkedDepositId?: string;
+  nextLinkedDepositId?: string;
+  nextLinkedDepositAmount?: number;
+  nextLinkedDepositNote?: string;
+  receiptImage?: string; // undefined = remove/empty
+}): Promise<void> {
+  const bid = safeDocId(params.bazaarId);
+  const path = `messes/${MESS_ID}/bazaar/${bid}`;
+  try {
+    const batch = writeBatch(db);
+    const mid = safeDocId(params.memberId);
+    const cleanDesc =
+      params.category === 'gas'
+        ? 'গ্যাস সিলিন্ডার'
+        : clipStr(params.description, 200, 'বাজার');
+    const cleanAmt = clampNum(params.amount, 0.01, 10000000);
+    const nextDepId = params.nextLinkedDepositId ? safeDocId(params.nextLinkedDepositId) : '';
+    const prevDepId = params.prevLinkedDepositId ? safeDocId(params.prevLinkedDepositId) : '';
+    const cleanDepAmt = nextDepId
+      ? clampNum(params.nextLinkedDepositAmount ?? cleanAmt, 0.01, 10000000)
+      : 0;
+    const cleanAdvAmt = clampNum(
+      params.advanceAmount ?? (nextDepId ? Math.max(0, cleanAmt - cleanDepAmt) : cleanAmt),
+      0,
+      10000000
+    );
+    const cleanCashAmt = clampNum(
+      params.cashAmount ?? (nextDepId ? cleanDepAmt : 0),
+      0,
+      10000000
+    );
+
+    const updatePayload: Record<string, unknown> = {
+      date: params.date,
+      memberId: mid,
+      category: params.category,
+      description: cleanDesc,
+      amount: cleanAmt,
+      advanceAmount: cleanAdvAmt,
+      cashAmount: cleanCashAmt,
+      linkedDepositId: nextDepId,
+      receiptImage:
+        params.receiptImage && params.receiptImage.length <= 178000 ? params.receiptImage : '',
+      submittedByUid: params.submittedByUid,
+    };
+
+    batch.update(doc(db, 'messes', MESS_ID, 'bazaar', bid), updatePayload);
+
+    const defaultNote =
+      params.category === 'gas' ? 'গ্যাস সিলিন্ডার বাবদ' : `বাজার বাবদ (${cleanDesc})`;
+    const depNote = clipStr(params.nextLinkedDepositNote || defaultNote, 200);
+
+    if (prevDepId && nextDepId && prevDepId === nextDepId) {
+      const existingDep = await getDoc(doc(db, 'messes', MESS_ID, 'deposits', prevDepId));
+      if (existingDep.exists()) {
+        batch.update(doc(db, 'messes', MESS_ID, 'deposits', prevDepId), {
+          date: params.date,
+          memberId: mid,
+          amount: cleanDepAmt,
+          note: depNote,
+          source: 'bazaar',
+          submittedByUid: params.submittedByUid,
+        });
+      } else {
+        batch.set(doc(db, 'messes', MESS_ID, 'deposits', nextDepId), {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          monthKey: params.monthKey,
+          date: params.date,
+          memberId: mid,
+          amount: cleanDepAmt,
+          note: depNote,
+          source: 'bazaar',
+          submittedByUid: params.submittedByUid,
+          createdAt: serverTimestamp(),
+        });
+      }
+    } else {
+      if (prevDepId) {
+        batch.delete(doc(db, 'messes', MESS_ID, 'deposits', prevDepId));
+      }
+      if (nextDepId && cleanDepAmt > 0) {
+        batch.set(doc(db, 'messes', MESS_ID, 'deposits', nextDepId), {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          monthKey: params.monthKey,
+          date: params.date,
+          memberId: mid,
+          amount: cleanDepAmt,
+          note: depNote,
+          source: 'bazaar',
+          submittedByUid: params.submittedByUid,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1295,6 +1587,32 @@ export async function addDepositToCloud(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateDepositInCloud(params: {
+  submittedByUid: string;
+  depositId: string;
+  date: string;
+  memberId: string;
+  amount: number;
+  note?: string;
+  source?: 'manual' | 'home_entry' | 'bazaar';
+}): Promise<void> {
+  const did = safeDocId(params.depositId);
+  const path = `messes/${MESS_ID}/deposits/${did}`;
+  try {
+    await updateDoc(doc(db, 'messes', MESS_ID, 'deposits', did), {
+      date: params.date,
+      memberId: safeDocId(params.memberId),
+      amount: clampNum(params.amount, 0.01, 10000000),
+      note: clipStr(params.note, 200),
+      source:
+        params.source === 'bazaar' || params.source === 'home_entry' ? params.source : 'manual',
+      submittedByUid: params.submittedByUid,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
@@ -1396,6 +1714,77 @@ export async function deleteExpenseTemplateFromCloud(templateId: string): Promis
   }
 }
 
+function buildWorkspaceDocPayload(
+  ownerId: string,
+  activeMonthKey: string,
+  settings: AppSettings
+): Record<string, unknown> {
+  const cleanPayment: Record<string, string> = {
+    bkash: clipStr(settings.paymentInfo?.bkash, 32),
+    nagad: clipStr(settings.paymentInfo?.nagad, 32),
+    rocket: clipStr(settings.paymentInfo?.rocket, 32),
+    note: clipStr(settings.paymentInfo?.note, 140),
+  };
+  const cleanCustomAssignments: Record<string, string> = {};
+  for (const [k, v] of Object.entries(settings.bazaarRoster?.customAssignments || {}).slice(0, 93)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v) {
+      cleanCustomAssignments[k] = safeDocId(v);
+    }
+  }
+  const cleanAlternateAssignments: Record<string, string> = {};
+  for (const [k, v] of Object.entries(settings.bazaarRoster?.alternateAssignments || {}).slice(
+    0,
+    93
+  )) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v) {
+      cleanAlternateAssignments[k] = safeDocId(v);
+    }
+  }
+  const cleanScheduledDates = [...new Set(settings.bazaarRoster?.scheduledDates || [])]
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 120);
+  const cleanOffDates = [...new Set(settings.bazaarRoster?.offDates || [])]
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+    .sort((a, b) => a.localeCompare(b))
+    .slice(0, 120);
+
+  const cleanRoster: Record<string, unknown> = {
+    enabled: Boolean(settings.bazaarRoster?.enabled ?? true),
+    startDate: clipStr(settings.bazaarRoster?.startDate, 10, `${activeMonthKey}-01`),
+    memberOrder: sanitizeStringList(settings.bazaarRoster?.memberOrder || [], 50),
+    scheduleMode:
+      settings.bazaarRoster?.scheduleMode === 'selected_days' ? 'selected_days' : 'all_days',
+    scheduledDates: cleanScheduledDates,
+    offDates: cleanOffDates,
+    customAssignments: cleanCustomAssignments,
+    alternateAssignments: cleanAlternateAssignments,
+  };
+  return {
+    messName: clipStr(settings.messName, 80, 'মেসখাতা'),
+    activeMonthKey,
+    cutoffTimes: sanitizeStringList(settings.cutoffTimes, 5),
+    morningDeadline: clipStr(settings.morningDeadline, 10, '10:00'),
+    emailOnLateUpdate: Boolean(settings.emailOnLateUpdate),
+    scheduledReportTimes: sanitizeStringList(settings.scheduledReportTimes, 6),
+    reminderEnabled: Boolean(settings.reminderEnabled),
+    reminderTimes: sanitizeStringList(settings.reminderTimes, 6),
+    reminderSound: Boolean(settings.reminderSound),
+    autoPngOnScheduledReport: Boolean(settings.autoPngOnScheduledReport),
+    warnFutureDateEntry:
+      settings.warnFutureDateEntry !== undefined ? Boolean(settings.warnFutureDateEntry) : true,
+    borderPortalDateMode:
+      settings.borderPortalDateMode === 'today_only' || settings.borderPortalDateMode === 'any'
+        ? settings.borderPortalDateMode
+        : 'today_tomorrow',
+    managerLockEnabled: Boolean(settings.managerLockEnabled),
+    paymentInfo: cleanPayment,
+    bazaarRoster: cleanRoster,
+    ownerId,
+    updatedAt: serverTimestamp(),
+  };
+}
+
 export async function saveWorkspaceSettingsToCloud(params: {
   ownerId: string;
   activeMonthKey: string;
@@ -1404,20 +1793,10 @@ export async function saveWorkspaceSettingsToCloud(params: {
   const path = `messes/${MESS_ID}`;
   try {
     const batch = writeBatch(db);
-    batch.set(doc(db, 'messes', MESS_ID), {
-      messName: clipStr(params.settings.messName, 80, 'মেসখাতা'),
-      activeMonthKey: params.activeMonthKey,
-      cutoffTimes: sanitizeStringList(params.settings.cutoffTimes, 5),
-      morningDeadline: clipStr(params.settings.morningDeadline, 10, '10:00'),
-      emailOnLateUpdate: Boolean(params.settings.emailOnLateUpdate),
-      scheduledReportTimes: sanitizeStringList(params.settings.scheduledReportTimes, 6),
-      reminderEnabled: Boolean(params.settings.reminderEnabled),
-      reminderTimes: sanitizeStringList(params.settings.reminderTimes, 6),
-      reminderSound: Boolean(params.settings.reminderSound),
-      autoPngOnScheduledReport: Boolean(params.settings.autoPngOnScheduledReport),
-      ownerId: params.ownerId,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'messes', MESS_ID),
+      buildWorkspaceDocPayload(params.ownerId, params.activeMonthKey, params.settings)
+    );
     batch.set(doc(db, 'messes', MESS_ID, 'private', 'managerConfig'), {
       messId: MESS_ID,
       ownerId: params.ownerId,
@@ -1428,6 +1807,110 @@ export async function saveWorkspaceSettingsToCloud(params: {
     await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveMonthMetaToCloud(params: {
+  ownerId: string;
+  monthKey: string;
+  openingBalances: Record<string, number>;
+  settledMemberIds: string[];
+}): Promise<void> {
+  const path = `messes/${MESS_ID}/monthMeta/${params.monthKey}`;
+  try {
+    const cleanOpen: Record<string, number> = {};
+    for (const [k, v] of Object.entries(params.openingBalances || {}).slice(0, 50)) {
+      const num = Math.round(Number(v) * 100) / 100;
+      if (!Number.isNaN(num) && Math.abs(num) > 0.001) {
+        cleanOpen[safeDocId(k)] = Math.max(-10000000, Math.min(10000000, num));
+      }
+    }
+    await setDoc(doc(db, 'messes', MESS_ID, 'monthMeta', params.monthKey), {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      monthKey: params.monthKey,
+      openingBalances: cleanOpen,
+      settledMemberIds: sanitizeStringList(params.settledMemberIds || [], 50),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function addMealLeaveToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  leave: MealLeave;
+}): Promise<void> {
+  const lid = safeDocId(params.leave.id);
+  const path = `messes/${MESS_ID}/mealLeaves/${lid}`;
+  try {
+    await setDoc(doc(db, 'messes', MESS_ID, 'mealLeaves', lid), {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      memberId: safeDocId(params.leave.memberId),
+      startDate: params.leave.startDate,
+      endDate: params.leave.endDate,
+      reason: clipStr(params.leave.reason, 120),
+      submittedByUid: params.submittedByUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteMealLeaveFromCloud(leaveId: string): Promise<void> {
+  const lid = safeDocId(leaveId);
+  const path = `messes/${MESS_ID}/mealLeaves/${lid}`;
+  try {
+    await deleteDoc(doc(db, 'messes', MESS_ID, 'mealLeaves', lid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function copyMealsBatchToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  monthKey: string;
+  targetDate: string;
+  entries: Array<{
+    memberId: string;
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+    isLate: boolean;
+  }>;
+}): Promise<void> {
+  const path = `messes/${MESS_ID}/meals`;
+  try {
+    const batch = writeBatch(db);
+    for (const e of params.entries.slice(0, 60)) {
+      const mVal = e.morning !== null && e.morning > 0 ? clampNum(e.morning, 0, 50) : null;
+      const nVal = e.noon !== null && e.noon > 0 ? clampNum(e.noon, 0, 50) : null;
+      const niVal = e.night !== null && e.night > 0 ? clampNum(e.night, 0, 50) : null;
+      if (mVal === null && nVal === null && niVal === null) continue;
+      const mid = safeDocId(e.memberId);
+      const docId = safeDocId(`${params.monthKey}__${params.targetDate}__${mid}`);
+      batch.set(doc(db, 'messes', MESS_ID, 'meals', docId), {
+        messId: MESS_ID,
+        ownerId: params.ownerId,
+        monthKey: params.monthKey,
+        date: params.targetDate,
+        memberId: mid,
+        morning: mVal,
+        noon: nVal,
+        night: niVal,
+        isLate: Boolean(e.isLate),
+        submittedByUid: params.submittedByUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -1581,6 +2064,7 @@ export async function saveCurrentMonthBackupToCloud(params: {
       monthKey: params.monthKey,
       archivedAt: serverTimestamp(),
       archivedByUid: params.archivedByUid,
+      backupType: 'manual_backup',
     };
     if (serializedSnapshot.length <= 880000) {
       archivePayload.snapshotJson = serializedSnapshot;
@@ -1600,12 +2084,12 @@ export async function archiveAndResetMonthInCloud(params: {
   archiveSnapshot: MonthlyArchive;
   settings: AppSettings;
   expenseTemplates: DefaultExpenseTemplate[];
+  nextOpeningBalances?: Record<string, number>;
 }): Promise<void> {
   const isSameMonthReset = params.oldMonthKey === params.nextMonthKey;
   let targetArchiveId = safeDocId(params.archiveId || params.oldMonthKey);
   const path = `messes/${MESS_ID}/archives/${targetArchiveId}`;
   try {
-    // Ensure archive doc ID does not collide with an existing immutable archive doc
     const existingArch = await getDoc(
       doc(db, 'messes', MESS_ID, 'archives', targetArchiveId)
     );
@@ -1613,7 +2097,6 @@ export async function archiveAndResetMonthInCloud(params: {
       targetArchiveId = safeDocId(`${params.oldMonthKey}__reset_${Date.now()}`);
     }
 
-    // STEP 1: Save permanent backup snapshot FIRST before deleting any active month records
     const serializedSnapshot = JSON.stringify(params.archiveSnapshot);
     const archivePayload: Record<string, unknown> = {
       messId: MESS_ID,
@@ -1628,7 +2111,6 @@ export async function archiveAndResetMonthInCloud(params: {
     }
     await setDoc(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
 
-    // STEP 2: For same-month reset, remove ALL subcollection records belonging to oldMonthKey
     if (isSameMonthReset) {
       const refsToDelete: ReturnType<typeof doc>[] = [];
       const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
@@ -1637,10 +2119,7 @@ export async function archiveAndResetMonthInCloud(params: {
 
       for (const colName of cols) {
         const snap = await getDocs(
-          query(
-            collection(db, 'messes', MESS_ID, colName),
-            where('messId', '==', MESS_ID)
-          )
+          query(collection(db, 'messes', MESS_ID, colName), where('messId', '==', MESS_ID))
         );
         snap.docs.forEach((d) => {
           const data = d.data();
@@ -1654,7 +2133,6 @@ export async function archiveAndResetMonthInCloud(params: {
         });
       }
 
-      // Remove any legacy snapshot-less archive marker for the same monthKey so stale metadata never collides
       const legacyArchRef = doc(db, 'messes', MESS_ID, 'archives', safeDocId(params.oldMonthKey));
       if (legacyArchRef.id !== targetArchiveId) {
         const legacyArchSnap = await getDoc(legacyArchRef);
@@ -1671,22 +2149,11 @@ export async function archiveAndResetMonthInCloud(params: {
       }
     }
 
-    // STEP 3: Update workspace activeMonthKey & seed fresh zeroed expense heads for nextMonthKey
     const batch = writeBatch(db);
-    batch.set(doc(db, 'messes', MESS_ID), {
-      messName: clipStr(params.settings.messName, 80, 'মেসখাতা'),
-      activeMonthKey: params.nextMonthKey,
-      cutoffTimes: sanitizeStringList(params.settings.cutoffTimes, 5),
-      morningDeadline: clipStr(params.settings.morningDeadline, 10, '10:00'),
-      emailOnLateUpdate: Boolean(params.settings.emailOnLateUpdate),
-      scheduledReportTimes: sanitizeStringList(params.settings.scheduledReportTimes, 6),
-      reminderEnabled: Boolean(params.settings.reminderEnabled),
-      reminderTimes: sanitizeStringList(params.settings.reminderTimes, 6),
-      reminderSound: Boolean(params.settings.reminderSound),
-      autoPngOnScheduledReport: Boolean(params.settings.autoPngOnScheduledReport),
-      ownerId: params.ownerId,
-      updatedAt: serverTimestamp(),
-    });
+    batch.set(
+      doc(db, 'messes', MESS_ID),
+      buildWorkspaceDocPayload(params.ownerId, params.nextMonthKey, params.settings)
+    );
 
     const freshHeads = createExpenseHeadsFromTemplates(params.expenseTemplates);
     freshHeads.forEach((h, idx) => {
@@ -1712,7 +2179,205 @@ export async function archiveAndResetMonthInCloud(params: {
       });
     });
 
+    const cleanOpen: Record<string, number> = {};
+    for (const [k, v] of Object.entries(params.nextOpeningBalances || {}).slice(0, 50)) {
+      const num = Math.round(Number(v) * 100) / 100;
+      if (!Number.isNaN(num) && Math.abs(num) > 0.001) {
+        cleanOpen[safeDocId(k)] = Math.max(-10000000, Math.min(10000000, num));
+      }
+    }
+    batch.set(doc(db, 'messes', MESS_ID, 'monthMeta', params.nextMonthKey), {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      monthKey: params.nextMonthKey,
+      openingBalances: cleanOpen,
+      settledMemberIds: [],
+      updatedAt: serverTimestamp(),
+    });
+
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function restoreArchiveToActiveMonthInCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  archive: MonthlyArchive;
+  settings: AppSettings;
+  autoBackupBeforeRestore?: { archiveId: string; snapshot: MonthlyArchive };
+}): Promise<void> {
+  const targetMk = params.archive.monthKey;
+  const path = `messes/${MESS_ID}`;
+  try {
+    if (params.autoBackupBeforeRestore) {
+      await saveCurrentMonthBackupToCloud({
+        ownerId: params.ownerId,
+        archivedByUid: params.submittedByUid,
+        monthKey: params.autoBackupBeforeRestore.snapshot.monthKey,
+        archiveId: params.autoBackupBeforeRestore.archiveId,
+        archiveSnapshot: params.autoBackupBeforeRestore.snapshot,
+      });
+    }
+
+    // Remove existing subcollection docs for targetMk so restore is exact and clean
+    const refsToDelete: ReturnType<typeof doc>[] = [];
+    const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
+    for (const colName of cols) {
+      const snap = await getDocs(
+        query(collection(db, 'messes', MESS_ID, colName), where('messId', '==', MESS_ID))
+      );
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        if (
+          data.monthKey === targetMk ||
+          (typeof data.date === 'string' && data.date.startsWith(`${targetMk}-`)) ||
+          d.id.startsWith(`${targetMk}__`)
+        ) {
+          refsToDelete.push(d.ref);
+        }
+      });
+    }
+    for (let i = 0; i < refsToDelete.length; i += 380) {
+      const delBatch = writeBatch(db);
+      refsToDelete.slice(i, i + 380).forEach((r) => delBatch.delete(r));
+      await delBatch.commit();
+    }
+
+    // Collect writes to commit in chunks
+    const writes: Array<{ ref: ReturnType<typeof doc>; data: Record<string, unknown> }> = [];
+    writes.push({
+      ref: doc(db, 'messes', MESS_ID),
+      data: buildWorkspaceDocPayload(params.ownerId, targetMk, params.settings),
+    });
+
+    for (const [dateStr, dayMap] of Object.entries(params.archive.mealsByDate || {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) continue;
+      for (const [memberId, entry] of Object.entries(dayMap || {})) {
+        const mVal = entry.morning !== null && entry.morning > 0 ? clampNum(entry.morning, 0, 50) : null;
+        const nVal = entry.noon !== null && entry.noon > 0 ? clampNum(entry.noon, 0, 50) : null;
+        const niVal = entry.night !== null && entry.night > 0 ? clampNum(entry.night, 0, 50) : null;
+        if (mVal === null && nVal === null && niVal === null) continue;
+        const mid = safeDocId(memberId);
+        writes.push({
+          ref: doc(db, 'messes', MESS_ID, 'meals', safeDocId(`${targetMk}__${dateStr}__${mid}`)),
+          data: {
+            messId: MESS_ID,
+            ownerId: params.ownerId,
+            monthKey: targetMk,
+            date: dateStr,
+            memberId: mid,
+            morning: mVal,
+            noon: nVal,
+            night: niVal,
+            isLate: Boolean(entry.isLate),
+            submittedByUid: params.submittedByUid,
+            updatedAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    for (const b of params.archive.bazaarEntries || []) {
+      const bid = safeDocId(b.id);
+      const bData: Record<string, unknown> = {
+        messId: MESS_ID,
+        ownerId: params.ownerId,
+        monthKey: targetMk,
+        date: b.date,
+        memberId: safeDocId(b.memberId),
+        category: b.category === 'gas' ? 'gas' : 'bazaar',
+        description: clipStr(b.description, 200, 'বাজার'),
+        amount: clampNum(b.amount, 0.01, 10000000),
+        linkedDepositId: b.linkedDepositId ? safeDocId(b.linkedDepositId) : '',
+        submittedByUid: params.submittedByUid,
+        createdAt: serverTimestamp(),
+      };
+      if (typeof b.advanceAmount === 'number' && !Number.isNaN(b.advanceAmount)) {
+        bData.advanceAmount = clampNum(b.advanceAmount, 0, 10000000);
+      }
+      if (typeof b.cashAmount === 'number' && !Number.isNaN(b.cashAmount)) {
+        bData.cashAmount = clampNum(b.cashAmount, 0, 10000000);
+      }
+      if (b.receiptImage && b.receiptImage.length <= 178000) {
+        bData.receiptImage = b.receiptImage;
+      }
+      writes.push({ ref: doc(db, 'messes', MESS_ID, 'bazaar', bid), data: bData });
+    }
+
+    for (const dep of params.archive.deposits || []) {
+      const did = safeDocId(dep.id);
+      writes.push({
+        ref: doc(db, 'messes', MESS_ID, 'deposits', did),
+        data: {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          monthKey: targetMk,
+          date: dep.date,
+          memberId: safeDocId(dep.memberId),
+          amount: clampNum(dep.amount, 0.01, 10000000),
+          note: clipStr(dep.note, 200),
+          source: dep.source === 'bazaar' || dep.source === 'home_entry' ? dep.source : 'manual',
+          submittedByUid: params.submittedByUid,
+          createdAt: serverTimestamp(),
+        },
+      });
+    }
+
+    (params.archive.expenseHeads || []).forEach((h, idx) => {
+      const hid = safeDocId(h.id);
+      const cleanCustom: Record<string, number> = {};
+      for (const [k, v] of Object.entries(h.customMemberAmounts || {}).slice(0, 50)) {
+        if (typeof v === 'number' && !Number.isNaN(v) && v >= 0) {
+          cleanCustom[safeDocId(k)] = clampNum(v, 0, 10000000);
+        }
+      }
+      writes.push({
+        ref: doc(db, 'messes', MESS_ID, 'expenseHeads', safeDocId(`${targetMk}__${hid}`)),
+        data: {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          monthKey: targetMk,
+          headId: hid,
+          name: clipStr(h.name, 100, 'খরচ'),
+          amount: clampNum(h.amount || 0, 0, 10000000),
+          isDefault: Boolean(h.isDefault),
+          splitMode:
+            h.splitMode === 'meal_eaters' || h.splitMode === 'custom' ? h.splitMode : 'equal',
+          excludedMemberIds: sanitizeStringList(h.excludedMemberIds, 50),
+          includedMemberIds: sanitizeStringList(h.includedMemberIds, 50),
+          customMemberAmounts: cleanCustom,
+          order: clampNum(idx + 1, 0, 500),
+          updatedAt: serverTimestamp(),
+        },
+      });
+    });
+
+    const cleanOpen: Record<string, number> = {};
+    for (const [k, v] of Object.entries(params.archive.openingBalances || {}).slice(0, 50)) {
+      const num = Math.round(Number(v) * 100) / 100;
+      if (!Number.isNaN(num) && Math.abs(num) > 0.001) {
+        cleanOpen[safeDocId(k)] = Math.max(-10000000, Math.min(10000000, num));
+      }
+    }
+    writes.push({
+      ref: doc(db, 'messes', MESS_ID, 'monthMeta', targetMk),
+      data: {
+        messId: MESS_ID,
+        ownerId: params.ownerId,
+        monthKey: targetMk,
+        openingBalances: cleanOpen,
+        settledMemberIds: sanitizeStringList(params.archive.settledMemberIds || [], 50),
+        updatedAt: serverTimestamp(),
+      },
+    });
+
+    for (let i = 0; i < writes.length; i += 350) {
+      const b = writeBatch(db);
+      writes.slice(i, i + 350).forEach((w) => b.set(w.ref, w.data));
+      await b.commit();
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }

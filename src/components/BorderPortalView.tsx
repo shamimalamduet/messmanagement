@@ -1,13 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Calendar,
+  CalendarOff,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Copy,
+  CopyPlus,
   Download,
+  Flame,
   Loader2,
   LogOut,
   Mail,
@@ -16,6 +20,7 @@ import {
   RotateCcw,
   Save,
   ShoppingBasket,
+  Trash2,
   UtensilsCrossed,
   Wallet,
 } from 'lucide-react';
@@ -23,10 +28,23 @@ import {
   AppSettings,
   BazaarEntry,
   DailyMealEntry,
+  DepositEntry,
+  MealLeave,
   MealUpdateLog,
   Member,
 } from '../types';
-import { calculateDailySummary } from '../utils/calculations';
+import {
+  calculateDailySummary,
+  getBazaarPaymentSplit,
+  getMemberAdvanceBalances,
+  round2,
+} from '../utils/calculations';
+import {
+  getActiveLeaveForMember,
+  getBazaarDutyMember,
+} from '../utils/rosterAndMedia';
+import { PWAInstallButton } from './PWAInstallButton';
+import { ReceiptPhotoPicker } from './ReceiptPhotoPicker';
 import {
   checkIsLateEntry,
   formatBengaliDate,
@@ -56,6 +74,9 @@ interface BorderPortalViewProps {
   mealsByDate: Record<string, Record<string, DailyMealEntry>>;
   updateLogsByDate?: Record<string, MealUpdateLog[]>;
   bazaarEntries: BazaarEntry[];
+  deposits?: DepositEntry[];
+  mealLeaves?: MealLeave[];
+  advanceCashAvailable?: number;
   settings: AppSettings;
   isPreviewFromManager?: boolean;
   onExitPreview?: () => void;
@@ -80,20 +101,42 @@ interface BorderPortalViewProps {
   onAddBazaar: (entry: {
     date: string;
     memberId: string;
+    category?: 'bazaar' | 'gas';
     description: string;
     amount: number;
     addToDeposit: boolean;
+    advanceAmount?: number;
+    cashAmount?: number;
+    receiptImage?: string;
   }) => void;
+  onAddMealLeave?: (leave: {
+    memberId: string;
+    startDate: string;
+    endDate: string;
+    reason?: string;
+  }) => void;
+  onDeleteMealLeave?: (leaveId: string) => void;
 }
 
-type PortalMode = 'meal' | 'bazaar';
+type PortalMode = 'meal' | 'leave' | 'bazaar';
 const QUICK_VALUES = [0, 0.5, 1, 2];
+const LEAVE_DURATION_PRESETS = [1, 2, 3, 4, 7];
+
+function countInclusiveDays(start: string, end: string): number {
+  if (!start || !end) return 0;
+  const s = Date.parse(`${start}T00:00:00Z`);
+  const e = Date.parse(`${end}T00:00:00Z`);
+  if (Number.isNaN(s) || Number.isNaN(e) || e < s) return 0;
+  return Math.floor((e - s) / 86400000) + 1;
+}
 
 export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   members,
   mealsByDate,
   updateLogsByDate = {},
   bazaarEntries,
+  deposits = [],
+  mealLeaves = [],
   settings,
   isPreviewFromManager = false,
   onExitPreview,
@@ -102,6 +145,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   onToast,
   onSaveMealAndDeposit,
   onAddBazaar,
+  onAddMealLeave,
+  onDeleteMealLeave,
 }) => {
   const reportCardRef = useRef<HTMLDivElement>(null);
 
@@ -148,11 +193,34 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   // Bazaar Entry state
   const [bazaarDate, setBazaarDate] = useState<string>(() => getDhakaDateString());
+  const [paymentSource, setPaymentSource] = useState<'cash' | 'advance'>('cash');
+  const [bazaarCategory, setBazaarCategory] = useState<'bazaar' | 'gas'>('bazaar');
   const [bazaarDesc, setBazaarDesc] = useState<string>('');
   const [bazaarAmount, setBazaarAmount] = useState<string>('');
-  const [addToDeposit, setAddToDeposit] = useState<boolean>(true);
+  const [bazaarReceipt, setBazaarReceipt] = useState<string>('');
+  const [uploadingReceipt, setUploadingReceipt] = useState<boolean>(false);
   const [bazaarSavedNotice, setBazaarSavedNotice] = useState<string | null>(null);
   const [lastBazaarWaText, setLastBazaarWaText] = useState<string | null>(null);
+
+  // Multi-day Meal-Off / Leave state
+  const [leaveStartDate, setLeaveStartDate] = useState<string>(() =>
+    shiftDateString(getDhakaDateString(), 1)
+  );
+  const [leaveEndDate, setLeaveEndDate] = useState<string>(() =>
+    shiftDateString(getDhakaDateString(), 3)
+  );
+  const [leaveReason, setLeaveReason] = useState<string>('');
+  const [leaveSavedNotice, setLeaveSavedNotice] = useState<string | null>(null);
+  const [lastLeaveWaText, setLastLeaveWaText] = useState<string | null>(null);
+  const [confirmCancelLeaveId, setConfirmCancelLeaveId] = useState<string | null>(null);
+  const [showPastLeaves, setShowPastLeaves] = useState<boolean>(false);
+
+  const [pendingFutureMeal, setPendingFutureMeal] = useState<{
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+    depositAmount: number | null;
+  } | null>(null);
 
   useEffect(() => {
     if (activeMembers.length > 0 && !activeMembers.some((m) => m.id === memberId)) {
@@ -177,7 +245,72 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   }, []);
 
   const todayDhaka = getDhakaDateString();
+  const tomorrowDhaka = shiftDateString(todayDhaka, 1);
+  const dateMode = settings.borderPortalDateMode || 'today_tomorrow';
+  const minAllowedDate = dateMode === 'any' ? undefined : todayDhaka;
+  const maxAllowedDate =
+    dateMode === 'today_only'
+      ? todayDhaka
+      : dateMode === 'today_tomorrow'
+      ? tomorrowDhaka
+      : undefined;
+
+  const isDateAllowed = useCallback(
+    (d: string) => {
+      if (minAllowedDate && d < minAllowedDate) return false;
+      if (maxAllowedDate && d > maxAllowedDate) return false;
+      return true;
+    },
+    [minAllowedDate, maxAllowedDate]
+  );
+
+  // Clamp date automatically when dateMode changes
+  useEffect(() => {
+    if (!isDateAllowed(date)) {
+      setDate(todayDhaka);
+    }
+  }, [date, isDateAllowed, todayDhaka]);
+
   const selectedMember = activeMembers.find((m) => m.id === memberId);
+  const selectedMemberLeave = useMemo(
+    () => getActiveLeaveForMember(mealLeaves, memberId, date),
+    [mealLeaves, memberId, date]
+  );
+  const yesterdayMemberMeal = memberId
+    ? mealsByDate[shiftDateString(date, -1)]?.[memberId]
+    : undefined;
+  const dutyToday = useMemo(
+    () => getBazaarDutyMember(date, members, settings.bazaarRoster, mealLeaves),
+    [date, members, settings.bazaarRoster, mealLeaves]
+  );
+  const depositAmountById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const dep of deposits) {
+      map.set(dep.id, Math.max(0, Number(dep.amount) || 0));
+    }
+    return map;
+  }, [deposits]);
+  const memberAdvanceMap = useMemo(
+    () => getMemberAdvanceBalances(bazaarEntries, deposits),
+    [bazaarEntries, deposits]
+  );
+  const selectedMemberAdv = Math.max(0, round2(memberAdvanceMap[memberId]?.available ?? 0));
+  const parsedPortalBazaarAmt = parseBnOrEnNumber(bazaarAmount);
+  const hasValidPortalBazaarAmt = !Number.isNaN(parsedPortalBazaarAmt) && parsedPortalBazaarAmt > 0;
+  const cleanPortalBazaarAmt = hasValidPortalBazaarAmt ? round2(parsedPortalBazaarAmt) : 0;
+  const portalNoAdvance = paymentSource === 'advance' && selectedMemberAdv <= 0;
+  const portalIsSplit =
+    paymentSource === 'advance' &&
+    selectedMemberAdv > 0 &&
+    hasValidPortalBazaarAmt &&
+    cleanPortalBazaarAmt > selectedMemberAdv;
+  const portalAdvUsed =
+    paymentSource === 'advance' ? round2(Math.min(cleanPortalBazaarAmt, selectedMemberAdv)) : 0;
+  const portalCashSplit =
+    paymentSource === 'advance'
+      ? round2(Math.max(0, cleanPortalBazaarAmt - portalAdvUsed))
+      : cleanPortalBazaarAmt;
+  const portalRemainingAdv = round2(Math.max(0, selectedMemberAdv - portalAdvUsed));
   const dayMeals = mealsByDate[date] || {};
   const dayLogs = updateLogsByDate[date] || [];
   const hasUpdates = dayLogs.length > 0;
@@ -262,6 +395,29 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         .sort((a, b) => b.date.localeCompare(a.date))
         .slice(0, 5),
     [bazaarEntries, memberId]
+  );
+
+  // Selected member's active/upcoming & recent past meal-off leaves
+  const memberActiveLeaves = useMemo(
+    () =>
+      [...mealLeaves]
+        .filter((l) => l.memberId === memberId && l.endDate >= todayDhaka)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate)),
+    [mealLeaves, memberId, todayDhaka]
+  );
+
+  const memberPastLeaves = useMemo(
+    () =>
+      [...mealLeaves]
+        .filter((l) => l.memberId === memberId && l.endDate < todayDhaka)
+        .sort((a, b) => b.endDate.localeCompare(a.endDate))
+        .slice(0, 5),
+    [mealLeaves, memberId, todayDhaka]
+  );
+
+  const leaveDayCount = useMemo(
+    () => countInclusiveDays(leaveStartDate, leaveEndDate),
+    [leaveStartDate, leaveEndDate]
   );
 
   // Clear cached PNG when report inputs change
@@ -448,40 +604,28 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     }
   };
 
-  const handleMealSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!memberId) return;
-
-    const mVal = parseOptionalNum(morningInput);
-    const nVal = parseOptionalNum(noonInput);
-    const niVal = parseOptionalNum(nightInput);
-    const depVal = parseOptionalNum(depositInput);
-
-    if (
-      !hasExistingMealEntry &&
-      mVal === null &&
-      nVal === null &&
-      niVal === null &&
-      (depVal === null || depVal <= 0)
-    ) {
-      return;
-    }
-
+  const executeBorderMealSave = (vals: {
+    morning: number | null;
+    noon: number | null;
+    night: number | null;
+    depositAmount: number | null;
+  }) => {
     persistBorderMember(memberId);
 
     const res = onSaveMealAndDeposit({
       date,
       memberId,
-      morning: mVal,
-      noon: nVal,
-      night: niVal,
-      depositAmount: depVal && depVal > 0 ? depVal : null,
+      morning: vals.morning,
+      noon: vals.noon,
+      night: vals.night,
+      depositAmount: vals.depositAmount,
       depositNote: 'বর্ডার পোর্টাল থেকে জমা',
       forceUpdateLog: markAsUpdateReport,
       isExistingEdit: hasExistingMealEntry,
     });
 
     if (res.saved) {
+      setPendingFutureMeal(null);
       const wasMarkedUpdate = markAsUpdateReport || Boolean(res.updateLog) || hasExistingMealEntry;
       setDepositInput('');
       setMarkAsUpdateReport(false);
@@ -490,10 +634,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       }
       const memberLabel = selectedMember?.name || 'সদস্য';
       const mealParts = [
-        mVal !== null || hasExistingMealEntry ? `সকাল: ${formatMealNum(mVal)}` : null,
-        nVal !== null || hasExistingMealEntry ? `দুপুর: ${formatMealNum(nVal)}` : null,
-        niVal !== null || hasExistingMealEntry ? `রাত: ${formatMealNum(niVal)}` : null,
-        depVal && depVal > 0 ? `জমা: ${formatTaka(depVal)}` : null,
+        vals.morning !== null || hasExistingMealEntry
+          ? `সকাল: ${formatMealNum(vals.morning)}`
+          : null,
+        vals.noon !== null || hasExistingMealEntry ? `দুপুর: ${formatMealNum(vals.noon)}` : null,
+        vals.night !== null || hasExistingMealEntry ? `রাত: ${formatMealNum(vals.night)}` : null,
+        vals.depositAmount && vals.depositAmount > 0
+          ? `জমা: ${formatTaka(vals.depositAmount)}`
+          : null,
       ].filter(Boolean);
       setLastSavedNotice(
         `${memberLabel} — ${formatBengaliDate(date)} তারিখের ${
@@ -527,33 +675,160 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     }
   };
 
+  const handleMealSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberId) return;
+    if (!isDateAllowed(date)) {
+      notify('এই তারিখে এন্ট্রি অনুমোদিত নয়। অনুগ্রহ করে অনুমোদিত তারিখ নির্বাচন করুন।', 'error');
+      return;
+    }
+
+    const mVal = parseOptionalNum(morningInput);
+    const nVal = parseOptionalNum(noonInput);
+    const niVal = parseOptionalNum(nightInput);
+    const depVal = parseOptionalNum(depositInput);
+
+    if (
+      !hasExistingMealEntry &&
+      mVal === null &&
+      nVal === null &&
+      niVal === null &&
+      (depVal === null || depVal <= 0)
+    ) {
+      return;
+    }
+
+    const payload = {
+      morning: mVal,
+      noon: nVal,
+      night: niVal,
+      depositAmount: depVal && depVal > 0 ? depVal : null,
+    };
+
+    if (settings.warnFutureDateEntry !== false && date > tomorrowDhaka) {
+      setPendingFutureMeal(payload);
+      return;
+    }
+
+    executeBorderMealSave(payload);
+  };
+
   const handleBazaarSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = parseBnOrEnNumber(bazaarAmount);
     if (!memberId || Number.isNaN(amt) || amt <= 0) return;
 
-    const cleanDesc = toBnDigits(bazaarDesc.trim() || 'দৈনিক বাজার');
-    const cleanAmt = Math.round(amt * 100) / 100;
+    const cleanAmt = round2(amt);
     const memberLabel = selectedMember?.name || 'সদস্য';
+    const availAdv = Math.max(0, round2(memberAdvanceMap[memberId]?.available ?? 0));
+
+    if (paymentSource === 'advance' && availAdv <= 0) {
+      notify(
+        `⚠️ ${memberLabel}-এর নামে কোনো এ্যাডভান্স জমা নেই। "নগদ টাকা" সিলেক্ট করুন অথবা আগে এ্যাডভান্স জমা দিন।`,
+        'error'
+      );
+      return;
+    }
+
+    const isGas = bazaarCategory === 'gas';
+    const cleanDesc = isGas
+      ? 'গ্যাস সিলিন্ডার'
+      : toBnDigits(bazaarDesc.trim() || 'দৈনিক বাজার');
+    const addToDeposit = paymentSource === 'cash';
+    const advAmt = paymentSource === 'advance' ? round2(Math.min(cleanAmt, availAdv)) : 0;
+    const cashAmt =
+      paymentSource === 'advance' ? round2(Math.max(0, cleanAmt - advAmt)) : cleanAmt;
+    const isSplit = advAmt > 0 && cashAmt > 0;
 
     onAddBazaar({
       date: bazaarDate,
       memberId,
+      category: bazaarCategory,
       description: cleanDesc,
       amount: cleanAmt,
       addToDeposit,
+      advanceAmount: advAmt,
+      cashAmount: cashAmt,
+      receiptImage: bazaarReceipt || undefined,
     });
 
+    const sourceLabel = isSplit
+      ? `এ্যাডভান্স ${formatTaka(advAmt)} + নগদ ${formatTaka(cashAmt)} (জমায় যুক্ত)`
+      : addToDeposit
+      ? 'নগদ টাকা (জমায় যুক্ত)'
+      : 'এ্যাডভান্স থেকে';
+
     setBazaarSavedNotice(
-      `${memberLabel} — ${cleanDesc} (${formatTaka(cleanAmt)}) বাজার এন্ট্রি যুক্ত হয়েছে।`
+      `${memberLabel} — ${cleanDesc} (মোট ${formatTaka(cleanAmt)} · ${sourceLabel}) এন্ট্রি যুক্ত হয়েছে।`
     );
     setLastBazaarWaText(
-      `🛒 *বাজার এন্ট্রি (${settings.messName})*\nবাজারকারী: ${memberLabel}\nতারিখ: ${formatBengaliDate(
+      `${isGas ? '🔥 *গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 *বাজার এন্ট্রি'} (${
+        settings.messName
+      })*\nবাজারকারী: ${memberLabel}\nতারিখ: ${formatBengaliDate(
         bazaarDate
-      )}\nবিবরণ: ${cleanDesc}\nমোট খরচ: ${formatTaka(cleanAmt)}`
+      )}\nমাধ্যম: ${sourceLabel}\nবিবরণ: ${cleanDesc}\nমোট খরচ: ${formatTaka(cleanAmt)}`
     );
     setBazaarDesc('');
     setBazaarAmount('');
+    setBazaarReceipt('');
+  };
+
+  const handleLeaveStartChange = (newStart: string) => {
+    if (!newStart) return;
+    const prevDuration = Math.max(1, countInclusiveDays(leaveStartDate, leaveEndDate));
+    setLeaveStartDate(newStart);
+    if (!leaveEndDate || leaveEndDate < newStart) {
+      setLeaveEndDate(shiftDateString(newStart, prevDuration - 1));
+    }
+  };
+
+  const handleApplyLeavePreset = (days: number) => {
+    const base = leaveStartDate || tomorrowDhaka;
+    setLeaveStartDate(base);
+    setLeaveEndDate(shiftDateString(base, days - 1));
+  };
+
+  const handleLeaveSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!memberId || !onAddMealLeave) return;
+    if (!leaveStartDate || !leaveEndDate || leaveEndDate < leaveStartDate) {
+      notify('শেষের তারিখ শুরুর তারিখের সমান বা পরের হতে হবে।', 'error');
+      return;
+    }
+
+    const cleanReason = leaveReason.trim().slice(0, 120);
+    const days = countInclusiveDays(leaveStartDate, leaveEndDate);
+    const memberLabel = selectedMember?.name || 'সদস্য';
+
+    persistBorderMember(memberId);
+    onAddMealLeave({
+      memberId,
+      startDate: leaveStartDate,
+      endDate: leaveEndDate,
+      reason: cleanReason || undefined,
+    });
+
+    const startLabel = formatBengaliDate(leaveStartDate).split(',')[0];
+    const endLabel = formatBengaliDate(leaveEndDate).split(',')[0];
+    const rangeText = leaveStartDate === leaveEndDate ? startLabel : `${startLabel} — ${endLabel}`;
+
+    setLeaveSavedNotice(
+      `${memberLabel} — ${rangeText} (${toBnDigits(days)} দিন) মিল অফ সেভ হয়েছে।`
+    );
+    setLastLeaveWaText(
+      `🏖️ *মিল অফ / ছুটি (${settings.messName})*\nসদস্য: ${memberLabel}\nসময়কাল: ${rangeText} (${toBnDigits(
+        days
+      )} দিন)${cleanReason ? `\nকারণ: ${cleanReason}` : ''}`
+    );
+    setLeaveReason('');
+  };
+
+  const handleConfirmCancelLeave = (leaveId: string) => {
+    if (!onDeleteMealLeave) return;
+    onDeleteMealLeave(leaveId);
+    setConfirmCancelLeaveId(null);
+    setLeaveSavedNotice(null);
+    setLastLeaveWaText(null);
   };
 
   const hasMealInput =
@@ -568,80 +843,142 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   return (
     <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col">
       {/* Minimal Distraction-Free Header (NO navigation menus) */}
-      <header className="bg-white border-b border-slate-200 px-4 py-4">
+      <header className="bg-white border-b border-slate-200 px-4 py-3.5">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-bold text-slate-900 truncate">
+            <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
               {settings.messName}
             </h1>
             <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
               <span>বর্ডার এন্ট্রি পোর্টাল</span>
               <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 text-teal-700 font-semibold">
+              <span className="inline-flex items-center gap-1 text-teal-700 font-semibold font-bn-num">
                 <Clock className="w-3.5 h-3.5" />
                 {nowClock}
               </span>
             </div>
           </div>
 
-          {isPreviewFromManager && onExitPreview ? (
-            <button
-              type="button"
-              onClick={onExitPreview}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
-            >
-              ম্যানেজার প্যানেলে ফিরুন
-            </button>
-          ) : onSignOut ? (
-            <button
-              type="button"
-              onClick={onSignOut}
-              title={userEmail || 'সাইন আউট'}
-              className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
-            >
-              <LogOut className="w-3.5 h-3.5" />
-              সাইন আউট
-            </button>
-          ) : null}
+          <div className="flex items-center gap-2 shrink-0">
+            <PWAInstallButton compact onToast={onToast} />
+            {isPreviewFromManager && onExitPreview ? (
+              <button
+                type="button"
+                onClick={onExitPreview}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
+              >
+                ম্যানেজার প্যানেলে ফিরুন
+              </button>
+            ) : onSignOut ? (
+              <button
+                type="button"
+                onClick={onSignOut}
+                title={userEmail || 'সাইন আউট'}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                সাইন আউট
+              </button>
+            ) : null}
+          </div>
         </div>
       </header>
 
       {/* Main Centered Fresh Interface */}
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-6 space-y-5">
-        {/* Clean 2-Option Segmented Mode Switch: ONLY Meal Entry & Bazaar Entry */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-5 space-y-4">
+        {/* Clean 3-Option Segmented Mode Switch: Meal Entry, Meal Off (Leave), Bazaar Entry */}
+        <div className="bg-white border border-slate-200 rounded-2xl p-1 grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={() => setPortalMode('meal')}
-            className={`min-h-[46px] px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition ${
+            className={`min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalMode === 'meal'
                 ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <UtensilsCrossed className="w-4 h-4 shrink-0" />
-            <span>মিল এন্ট্রি</span>
+            <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">মিল এন্ট্রি</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPortalMode('leave')}
+            className={`min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              portalMode === 'leave'
+                ? 'bg-amber-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+            }`}
+          >
+            <CalendarOff className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">
+              মিল অফ
+              {memberActiveLeaves.length > 0 ? ` (${toBnDigits(memberActiveLeaves.length)})` : ''}
+            </span>
           </button>
 
           <button
             type="button"
             onClick={() => setPortalMode('bazaar')}
-            className={`min-h-[46px] px-4 py-2.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition ${
+            className={`min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
               portalMode === 'bazaar'
                 ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
-            <ShoppingBasket className="w-4 h-4 shrink-0" />
-            <span>বাজার এন্ট্রি</span>
+            <ShoppingBasket className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">বাজার এন্ট্রি</span>
           </button>
         </div>
 
+        {/* Today's Bazaar Duty Strip (with Alternate & Leave Handover) */}
+        {dutyToday.isScheduled && dutyToday.member && (
+          <div
+            className={`rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm border ${
+              dutyToday.isAlternateActing
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-teal-50 border-teal-200 text-teal-900'
+            }`}
+          >
+            <div className="flex items-start gap-2 font-medium min-w-0">
+              <ShoppingBasket
+                className={`w-4 h-4 shrink-0 mt-0.5 ${
+                  dutyToday.isAlternateActing ? 'text-amber-700' : 'text-teal-700'
+                }`}
+              />
+              <div className="leading-snug">
+                <span>
+                  {date === todayDhaka ? 'আজকের বাজার ডিউটি:' : 'বাজার ডিউটি:'}{' '}
+                  <strong className="font-bold">{dutyToday.member.name}</strong>
+                </span>
+                {dutyToday.isAlternateActing && dutyToday.primaryMember ? (
+                  <span className="block text-[11px] font-semibold text-amber-800 mt-0.5">
+                    ⚠️ {dutyToday.primaryMember.name} মেসে না থাকায় বিকল্প (অলটারনেট) হিসেবে দায়িত্ব হস্তান্তর হয়েছে।
+                  </span>
+                ) : dutyToday.alternateMember ? (
+                  <span className="block text-[11px] text-teal-800/80 mt-0.5">
+                    অলটারনেট (বিকল্প): <strong>{dutyToday.alternateMember.name}</strong>
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            {dutyToday.member.id === memberId && (
+              <span
+                className={`text-[11px] font-bold text-white px-2.5 py-1 rounded-lg whitespace-nowrap ${
+                  dutyToday.isAlternateActing ? 'bg-amber-600' : 'bg-teal-700'
+                }`}
+              >
+                {dutyToday.isAlternateActing ? 'আপনার বিকল্প পালা' : 'আপনার পালা'}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Shared Member Selection Card */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
           <label
             htmlFor="border-member-select"
-            className="block text-sm font-bold text-slate-900"
+            className="block text-sm font-semibold text-slate-800"
           >
             আপনার নাম নির্বাচন করুন
           </label>
@@ -656,8 +993,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 persistBorderMember(e.target.value);
                 setLastSavedNotice(null);
                 setBazaarSavedNotice(null);
+                setLeaveSavedNotice(null);
+                setConfirmCancelLeaveId(null);
               }}
-              className="w-full min-h-[48px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+              className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
             >
               {activeMembers.map((m) => {
                 const entry = dayMeals[m.id];
@@ -667,9 +1006,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       (entry.noon !== null && entry.noon > 0) ||
                       (entry.night !== null && entry.night > 0))
                 );
+                const onLeave = Boolean(getActiveLeaveForMember(mealLeaves, m.id, date));
                 return (
                   <option key={m.id} value={m.id}>
-                    {m.name} {hasEntry ? '✓' : ''}
+                    {m.name} {onLeave ? '[ছুটি]' : ''} {hasEntry ? '✓' : ''}
                   </option>
                 );
               })}
@@ -680,27 +1020,29 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         {/* MODE 1: MEAL ENTRY + LIVE ALL-BORDERS REPORT */}
         {portalMode === 'meal' && activeMembers.length > 0 && (
           <>
-            <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-              <div className="flex items-start justify-between gap-2 pb-4 border-b border-slate-100">
+            <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
                 <div>
-                  <h2 className="text-lg font-bold text-slate-900">দৈনিক মিল এন্ট্রি</h2>
+                  <h2 className="text-base font-bold text-slate-900">দৈনিক মিল এন্ট্রি</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')} ·{' '}
                     {hasExistingMealEntry
-                      ? 'পূর্বের মিল লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন'
+                      ? 'পূর্বের মিল লোড হয়েছে — পরিবর্তন করে আপডেট করুন'
                       : '০ বা খালি রাখলে রিপোর্টে (-) দেখাবে'}
                   </p>
                 </div>
-                {hasMealInput && (
-                  <button
-                    type="button"
-                    onClick={clearMealInputs}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 px-2 py-1.5 rounded-lg hover:bg-slate-100 shrink-0"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    মুছুন
-                  </button>
-                )}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {hasMealInput && (
+                    <button
+                      type="button"
+                      onClick={clearMealInputs}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      মুছুন
+                    </button>
+                  )}
+                </div>
               </div>
 
               {date === todayDhaka && lateStatus.isLate && (
@@ -726,27 +1068,44 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      onClick={() => setDate(shiftDateString(date, -1))}
+                      disabled={!isDateAllowed(shiftDateString(date, -1))}
+                      onClick={() => {
+                        const prev = shiftDateString(date, -1);
+                        if (isDateAllowed(prev)) setDate(prev);
+                      }}
                       aria-label="পূর্বের দিন"
-                      className="min-h-[46px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 shrink-0 transition"
+                      className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                     <div className="relative flex-1">
-                      <Calendar className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id="border-meal-date"
                         type="date"
                         value={date}
-                        onChange={(e) => e.target.value && setDate(e.target.value)}
-                        className="w-full min-h-[46px] pl-10 pr-3.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                        min={minAllowedDate}
+                        max={maxAllowedDate}
+                        onChange={(e) => {
+                          if (!e.target.value) return;
+                          if (!isDateAllowed(e.target.value)) {
+                            notify('এই তারিখে এন্ট্রি সীমাবদ্ধ রয়েছে।', 'info');
+                            return;
+                          }
+                          setDate(e.target.value);
+                        }}
+                        className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                       />
                     </div>
                     <button
                       type="button"
-                      onClick={() => setDate(shiftDateString(date, 1))}
+                      disabled={!isDateAllowed(shiftDateString(date, 1))}
+                      onClick={() => {
+                        const next = shiftDateString(date, 1);
+                        if (isDateAllowed(next)) setDate(next);
+                      }}
                       aria-label="পরের দিন"
-                      className="min-h-[46px] min-w-[42px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 shrink-0 transition"
+                      className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -754,41 +1113,121 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setDate(todayDhaka)}
-                        className="min-h-[46px] px-3 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
+                        className="min-h-[40px] px-3 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
                       >
                         আজ
                       </button>
                     )}
                   </div>
+                  {dateMode !== 'any' && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {dateMode === 'today_only'
+                        ? 'শুধুমাত্র আজকের তারিখে মিল এন্ট্রি অনুমোদিত।'
+                        : 'ভুল এড়াতে শুধুমাত্র আজ ও আগামীকালের তারিখে এন্ট্রি অনুমোদিত।'}
+                    </p>
+                  )}
                 </div>
 
                 {/* Current Saved Meals Summary for Selected Border */}
                 <div className="space-y-2">
-                  <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-slate-600">আপনার সংরক্ষিত মিল:</span>
-                    <div className="flex items-center gap-2.5 text-slate-700 font-mono-num">
-                      <span>
-                        সকাল: <strong className="text-slate-900">{formatMealNum(existingEntry?.morning)}</strong>
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-700">
+                        আপনার সংরক্ষিত মিল:
                       </span>
-                      <span>·</span>
-                      <span>
-                        দুপুর: <strong className="text-slate-900">{formatMealNum(existingEntry?.noon)}</strong>
-                      </span>
-                      <span>·</span>
-                      <span>
-                        রাত: <strong className="text-slate-900">{formatMealNum(existingEntry?.night)}</strong>
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPortalMode('leave')}
+                        className="text-[11px] font-semibold text-amber-800 hover:text-amber-950 hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <CalendarOff className="w-3 h-3" />
+                        ৩/৪ দিন মিল অফ রাখুন →
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="bg-amber-50 border border-amber-200/80 rounded-lg py-1.5 px-1">
+                        <div className="text-[11px] font-semibold text-amber-900">সকাল</div>
+                        <div className="text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5">
+                          {formatMealNum(existingEntry?.morning)}
+                        </div>
+                      </div>
+                      <div className="bg-emerald-50 border border-emerald-200/80 rounded-lg py-1.5 px-1">
+                        <div className="text-[11px] font-semibold text-emerald-900">দুপুর</div>
+                        <div className="text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5">
+                          {formatMealNum(existingEntry?.noon)}
+                        </div>
+                      </div>
+                      <div className="bg-indigo-50 border border-indigo-200/80 rounded-lg py-1.5 px-1">
+                        <div className="text-[11px] font-semibold text-indigo-900">রাত</div>
+                        <div className="text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5">
+                          {formatMealNum(existingEntry?.night)}
+                        </div>
+                      </div>
                     </div>
                   </div>
+                  {selectedMemberLeave && (
+                    <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>
+                        🏖️ আপনি {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} —{' '}
+                        {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত মিল
+                        অফ রেখেছেন
+                        {selectedMemberLeave.reason ? ` (${selectedMemberLeave.reason})` : ''}।
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPortalMode('leave')}
+                        className="text-[11px] font-semibold text-amber-900 underline whitespace-nowrap cursor-pointer"
+                      >
+                        পরিচালনা করুন
+                      </button>
+                    </div>
+                  )}
+                  {yesterdayMemberMeal && (
+                    <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-slate-700">
+                        গতকাল:{' '}
+                        <span className="font-bn-num font-bold text-slate-900 text-xs sm:text-sm">
+                          স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
+                          {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
+                          {formatMealNum(yesterdayMemberMeal.night)}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMorningInput(
+                            yesterdayMemberMeal.morning && yesterdayMemberMeal.morning > 0
+                              ? toBnDigits(String(yesterdayMemberMeal.morning))
+                              : ''
+                          );
+                          setNoonInput(
+                            yesterdayMemberMeal.noon && yesterdayMemberMeal.noon > 0
+                              ? toBnDigits(String(yesterdayMemberMeal.noon))
+                              : ''
+                          );
+                          setNightInput(
+                            yesterdayMemberMeal.night && yesterdayMemberMeal.night > 0
+                              ? toBnDigits(String(yesterdayMemberMeal.night))
+                              : ''
+                          );
+                          notify('গতকালের মিল বসানো হয়েছে।', 'info');
+                        }}
+                        className="text-xs font-semibold text-teal-800 hover:text-teal-950 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      >
+                        <CopyPlus className="w-3.5 h-3.5" />
+                        গতকালের মিল বসান
+                      </button>
+                    </div>
+                  )}
                   {hasExistingMealEntry && (
-                    <div className="px-3.5 py-2.5 rounded-xl bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
-                      ✓ আপনার পূর্বের এন্ট্রি অটো লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
+                    <div className="px-3 py-2 rounded-xl bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
+                      ✓ আপনার পূর্বের এন্ট্রি লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
                     </div>
                   )}
                 </div>
 
-                {/* 3 Meal Slots with Quick-Tap Buttons */}
-                <div className="space-y-3.5">
+                {/* 3 Meal Slots with Clean, Crisp Numbers */}
+                <div className="space-y-3">
                   {(
                     [
                       {
@@ -816,17 +1255,20 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   ).map((field) => (
                     <div
                       key={field.key}
-                      className="p-3.5 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-2.5"
+                      className="p-3 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2"
                     >
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <label
                           htmlFor={`portal-${field.key}`}
-                          className="text-sm font-semibold text-slate-800"
+                          className="text-sm font-semibold text-slate-900"
                         >
                           {field.label}
                         </label>
-                        <span className="text-xs font-medium text-slate-700 tabular-nums">
-                          আগের মান: {formatMealNum(field.saved)}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-[11px] font-medium text-teal-900">
+                          আগের মান:{' '}
+                          <strong className="text-sm font-bold font-bn-num text-slate-900">
+                            {formatMealNum(field.saved)}
+                          </strong>
                         </span>
                       </div>
 
@@ -834,12 +1276,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         id={`portal-${field.key}`}
                         type="text"
                         inputMode="decimal"
-                        placeholder="ঐচ্ছিক (০, ০.৫, ১, ২ বা 0, 0.5, 1, 2)"
+                        placeholder="০, ০.৫, ১, ২"
                         value={field.value}
                         onChange={(e) =>
                           field.setter(sanitizeBnNumberInput(e.target.value, true))
                         }
-                        className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-semibold font-mono-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                        className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 bg-white text-xl font-bold font-bn-num text-slate-900 text-center placeholder:font-bn-num placeholder:font-medium placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                       />
 
                       <div className="grid grid-cols-4 gap-2">
@@ -853,10 +1295,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               onClick={() =>
                                 field.setter(selected ? '' : toBnDigits(String(qv)))
                               }
-                              className={`min-h-[42px] rounded-lg text-sm font-semibold font-mono-num transition active:scale-95 ${
+                              className={`min-h-[38px] rounded-lg text-base font-bold font-bn-num border transition active:scale-95 cursor-pointer ${
                                 selected
-                                  ? 'bg-teal-700 text-white border border-teal-700 shadow-xs'
-                                  : 'bg-white text-slate-800 border border-slate-300 hover:border-teal-500 hover:text-teal-800'
+                                  ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
+                                  : 'bg-white text-slate-900 border-slate-300 hover:border-teal-500 hover:bg-teal-50/50'
                               }`}
                             >
                               {toBnDigits(String(qv))}
@@ -869,7 +1311,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
 
                 {/* Optional Daily Deposit */}
-                <div className="p-3.5 rounded-xl bg-teal-50/60 border border-teal-200 space-y-2">
+                <div className="p-3 rounded-xl bg-teal-50/60 border border-teal-200 space-y-1.5">
                   <label
                     htmlFor="portal-deposit"
                     className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-900"
@@ -881,15 +1323,15 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     id="portal-deposit"
                     type="text"
                     inputMode="decimal"
-                    placeholder="যদি আজ টাকা জমা দেন (যেমন: ৫০০ বা 500)"
+                    placeholder="যেমন: ৫০০ বা 500"
                     value={depositInput}
                     onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-teal-300 bg-white text-base font-semibold font-mono-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    className="w-full min-h-[42px] px-3 rounded-lg border border-teal-300 bg-white text-base sm:text-lg font-bold font-bn-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                   />
                 </div>
 
                 {/* Explicit Update Report Toggle */}
-                <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={markAsUpdateReport}
@@ -905,9 +1347,9 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="submit"
                   disabled={!canSubmitMeal}
-                  className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:border disabled:border-slate-300 disabled:cursor-not-allowed font-bold text-base flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                  className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:border disabled:border-slate-300 disabled:cursor-not-allowed font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
                 >
-                  <Save className="w-5 h-5" />
+                  <Save className="w-4 h-4" />
                   {hasExistingMealEntry
                     ? 'আপডেট করুন'
                     : markAsUpdateReport
@@ -1008,8 +1450,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   borderRadius: '18px',
                   border: '1px solid #cbd5e1',
                   overflow: 'hidden',
-                  color: '#0f172a',
-                  fontFamily: "'Hind Siliguri', sans-serif",
+                  color: '#020617',
+                  fontFamily: "'Noto Sans Bengali', 'Hind Siliguri', sans-serif",
                 }}
               >
                 {/* Header Banner: Always Normal Blue (#1a73e8) */}
@@ -1030,18 +1472,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     }}
                   >
                     <div>
-                      <div style={{ fontSize: '20px', fontWeight: 700, lineHeight: 1.35 }}>
+                      <div style={{ fontSize: '17px', fontWeight: 700, lineHeight: 1.35 }}>
                         {isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট'}
                       </div>
-                      <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#f8fafc', marginTop: '3px', lineHeight: 1.35 }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#f8fafc', marginTop: '2px', lineHeight: 1.35 }}>
                         {settings.messName}
                       </div>
                     </div>
                     <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '14px', fontWeight: 600, lineHeight: 1.35 }}>
+                      <div style={{ fontSize: '13px', fontWeight: 600, lineHeight: 1.35 }}>
                         {formatBengaliDate(date)}
                       </div>
-                      <div style={{ fontSize: '12px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
+                      <div style={{ fontSize: '11.5px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
                         এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
                         {toBnDigits(dailySummary.activeMemberCount)} জন
                       </div>
@@ -1050,32 +1492,33 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
 
                 {/* Body */}
-                <div style={{ padding: '14px 16px 16px 16px', backgroundColor: '#ffffff' }}>
+                <div style={{ padding: '12px 14px 14px 14px', backgroundColor: '#ffffff' }}>
                   {/* 4 Summary Stat Boxes */}
                   <div
                     style={{
                       display: 'grid',
                       gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
-                      gap: '8px',
-                      marginBottom: '13px',
+                      gap: '7px',
+                      marginBottom: '11px',
                     }}
                   >
                     <div
                       style={{
                         backgroundColor: '#fffbeb',
                         border: '1px solid #fde68a',
-                        borderRadius: '12px',
-                        padding: '8px 4px',
+                        borderRadius: '10px',
+                        padding: '7px 4px',
                         textAlign: 'center',
                       }}
                     >
                       <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#92400e' }}>সকাল</div>
                       <div
                         style={{
-                          fontSize: '19px',
+                          fontSize: '20px',
                           fontWeight: 700,
-                          color: '#b45309',
-                          marginTop: '2px',
+                          color: '#78350f',
+                          marginTop: '1px',
+                          lineHeight: 1.2,
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
@@ -1087,18 +1530,19 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       style={{
                         backgroundColor: '#ecfdf5',
                         border: '1px solid #a7f3d0',
-                        borderRadius: '12px',
-                        padding: '8px 4px',
+                        borderRadius: '10px',
+                        padding: '7px 4px',
                         textAlign: 'center',
                       }}
                     >
                       <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#065f46' }}>দুপুর</div>
                       <div
                         style={{
-                          fontSize: '19px',
+                          fontSize: '20px',
                           fontWeight: 700,
-                          color: '#047857',
-                          marginTop: '2px',
+                          color: '#064e3b',
+                          marginTop: '1px',
+                          lineHeight: 1.2,
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
@@ -1110,18 +1554,19 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       style={{
                         backgroundColor: '#eef2ff',
                         border: '1px solid #c7d2fe',
-                        borderRadius: '12px',
-                        padding: '8px 4px',
+                        borderRadius: '10px',
+                        padding: '7px 4px',
                         textAlign: 'center',
                       }}
                     >
                       <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#3730a3' }}>রাত</div>
                       <div
                         style={{
-                          fontSize: '19px',
+                          fontSize: '20px',
                           fontWeight: 700,
-                          color: '#4338ca',
-                          marginTop: '2px',
+                          color: '#312e81',
+                          marginTop: '1px',
+                          lineHeight: 1.2,
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
@@ -1133,8 +1578,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       style={{
                         backgroundColor: '#eff6ff',
                         border: '1px solid #bfdbfe',
-                        borderRadius: '12px',
-                        padding: '8px 4px',
+                        borderRadius: '10px',
+                        padding: '7px 4px',
                         textAlign: 'center',
                       }}
                     >
@@ -1149,10 +1594,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       </div>
                       <div
                         style={{
-                          fontSize: '19px',
+                          fontSize: '20px',
                           fontWeight: 700,
-                          color: '#1a73e8',
-                          marginTop: '2px',
+                          color: '#1d4ed8',
+                          marginTop: '1px',
+                          lineHeight: 1.2,
                           fontVariantNumeric: 'tabular-nums',
                         }}
                       >
@@ -1164,8 +1610,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   {/* All Borders Meal Table */}
                   <div
                     style={{
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '12px',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '10px',
                       overflow: 'hidden',
                     }}
                   >
@@ -1173,33 +1619,55 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       style={{
                         width: '100%',
                         borderCollapse: 'collapse',
-                        fontSize: '13px',
+                        fontSize: '13.5px',
                       }}
                     >
                       <thead>
                         <tr
                           style={{
                             backgroundColor: '#f1f5f9',
-                            color: '#334155',
+                            color: '#0f172a',
                             borderBottom: '1px solid #cbd5e1',
                           }}
                         >
                           <th
                             style={{
                               textAlign: 'left',
-                              padding: '9px 10px',
+                              padding: '8px 10px',
                               fontWeight: 700,
+                              fontSize: '12.5px',
                             }}
                           >
                             মেম্বারের নাম
                           </th>
-                          <th style={{ textAlign: 'center', padding: '9px 6px', fontWeight: 700 }}>
+                          <th
+                            style={{
+                              textAlign: 'center',
+                              padding: '8px 6px',
+                              fontWeight: 700,
+                              fontSize: '12.5px',
+                            }}
+                          >
                             সকাল
                           </th>
-                          <th style={{ textAlign: 'center', padding: '9px 6px', fontWeight: 700 }}>
+                          <th
+                            style={{
+                              textAlign: 'center',
+                              padding: '8px 6px',
+                              fontWeight: 700,
+                              fontSize: '12.5px',
+                            }}
+                          >
                             দুপুর
                           </th>
-                          <th style={{ textAlign: 'center', padding: '9px 6px', fontWeight: 700 }}>
+                          <th
+                            style={{
+                              textAlign: 'center',
+                              padding: '8px 6px',
+                              fontWeight: 700,
+                              fontSize: '12.5px',
+                            }}
+                          >
                             রাত
                           </th>
                         </tr>
@@ -1230,18 +1698,35 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 <td
                                   style={{
                                     padding: '8px 10px',
+                                    fontSize: '13.5px',
                                     fontWeight: isCurrent ? 700 : 600,
                                     color: isCurrent ? '#0f766e' : '#0f172a',
                                   }}
                                 >
                                   {row.member.name}
+                                  {getActiveLeaveForMember(mealLeaves, row.member.id, date) &&
+                                  row.total === 0 ? (
+                                    <span
+                                      style={{
+                                        marginLeft: '5px',
+                                        fontSize: '10.5px',
+                                        color: '#92400e',
+                                        backgroundColor: '#fef3c7',
+                                        padding: '1px 5px',
+                                        borderRadius: '4px',
+                                        fontWeight: 600,
+                                      }}
+                                    >
+                                      ছুটি
+                                    </span>
+                                  ) : null}
                                   {row.isLate ? (
                                     <span
                                       style={{
                                         marginLeft: '5px',
                                         fontSize: '11px',
                                         color: '#b45309',
-                                        fontWeight: 700,
+                                        fontWeight: 600,
                                       }}
                                     >
                                       (⏰ লেট)
@@ -1252,7 +1737,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                   style={{
                                     textAlign: 'center',
                                     padding: '8px 6px',
-                                    color: row.morning !== null ? '#0f172a' : '#475569',
+                                    fontSize: '15.5px',
+                                    color: row.morning !== null ? '#0f172a' : '#64748b',
                                     fontWeight: row.morning !== null ? 700 : 500,
                                     fontVariantNumeric: 'tabular-nums',
                                   }}
@@ -1263,7 +1749,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                   style={{
                                     textAlign: 'center',
                                     padding: '8px 6px',
-                                    color: row.noon !== null ? '#0f172a' : '#475569',
+                                    fontSize: '15.5px',
+                                    color: row.noon !== null ? '#0f172a' : '#64748b',
                                     fontWeight: row.noon !== null ? 700 : 500,
                                     fontVariantNumeric: 'tabular-nums',
                                   }}
@@ -1274,7 +1761,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                   style={{
                                     textAlign: 'center',
                                     padding: '8px 6px',
-                                    color: row.night !== null ? '#0f172a' : '#475569',
+                                    fontSize: '15.5px',
+                                    color: row.night !== null ? '#0f172a' : '#64748b',
                                     fontWeight: row.night !== null ? 700 : 500,
                                     fontVariantNumeric: 'tabular-nums',
                                   }}
@@ -1288,17 +1776,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         <tfoot>
                           <tr
                             style={{
-                              backgroundColor: '#f1f5f9',
-                              borderTop: '2px solid #94a3b8',
+                              backgroundColor: '#e2e8f0',
+                              borderTop: '1.5px solid #94a3b8',
                               fontWeight: 700,
                               color: '#0f172a',
                             }}
                           >
-                            <td style={{ padding: '9px 10px' }}>সর্বমোট মিল</td>
+                            <td style={{ padding: '9px 10px', fontSize: '13.5px' }}>সর্বমোট মিল</td>
                             <td
                               style={{
                                 textAlign: 'center',
                                 padding: '9px 6px',
+                                fontSize: '15.5px',
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
@@ -1308,6 +1797,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               style={{
                                 textAlign: 'center',
                                 padding: '9px 6px',
+                                fontSize: '15.5px',
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
@@ -1317,6 +1807,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               style={{
                                 textAlign: 'center',
                                 padding: '9px 6px',
+                                fontSize: '15.5px',
                                 fontVariantNumeric: 'tabular-nums',
                               }}
                             >
@@ -1333,18 +1824,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         style={{
                           backgroundColor: '#f8fafc',
                           border: '1px solid #cbd5e1',
-                          borderRadius: '12px',
-                          padding: '11px 13px',
-                          marginTop: '13px',
+                          borderRadius: '10px',
+                          padding: '9px 11px',
+                          marginTop: '10px',
                           color: '#334155',
                         }}
                       >
-                        <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '4px', color: '#0f172a' }}>
+                        <div style={{ fontSize: '12px', fontWeight: 700, marginBottom: '3px', color: '#0f172a' }}>
                           ⚠️ সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:
                         </div>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
                           {latestLogsToShow.map((log) => (
-                            <div key={log.id} style={{ fontSize: '12.5px', fontWeight: 500, lineHeight: 1.45, color: '#334155' }}>
+                            <div key={log.id} style={{ fontSize: '12px', fontWeight: 500, lineHeight: 1.4, color: '#1e293b' }}>
                               • {formatUpdateLogSentence(log)}
                             </div>
                           ))}
@@ -1355,13 +1846,13 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     {/* Card Footer Stamp */}
                     <div
                       style={{
-                        marginTop: '11px',
+                        marginTop: '10px',
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
                         fontSize: '12px',
                         fontWeight: 600,
-                        color: '#475569',
+                        color: '#334155',
                       }}
                     >
                       <span>তৈরির সময়: {nowClock} (ঢাকা)</span>
@@ -1470,23 +1961,306 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           </>
         )}
 
-        {/* MODE 2: BAZAAR ENTRY */}
+        {/* MODE 2: MULTI-DAY MEAL-OFF / LEAVE */}
+        {portalMode === 'leave' && activeMembers.length > 0 && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="pb-3 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900">একাধিক দিন মিল অফ (ছুটি)</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                ৩/৪ দিন বা যেকোনো তারিখের জন্য মেসে না থাকলে এখান থেকেই মিল অফ রাখুন
+              </p>
+            </div>
+
+            <form onSubmit={handleLeaveSubmit} className="space-y-3.5">
+              {/* Quick Duration Presets */}
+              <div>
+                <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                  কত দিনের জন্য মিল অফ রাখবেন?
+                </span>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {LEAVE_DURATION_PRESETS.map((days) => {
+                    const isSelected = leaveDayCount === days;
+                    return (
+                      <button
+                        key={days}
+                        type="button"
+                        onClick={() => handleApplyLeavePreset(days)}
+                        className={`min-h-[36px] px-1.5 rounded-lg text-xs font-semibold font-bn-num border transition cursor-pointer ${
+                          isSelected
+                            ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                            : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-amber-50 hover:border-amber-400'
+                        }`}
+                      >
+                        {toBnDigits(days)} দিন
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Start & End Date */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label
+                    htmlFor="portal-leave-start"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    শুরুর তারিখ
+                  </label>
+                  <input
+                    id="portal-leave-start"
+                    type="date"
+                    value={leaveStartDate}
+                    min={todayDhaka}
+                    onChange={(e) => handleLeaveStartChange(e.target.value)}
+                    required
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="portal-leave-end"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    শেষের তারিখ
+                  </label>
+                  <input
+                    id="portal-leave-end"
+                    type="date"
+                    value={leaveEndDate}
+                    min={leaveStartDate || todayDhaka}
+                    onChange={(e) => e.target.value && setLeaveEndDate(e.target.value)}
+                    required
+                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
+                  />
+                </div>
+              </div>
+
+              {/* Live Day Count Summary */}
+              {leaveDayCount > 0 ? (
+                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+                  <span>
+                    সময়কাল:{' '}
+                    <strong className="font-semibold">
+                      {leaveStartDate === leaveEndDate
+                        ? formatBengaliDate(leaveStartDate).split(',')[0]
+                        : `${formatBengaliDate(leaveStartDate).split(',')[0]} — ${
+                            formatBengaliDate(leaveEndDate).split(',')[0]
+                          }`}
+                    </strong>
+                  </span>
+                  <span className="font-bn-num font-bold text-amber-900">
+                    মোট {toBnDigits(leaveDayCount)} দিন
+                  </span>
+                </div>
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
+                  শেষের তারিখ শুরুর তারিখের সমান বা পরের দিন দিন।
+                </div>
+              )}
+
+              {/* Optional Reason */}
+              <div>
+                <label
+                  htmlFor="portal-leave-reason"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  কারণ (ঐচ্ছিক)
+                </label>
+                <input
+                  id="portal-leave-reason"
+                  type="text"
+                  maxLength={120}
+                  placeholder="যেমন: বাড়ি যাওয়া, অফিস ট্যুর, অসুস্থতা..."
+                  value={leaveReason}
+                  onChange={(e) => setLeaveReason(e.target.value)}
+                  className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                মিল অফ থাকাকালীন দৈনিক রিপোর্টে আপনার নামের পাশে <strong>ছুটি</strong> দেখাবে এবং এই
+                সময়ে আপনার বাজার ডিউটি থাকলে তা স্বয়ংক্রিয়ভাবে{' '}
+                <strong>অলটারনেট (বিকল্প)</strong> সদস্যের কাছে হস্তান্তর হবে।
+              </p>
+
+              <button
+                type="submit"
+                disabled={!onAddMealLeave || leaveDayCount <= 0}
+                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed text-white text-sm sm:text-base font-semibold flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+              >
+                <CalendarOff className="w-4 h-4" />
+                মিল অফ সেভ করুন ({leaveDayCount > 0 ? `${toBnDigits(leaveDayCount)} দিন` : '০ দিন'})
+              </button>
+            </form>
+
+            {leaveSavedNotice && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium space-y-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>{leaveSavedNotice}</span>
+                </div>
+                {lastLeaveWaText && (
+                  <a
+                    href={buildWhatsAppShareUrl(lastLeaveWaText, settings.managerWhatsApp)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" />
+                    ম্যানেজারকে WhatsApp-এ জানান
+                  </a>
+                )}
+              </div>
+            )}
+
+            {/* Active & Upcoming Leaves List */}
+            <div className="pt-3 border-t border-slate-100 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-700">
+                  {selectedMember?.name || 'আপনার'} চলমান ও আসন্ন মিল অফ (
+                  {toBnDigits(memberActiveLeaves.length)})
+                </h3>
+                {memberPastLeaves.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowPastLeaves((v) => !v)}
+                    className="text-[11px] font-medium text-slate-500 hover:text-slate-800 underline cursor-pointer"
+                  >
+                    {showPastLeaves
+                      ? 'পূর্বেরগুলো লুকান'
+                      : `পূর্বের ছুটি (${toBnDigits(memberPastLeaves.length)})`}
+                  </button>
+                )}
+              </div>
+
+              {memberActiveLeaves.length === 0 ? (
+                <div className="px-3 py-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
+                  কোনো চলমান বা আসন্ন মিল অফ নেই।
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {memberActiveLeaves.map((leave) => {
+                    const days = countInclusiveDays(leave.startDate, leave.endDate);
+                    const isRunning = leave.startDate <= todayDhaka && leave.endDate >= todayDhaka;
+                    const isConfirming = confirmCancelLeaveId === leave.id;
+                    const startText = formatBengaliDate(leave.startDate).split(',')[0];
+                    const endText = formatBengaliDate(leave.endDate).split(',')[0];
+                    return (
+                      <div
+                        key={leave.id}
+                        className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                          isRunning
+                            ? 'bg-amber-50/80 border-amber-200'
+                            : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-900">
+                            <span className="font-bn-num">
+                              {leave.startDate === leave.endDate
+                                ? startText
+                                : `${startText} — ${endText}`}
+                            </span>
+                            <span className="text-[11px] font-bn-num font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                              {toBnDigits(days)} দিন
+                            </span>
+                            <span
+                              className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded ${
+                                isRunning
+                                  ? 'bg-amber-200/80 text-amber-950'
+                                  : 'bg-teal-100 text-teal-900'
+                              }`}
+                            >
+                              {isRunning ? 'চলমান' : 'আসন্ন'}
+                            </span>
+                          </div>
+                          {leave.reason && (
+                            <p className="text-xs text-slate-600 truncate">{leave.reason}</p>
+                          )}
+                        </div>
+
+                        {onDeleteMealLeave &&
+                          (isConfirming ? (
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => handleConfirmCancelLeave(leave.id)}
+                                className="min-h-[30px] px-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
+                              >
+                                হ্যাঁ, বাতিল
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmCancelLeaveId(null)}
+                                className="min-h-[30px] px-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                              >
+                                না
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmCancelLeaveId(leave.id)}
+                              className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              বাতিল
+                            </button>
+                          ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {showPastLeaves && memberPastLeaves.length > 0 && (
+                <div className="pt-2 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-500">পূর্বের মিল অফ</div>
+                  {memberPastLeaves.map((leave) => {
+                    const days = countInclusiveDays(leave.startDate, leave.endDate);
+                    const startText = formatBengaliDate(leave.startDate).split(',')[0];
+                    const endText = formatBengaliDate(leave.endDate).split(',')[0];
+                    return (
+                      <div
+                        key={leave.id}
+                        className="px-3 py-2 rounded-lg bg-slate-50/70 border border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500"
+                      >
+                        <span className="truncate font-bn-num">
+                          {leave.startDate === leave.endDate
+                            ? startText
+                            : `${startText} — ${endText}`}
+                          {leave.reason ? ` · ${leave.reason}` : ''}
+                        </span>
+                        <span className="font-bn-num font-semibold whitespace-nowrap">
+                          {toBnDigits(days)} দিন
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* MODE 3: BAZAAR ENTRY */}
         {portalMode === 'bazaar' && activeMembers.length > 0 && (
-          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-5">
-            <div className="pb-4 border-b border-slate-100">
-              <h2 className="text-lg font-bold text-slate-900">দৈনিক বাজার এন্ট্রি</h2>
+          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
+            <div className="pb-3 border-b border-slate-100">
+              <h2 className="text-base font-bold text-slate-900">দৈনিক বাজার এন্ট্রি</h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 আজকের বাজারের বিবরণ ও মোট খরচ এন্ট্রি দিন
               </p>
             </div>
 
-            <form onSubmit={handleBazaarSubmit} className="space-y-4">
+            <form onSubmit={handleBazaarSubmit} className="space-y-3.5">
               <div>
                 <label
                   htmlFor="portal-bazaar-date"
-                  className="block text-sm font-semibold text-slate-800 mb-1.5"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
                 >
-                  বাজারের তারিখ
+                  তারিখ
                 </label>
                 <input
                   id="portal-bazaar-date"
@@ -1494,69 +2268,257 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   value={bazaarDate}
                   onChange={(e) => e.target.value && setBazaarDate(e.target.value)}
                   required
-                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                 />
               </div>
 
+              {/* RIGHT BEFORE বাজারের বিবরণ: বাজার অথবা গ্যাস সিলিন্ডার Radio Buttons */}
               <div>
-                <label
-                  htmlFor="portal-bazaar-desc"
-                  className="block text-sm font-semibold text-slate-800 mb-1.5"
-                >
-                  বাজারের বিবরণ
-                </label>
-                <input
-                  id="portal-bazaar-desc"
-                  type="text"
-                  placeholder="যেমন: চাল, ডাল, মাছ, মুরগি, সবজি..."
-                  value={bazaarDesc}
-                  onChange={(e) => setBazaarDesc(e.target.value)}
-                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="portal-bazaar-amount"
-                  className="block text-sm font-semibold text-slate-800 mb-1.5"
-                >
-                  মোট বাজার খরচ (৳)
-                </label>
-                <input
-                  id="portal-bazaar-amount"
-                  type="text"
-                  inputMode="decimal"
-                  required
-                  placeholder="যেমন: ১২০০ বা 1200"
-                  value={bazaarAmount}
-                  onChange={(e) => setBazaarAmount(sanitizeBnNumberInput(e.target.value, true))}
-                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-base font-bold font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-                />
-              </div>
-
-              <label className="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={addToDeposit}
-                  onChange={(e) => setAddToDeposit(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                />
-                <span className="text-xs text-slate-700 leading-relaxed">
-                  <strong>আমার জমা হিসেবেও যুক্ত করুন</strong> (নিজের টাকায় বাজার করলে টিক রাখুন)
+                <span className="block text-xs font-semibold text-slate-700 mb-1">
+                  খরচের ধরন
                 </span>
-              </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                      bazaarCategory === 'bazaar'
+                        ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="portalBazaarCategory"
+                      value="bazaar"
+                      checked={bazaarCategory === 'bazaar'}
+                      onChange={() => setBazaarCategory('bazaar')}
+                      className="h-4 w-4 text-teal-700 focus:ring-teal-600"
+                    />
+                    <ShoppingBasket className="w-4 h-4 text-teal-700 shrink-0" />
+                    <span className="text-sm font-semibold">বাজার</span>
+                  </label>
+
+                  <label
+                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                      bazaarCategory === 'gas'
+                        ? 'bg-orange-50 border-orange-500 text-orange-950 ring-1 ring-orange-500'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="portalBazaarCategory"
+                      value="gas"
+                      checked={bazaarCategory === 'gas'}
+                      onChange={() => setBazaarCategory('gas')}
+                      className="h-4 w-4 text-orange-600 focus:ring-orange-500"
+                    />
+                    <Flame className="w-4 h-4 text-orange-600 shrink-0" />
+                    <span className="text-sm font-semibold">গ্যাস সিলিন্ডার</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Description shown ONLY when বাজার is selected */}
+              {bazaarCategory === 'bazaar' ? (
+                <div>
+                  <label
+                    htmlFor="portal-bazaar-desc"
+                    className="block text-xs font-semibold text-slate-700 mb-1"
+                  >
+                    বাজারের বিবরণ
+                  </label>
+                  <input
+                    id="portal-bazaar-desc"
+                    type="text"
+                    placeholder="যেমন: চাল, ডাল, মাছ, মুরগি, সবজি..."
+                    value={bazaarDesc}
+                    onChange={(e) => setBazaarDesc(e.target.value)}
+                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                  />
+                </div>
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-orange-50 border border-orange-200 text-xs text-orange-900 leading-relaxed">
+                  🔥 গ্যাস সিলিন্ডারের খরচ বাজার বা মিল রেটে যোগ হবে না — সরাসরি{' '}
+                  <strong>মাসিক সামারি &gt; মোট খরচের হিসাব</strong>-এ সবার সমান ভাগে যুক্ত হবে এবং
+                  নগদ দিলে আলাদা <strong>গ্যাস বাবদ</strong> জমা হিসেবে দেখাবে।
+                </div>
+              )}
+
+              {/* Total Bazaar Cost + Payment Source Block with Per-Member Advance Auto-Split */}
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                <div>
+                  <label
+                    htmlFor="portal-bazaar-amount"
+                    className="block text-sm font-semibold text-slate-900 mb-1"
+                  >
+                    {bazaarCategory === 'gas' ? 'গ্যাস সিলিন্ডারের দাম (৳)' : 'মোট বাজার খরচ (৳)'}
+                  </label>
+                  <input
+                    id="portal-bazaar-amount"
+                    type="text"
+                    inputMode="decimal"
+                    required
+                    placeholder={bazaarCategory === 'gas' ? 'যেমন: ১৪৫০ বা 1450' : 'যেমন: ৩০০ বা 300'}
+                    value={bazaarAmount}
+                    onChange={(e) => setBazaarAmount(sanitizeBnNumberInput(e.target.value, true))}
+                    className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 bg-white text-lg font-bold font-bn-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                  />
+                </div>
+
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
+                    কোন টাকা থেকে খরচ করা হয়েছে?
+                  </span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label
+                      className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                        paymentSource === 'cash'
+                          ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="portalPaymentSource"
+                        value="cash"
+                        checked={paymentSource === 'cash'}
+                        onChange={() => setPaymentSource('cash')}
+                        className="mt-0.5 h-4 w-4 text-teal-700 focus:ring-teal-600"
+                      />
+                      <span className="text-xs sm:text-sm font-semibold leading-tight">
+                        নগদ টাকা
+                        <span className="block text-[11px] font-normal text-slate-600 mt-0.5">
+                          নিজের পকেট (জমায় যুক্ত)
+                        </span>
+                      </span>
+                    </label>
+
+                    <label
+                      className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                        paymentSource === 'advance'
+                          ? portalNoAdvance
+                            ? 'bg-rose-50 border-rose-500 text-rose-900 ring-1 ring-rose-400'
+                            : 'bg-sky-50 border-sky-600 text-sky-950 ring-1 ring-sky-600'
+                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="portalPaymentSource"
+                        value="advance"
+                        checked={paymentSource === 'advance'}
+                        onChange={() => setPaymentSource('advance')}
+                        className="mt-0.5 h-4 w-4 text-sky-700 focus:ring-sky-600"
+                      />
+                      <span className="text-xs sm:text-sm font-semibold leading-tight">
+                        এ্যাডভান্স
+                        <span className="block text-[11px] font-medium font-bn-num text-slate-700 mt-0.5">
+                          জমা: {formatTaka(selectedMemberAdv)}
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {paymentSource === 'advance' &&
+                  (portalNoAdvance ? (
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 space-y-2">
+                      <div className="flex items-start gap-2 font-medium leading-snug">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span>
+                          <strong>{selectedMember?.name || 'আপনার'}</strong> নামে কোনো এ্যাডভান্স জমা
+                          নেই (বর্তমান এ্যাডভান্স:{' '}
+                          <span className="font-bn-num font-bold">৳০</span>)। নগদ টাকা সিলেক্ট করুন
+                          অথবা আগে এ্যাডভান্স জমা দিন।
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentSource('cash')}
+                        className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
+                      >
+                        নগদ টাকায় পরিবর্তন করুন
+                      </button>
+                    </div>
+                  ) : portalIsSplit ? (
+                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+                      <div className="font-semibold text-amber-900">
+                        ⚡ অটো-স্প্লিট হিসাব (এ্যাডভান্স কম থাকায়):
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-center">
+                        <div className="bg-white border border-sky-200 rounded-lg px-2 py-1.5">
+                          <div className="text-[10.5px] text-slate-600">এ্যাডভান্স থেকে</div>
+                          <div className="text-sm font-bold font-bn-num text-sky-900">
+                            {formatTaka(portalAdvUsed)}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-teal-200 rounded-lg px-2 py-1.5">
+                          <div className="text-[10.5px] text-slate-600">নগদ (জমায় যুক্ত)</div>
+                          <div className="text-sm font-bold font-bn-num text-teal-900">
+                            {formatTaka(portalCashSplit)}
+                          </div>
+                        </div>
+                        <div className="bg-white border border-slate-300 rounded-lg px-2 py-1.5">
+                          <div className="text-[10.5px] text-slate-600">মোট খরচ</div>
+                          <div className="text-sm font-bold font-bn-num text-slate-900">
+                            {formatTaka(cleanPortalBazaarAmt)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-[11px] text-amber-900">
+                        এ্যাডভান্স থেকে <strong>{formatTaka(portalAdvUsed)}</strong> কাটা হবে এবং
+                        বাকি <strong>{formatTaka(portalCashSplit)}</strong> আপনার{' '}
+                        {bazaarCategory === 'gas' ? 'গ্যাস বাবদ জমায়' : 'নগদ জমায়'} যুক্ত হবে।
+                      </div>
+                    </div>
+                  ) : hasValidPortalBazaarAmt ? (
+                    <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2 font-medium">
+                      <span>
+                        ✓ পুরো{' '}
+                        <strong className="font-bn-num font-bold">
+                          {formatTaka(cleanPortalBazaarAmt)}
+                        </strong>{' '}
+                        এ্যাডভান্স থেকে কাটা হবে
+                      </span>
+                      <span className="font-bn-num font-bold whitespace-nowrap">
+                        বাকি: {formatTaka(portalRemainingAdv)}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 flex items-center justify-between gap-2">
+                      <span>💼 আপনার বর্তমান এ্যাডভান্স:</span>
+                      <strong className="font-bn-num font-bold">
+                        {formatTaka(selectedMemberAdv)}
+                      </strong>
+                    </div>
+                  ))}
+              </div>
+
+              {/* Optional Receipt/Memo Photo Upload or Camera Capture */}
+              <ReceiptPhotoPicker
+                label="রশিদ / মেমোর ছবি (ঐচ্ছিক)"
+                value={bazaarReceipt || undefined}
+                onChange={(img) => setBazaarReceipt(img || '')}
+                onBusyChange={setUploadingReceipt}
+                onNotify={notify}
+              />
 
               <button
                 type="submit"
-                className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white font-bold text-base flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                disabled={uploadingReceipt}
+                className={`w-full min-h-[44px] px-5 py-2.5 rounded-xl text-white font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-[0.99] disabled:opacity-60 cursor-pointer ${
+                  bazaarCategory === 'gas'
+                    ? 'bg-orange-600 hover:bg-orange-700'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
               >
-                <Plus className="w-5 h-5" />
-                বাজার এন্ট্রি সেভ করুন
+                <Plus className="w-4 h-4" />
+                {bazaarCategory === 'gas' ? 'গ্যাস সিলিন্ডার সেভ করুন' : 'বাজার এন্ট্রি সেভ করুন'}
               </button>
             </form>
 
             {bazaarSavedNotice && (
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium space-y-2.5">
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium space-y-2">
                 <div className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>{bazaarSavedNotice}</span>
@@ -1566,7 +2528,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     href={buildWhatsAppShareUrl(lastBazaarWaText, settings.managerWhatsApp)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full min-h-[38px] px-3 py-2 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
                   >
                     <MessageCircle className="w-3.5 h-3.5" />
                     ম্যানেজারকে WhatsApp-এ বাজারের তথ্য পাঠান
@@ -1578,34 +2540,104 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             {/* Selected Border's Recent Bazaar Entries */}
             {memberRecentBazaar.length > 0 && (
               <div className="pt-3 border-t border-slate-100 space-y-2">
-                <h3 className="text-xs font-bold text-slate-600">
-                  আপনার সাম্প্রতিক বাজার এন্ট্রি
+                <h3 className="text-xs font-semibold text-slate-600">
+                  আপনার সাম্প্রতিক বাজার ও গ্যাস এন্ট্রি
                 </h3>
                 <div className="divide-y divide-slate-100 text-xs sm:text-sm">
-                  {memberRecentBazaar.map((item) => (
-                    <div
-                      key={item.id}
-                      className="py-2.5 flex items-center justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-900 truncate">
-                          {item.description}
+                  {memberRecentBazaar.map((item) => {
+                    const split = getBazaarPaymentSplit(item, depositAmountById);
+                    const isGasItem = item.category === 'gas';
+                    return (
+                      <div
+                        key={item.id}
+                        className="py-2 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-semibold text-slate-900 truncate">
+                            {isGasItem ? '🔥 ' : ''}
+                            {item.description}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-medium">
+                            {formatBengaliDate(item.date).split(',')[0]} ·{' '}
+                            {split.isSplit ? (
+                              <span className="text-amber-800 font-semibold font-bn-num">
+                                এ্যাডভান্স {formatTaka(split.advanceAmount)} +{' '}
+                                {isGasItem ? 'গ্যাস নগদ ' : 'নগদ '}
+                                {formatTaka(split.cashAmount)}
+                              </span>
+                            ) : split.cashAmount > 0 ? (
+                              <span
+                                className={
+                                  isGasItem
+                                    ? 'text-orange-700 font-semibold'
+                                    : 'text-teal-700 font-semibold'
+                                }
+                              >
+                                {isGasItem ? 'গ্যাস বাবদ জমা' : 'নগদ (জমায় যুক্ত)'}
+                              </span>
+                            ) : (
+                              <span className="text-sky-700 font-semibold">এ্যাডভান্স থেকে</span>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          {formatBengaliDate(item.date).split(',')[0]}
+                        <div
+                          className={`font-bn-num text-sm font-bold whitespace-nowrap ${
+                            isGasItem ? 'text-orange-800' : 'text-teal-900'
+                          }`}
+                        >
+                          {formatTaka(item.amount)}
                         </div>
                       </div>
-                      <div className="font-mono-num font-bold text-teal-800 whitespace-nowrap">
-                        {formatTaka(item.amount)}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
           </section>
         )}
       </main>
+
+      {/* Future Date Confirmation Modal */}
+      {pendingFutureMeal && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="bg-white border border-slate-200 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-700 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  ভবিষ্যতের তারিখে মিল সেভ করবেন?
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-1 leading-relaxed">
+                  <strong>{formatBengaliDate(date)}</strong> এখনো আসেনি। আপনি কি নিশ্চিতভাবে এই
+                  তারিখে আপনার মিল এন্ট্রি সংরক্ষণ করতে চান?
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingFutureMeal(null)}
+                className="flex-1 min-h-[42px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-800"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={() => executeBorderMealSave(pendingFutureMeal)}
+                className="flex-1 min-h-[42px] px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold"
+              >
+                হ্যাঁ, সেভ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

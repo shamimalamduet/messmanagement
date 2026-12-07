@@ -45,6 +45,24 @@
         "autoPngOnScheduledReport": {
           "type": "boolean"
         },
+        "warnFutureDateEntry": {
+          "type": "boolean"
+        },
+        "borderPortalDateMode": {
+          "type": "string",
+          "enum": ["today_tomorrow", "today_only", "any"]
+        },
+        "managerLockEnabled": {
+          "type": "boolean"
+        },
+        "paymentInfo": {
+          "type": "object",
+          "description": "Mobile banking numbers (bkash, nagad, rocket, note)"
+        },
+        "bazaarRoster": {
+          "type": "object",
+          "description": "Rotating daily bazaar duty roster configuration"
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -276,6 +294,11 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "category": {
+          "type": "string",
+          "enum": ["bazaar", "gas"],
+          "description": "Distinguishes regular daily bazaar from gas cylinder fixed-bill purchases"
+        },
         "description": {
           "type": "string",
           "minLength": 1,
@@ -284,9 +307,22 @@
         "amount": {
           "type": "number"
         },
+        "advanceAmount": {
+          "type": "number",
+          "description": "Portion of bazaar cost paid from the member's advance deposit balance"
+        },
+        "cashAmount": {
+          "type": "number",
+          "description": "Portion of bazaar cost paid out of the member's own pocket (credited via linkedDepositId)"
+        },
         "linkedDepositId": {
           "type": "string",
           "maxLength": 128
+        },
+        "receiptImage": {
+          "type": "string",
+          "maxLength": 180000,
+          "description": "Optional compressed JPEG/WebP receipt memo data URL"
         },
         "submittedByUid": {
           "type": "string",
@@ -653,7 +689,7 @@
         },
         "backupType": {
           "type": "string",
-          "enum": ["month_close", "current_reset"]
+          "enum": ["month_close", "current_reset", "manual_backup"]
         },
         "snapshotJson": {
           "type": "string",
@@ -717,6 +753,36 @@
         "order",
         "updatedAt"
       ]
+    },
+    "MonthMetaRecord": {
+      "title": "MonthMetaRecord",
+      "description": "Per-month carry-forward opening balances and settled member status.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "openingBalances": { "type": "object", "description": "Map of memberId -> opening balance (+/- Taka, max 50 keys)" },
+        "settledMemberIds": { "type": "array", "description": "Bounded list (max 50) of settled member IDs" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerId", "monthKey", "openingBalances", "settledMemberIds", "updatedAt"]
+    },
+    "MealLeaveRecord": {
+      "title": "MealLeaveRecord",
+      "description": "Scheduled meal-off / leave date range for a border.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "reason": { "type": "string", "maxLength": 120 },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerId", "memberId", "startDate", "endDate", "reason", "submittedByUid", "createdAt"]
     }
   },
   "firestore": {
@@ -767,6 +833,14 @@
     "/messes/{messId}/expenseTemplates/{templateId}": {
       "schema": { "$ref": "#/entities/ExpenseTemplateRecord" },
       "description": "Recurring default expense head templates controlled in Settings."
+    },
+    "/messes/{messId}/monthMeta/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthMetaRecord" },
+      "description": "Per-month carry-forward opening balances and settled member statuses."
+    },
+    "/messes/{messId}/mealLeaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/MealLeaveRecord" },
+      "description": "Scheduled multi-day meal-off leave ranges for borders."
     }
   }
 }

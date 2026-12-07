@@ -163,6 +163,8 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
   // Interactive hover/tap indices
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
   const [hoveredDonutKey, setHoveredDonutKey] = useState<string | null>(null);
+  const [lockedDonutKey, setLockedDonutKey] = useState<string | null>(null);
+  const [donutValueMode, setDonutValueMode] = useState<'total' | 'per_person'>('total');
   const [hoveredDailyIdx, setHoveredDailyIdx] = useState<number | null>(null);
   const [selectedMemberId, setSelectedMemberId] = useState<string>('ALL');
 
@@ -180,6 +182,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
     setHoveredMonthIdx(null);
     setHoveredDailyIdx(null);
     setHoveredDonutKey(null);
+    setLockedDonutKey(null);
   }, [allSnapshots]);
 
   const comparedSnapshots = useMemo(() => {
@@ -296,41 +299,108 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
       }));
   }, [comparedSnapshots]);
 
-  // 4. Focus Month Expense & Bill Donut Slices (Bazaar + each Fixed Head)
+  // 4. Focus Month Expense & Bill Donut Slices (Meal/Bazaar + EVERY Fixed Head, Total & Per-Person)
   const focusDonutSlices = useMemo(() => {
-    const items: { key: string; label: string; amount: number; color: string }[] = [];
-    if (focusSnapshot.calc.totalBazaarCost > 0) {
-      items.push({
-        key: '__bazaar__',
-        label: 'মোট বাজার খরচ',
-        amount: focusSnapshot.calc.totalBazaarCost,
-        color: '#0f766e',
-      });
+    const activeCount = Math.max(1, focusSnapshot.calc.rows.length);
+    const mealEatersCount = focusSnapshot.calc.rows.filter((r) => r.totalMeals > 0).length;
+    const bazaarAmt = Math.max(0, Number(focusSnapshot.calc.totalBazaarCost) || 0);
+    const bazaarParticipants = mealEatersCount > 0 ? mealEatersCount : activeCount;
+    const bazaarPerPerson =
+      bazaarAmt > 0 && bazaarParticipants > 0 ? bazaarAmt / bazaarParticipants : 0;
+
+    interface RawSliceItem {
+      key: string;
+      label: string;
+      amount: number;
+      perPerson: number;
+      participantCount: number;
+      color: string;
+      subNote: string;
+      isPendingSplit: boolean;
+      isMeal: boolean;
     }
+
+    const rawItems: RawSliceItem[] = [
+      {
+        key: '__bazaar__',
+        label: 'মিল / বাজার খরচ',
+        amount: bazaarAmt,
+        perPerson: bazaarPerPerson,
+        participantCount: bazaarParticipants,
+        color: '#0f766e',
+        subNote:
+          focusSnapshot.calc.mealRate > 0
+            ? `প্রতি মিল ৳${toBnDigits(focusSnapshot.calc.mealRate.toFixed(1))} · ${toBnDigits(
+                bazaarParticipants
+              )} জন`
+            : `${toBnDigits(bazaarParticipants)} জন`,
+        isPendingSplit: false,
+        isMeal: true,
+      },
+    ];
+
     focusSnapshot.calc.expenseHeadCalcs.forEach((hc, idx) => {
-      if (hc.effectiveTotal > 0) {
-        items.push({
-          key: hc.head.id,
-          label: hc.head.name,
-          amount: hc.effectiveTotal,
-          color: SERIES_PALETTE[(idx + 1) % SERIES_PALETTE.length],
-        });
-      }
+      const rawHeadAmt = Math.max(0, Number(hc.head.amount) || 0);
+      const amt = hc.effectiveTotal > 0 ? hc.effectiveTotal : rawHeadAmt;
+      const participants =
+        hc.participatingMemberIds.length > 0 ? hc.participatingMemberIds.length : activeCount;
+      const perPerson =
+        hc.perPersonShare > 0
+          ? hc.perPersonShare
+          : amt > 0 && participants > 0
+          ? amt / participants
+          : 0;
+      const isPendingSplit = hc.effectiveTotal === 0 && rawHeadAmt > 0;
+
+      rawItems.push({
+        key: hc.head.id,
+        label: hc.head.name,
+        amount: amt,
+        perPerson,
+        participantCount: participants,
+        color: SERIES_PALETTE[(idx + 1) % SERIES_PALETTE.length],
+        subNote: isPendingSplit
+          ? `মিল এন্ট্রি হলে ভাগ হবে (গড় ${toBnDigits(participants)} জনে)`
+          : `${toBnDigits(participants)} জনে ভাগ`,
+        isPendingSplit,
+        isMeal: false,
+      });
     });
-    const total = items.reduce((s, i) => s + i.amount, 0);
+
+    const totalAmount = rawItems.reduce((s, i) => s + i.amount, 0);
+    const totalPerPerson = rawItems.reduce((s, i) => s + i.perPerson, 0);
+    const fixedPerPerson = Math.max(0, totalPerPerson - bazaarPerPerson);
+    const metricTotal = donutValueMode === 'per_person' ? totalPerPerson : totalAmount;
+
+    const positiveItems = rawItems
+      .filter((i) => (donutValueMode === 'per_person' ? i.perPerson > 0 : i.amount > 0))
+      .sort((a, b) =>
+        donutValueMode === 'per_person' ? b.perPerson - a.perPerson : b.amount - a.amount
+      );
+    const zeroItems = rawItems.filter((i) =>
+      donutValueMode === 'per_person' ? i.perPerson <= 0 : i.amount <= 0
+    );
+
     let cumulativePct = 0;
+    const slices = positiveItems.map((item) => {
+      const metricVal = donutValueMode === 'per_person' ? item.perPerson : item.amount;
+      const pct = metricTotal > 0 ? (metricVal / metricTotal) * 100 : 0;
+      const startPct = cumulativePct;
+      cumulativePct += pct;
+      return { ...item, metricVal, pct, startPct };
+    });
+
     return {
-      total,
-      slices: items
-        .sort((a, b) => b.amount - a.amount)
-        .map((item) => {
-          const pct = total > 0 ? (item.amount / total) * 100 : 0;
-          const startPct = cumulativePct;
-          cumulativePct += pct;
-          return { ...item, pct, startPct };
-        }),
+      total: totalAmount,
+      totalPerPerson,
+      bazaarPerPerson,
+      fixedPerPerson,
+      metricTotal,
+      mealRate: focusSnapshot.calc.mealRate,
+      slices,
+      zeroItems,
     };
-  }, [focusSnapshot]);
+  }, [focusSnapshot, donutValueMode]);
 
   // 5. Focus Month Member Chart Rows
   const memberChartRows = useMemo(() => {
@@ -1282,151 +1352,294 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
       {/* FOCUS MONTH 2-COLUMN SPLIT: EXPENSE DONUT + MEMBER BREAKDOWN      */}
       {/* ================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        {/* LEFT: EXPENSE & BILL BREAKDOWN DONUT */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col justify-between space-y-5">
-          <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+        {/* LEFT: EXPENSE & BILL BREAKDOWN DONUT (All Expenses + Per-Person Share) */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-6 flex flex-col justify-between space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 pb-3 border-b border-slate-100">
             <div>
               <h4 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <PieChartIcon className="w-4 h-4 text-teal-700 shrink-0" />
                 <span>খরচ ও বিলের বণ্টন — {focusSnapshot.label}</span>
               </h4>
               <p className="text-xs text-slate-500 mt-0.5">
-                বাজার খরচ এবং প্রতিটি ফিক্সড ও ইউটিলিটি বিলের শতকরা হিসাব
+                মিল খরচ, খালাদের বেতন, গ্যাস, ইলেকট্রিক, ইন্টারনেটসহ সকল খাত ও জনপ্রতি হিসাব
               </p>
             </div>
-            <span className="text-xs font-mono-num font-bold text-slate-800 whitespace-nowrap">
-              মোট {formatTaka(Math.round(focusDonutSlices.total))}
-            </span>
+            <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-fit shrink-0">
+              <button
+                type="button"
+                onClick={() => setDonutValueMode('total')}
+                className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                  donutValueMode === 'total'
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                মোট খরচ
+              </button>
+              <button
+                type="button"
+                onClick={() => setDonutValueMode('per_person')}
+                className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                  donutValueMode === 'per_person'
+                    ? 'bg-white text-teal-800 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                জনপ্রতি (পার পার্সন)
+              </button>
+            </div>
           </div>
 
           {focusDonutSlices.total <= 0 ? (
-            <div className="flex-1 flex flex-col items-center justify-center py-12 text-center">
-              <Receipt className="w-8 h-8 text-slate-300 mb-2" />
-              <div className="text-sm font-semibold text-slate-700">
-                এই মাসে এখনো কোনো বাজার বা বিল এন্ট্রি নেই
+            <div className="flex-1 flex flex-col items-center justify-center py-8 text-center space-y-3">
+              <Receipt className="w-8 h-8 text-slate-300" />
+              <div>
+                <div className="text-sm font-semibold text-slate-700">
+                  এই মাসে এখনো কোনো বাজার বা বিল এন্ট্রি নেই
+                </div>
+                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
+                  “বাজার ও জমা” বা “খরচের খাত” অংশে টাকার পরিমাণ বসালেই এখানে মোট ও জনপ্রতি বণ্টন চার্ট দেখা যাবে।
+                </p>
               </div>
-              <p className="text-xs text-slate-500 mt-1 max-w-xs">
-                “বাজার ও জমা” বা “খরচের খাত” অংশে টাকার পরিমাণ বসালেই এখানে খাতভিত্তিক বণ্টন চার্ট দেখা যাবে।
-              </p>
+              {focusDonutSlices.zeroItems.length > 0 && (
+                <div className="w-full pt-3 border-t border-slate-100 flex flex-wrap items-center justify-center gap-1.5">
+                  {focusDonutSlices.zeroItems.map((item) => (
+                    <span
+                      key={item.key}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-500 bg-slate-50 border border-slate-200 px-2 py-1 rounded-lg"
+                    >
+                      <span
+                        className="w-2 h-2 rounded-xs shrink-0 opacity-60"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      {item.label}: ৳০
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-5 items-center flex-1">
-              {/* SVG Donut Chart */}
-              <div className="relative flex items-center justify-center mx-auto">
-                <svg viewBox="0 0 180 180" className="w-48 h-48 -rotate-90">
-                  <circle
-                    cx="90"
-                    cy="90"
-                    r="64"
-                    fill="none"
-                    stroke="#f1f5f9"
-                    strokeWidth="26"
-                  />
-                  {focusDonutSlices.slices.map((slice) => {
-                    const circumference = 2 * Math.PI * 64;
-                    const dashLen = (slice.pct / 100) * circumference;
-                    const dashOffset = -((slice.startPct / 100) * circumference);
-                    const isActiveSlice = hoveredDonutKey === slice.key;
+            <>
+              <div className="grid grid-cols-1 sm:grid-cols-[196px_1fr] gap-5 items-center flex-1">
+                {/* SVG Donut Chart */}
+                <div className="relative flex items-center justify-center mx-auto">
+                  <svg viewBox="0 0 180 180" className="w-48 h-48 -rotate-90">
+                    <circle
+                      cx="90"
+                      cy="90"
+                      r="64"
+                      fill="none"
+                      stroke="#f1f5f9"
+                      strokeWidth="26"
+                    />
+                    {focusDonutSlices.slices.map((slice) => {
+                      const circumference = 2 * Math.PI * 64;
+                      const dashLen = (slice.pct / 100) * circumference;
+                      const dashOffset = -((slice.startPct / 100) * circumference);
+                      const activeKey = hoveredDonutKey || lockedDonutKey;
+                      const isActiveSlice = activeKey === slice.key;
+                      const isDimmed = Boolean(activeKey && activeKey !== slice.key);
 
-                    return (
-                      <circle
-                        key={slice.key}
-                        cx="90"
-                        cy="90"
-                        r="64"
-                        fill="none"
-                        stroke={slice.color}
-                        strokeWidth={isActiveSlice ? 30 : 25}
-                        strokeDasharray={`${dashLen} ${circumference}`}
-                        strokeDashoffset={dashOffset}
-                        className="cursor-pointer transition-all duration-150"
-                        onMouseEnter={() => setHoveredDonutKey(slice.key)}
-                        onMouseLeave={() => setHoveredDonutKey(null)}
-                      />
-                    );
-                  })}
-                </svg>
+                      return (
+                        <circle
+                          key={slice.key}
+                          cx="90"
+                          cy="90"
+                          r="64"
+                          fill="none"
+                          stroke={slice.color}
+                          strokeOpacity={isDimmed ? 0.35 : 1}
+                          strokeWidth={isActiveSlice ? 30 : 25}
+                          strokeDasharray={`${dashLen} ${circumference}`}
+                          strokeDashoffset={dashOffset}
+                          className="cursor-pointer transition-all duration-150"
+                          onMouseEnter={() => setHoveredDonutKey(slice.key)}
+                          onMouseLeave={() => setHoveredDonutKey(null)}
+                          onClick={() =>
+                            setLockedDonutKey((prev) => (prev === slice.key ? null : slice.key))
+                          }
+                        />
+                      );
+                    })}
+                  </svg>
 
-                {/* Donut Center Value */}
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
-                  {(() => {
-                    const activeSlice = focusDonutSlices.slices.find(
-                      (s) => s.key === hoveredDonutKey
-                    );
-                    if (activeSlice) {
+                  {/* Donut Center Value */}
+                  <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none px-4">
+                    {(() => {
+                      const activeKey = hoveredDonutKey || lockedDonutKey;
+                      const activeSlice = focusDonutSlices.slices.find((s) => s.key === activeKey);
+                      if (activeSlice) {
+                        return (
+                          <>
+                            <div className="text-[11px] font-bold text-slate-600 truncate max-w-[106px]">
+                              {activeSlice.label}
+                            </div>
+                            <div className="text-base font-extrabold text-slate-950 font-bn-num leading-tight mt-0.5">
+                              {donutValueMode === 'per_person'
+                                ? `${formatTaka(Math.round(activeSlice.perPerson))}/জন`
+                                : formatTaka(Math.round(activeSlice.amount))}
+                            </div>
+                            <div className="text-[11px] font-semibold text-slate-600 font-bn-num">
+                              {donutValueMode === 'per_person'
+                                ? `মোট ${formatTaka(Math.round(activeSlice.amount))}`
+                                : `${formatTaka(Math.round(activeSlice.perPerson))}/জন`}
+                            </div>
+                            <div className="text-[11px] font-bold text-teal-700 font-bn-num">
+                              {toBnDigits(activeSlice.pct.toFixed(1))}%
+                            </div>
+                          </>
+                        );
+                      }
                       return (
                         <>
-                          <div className="text-xs font-semibold text-slate-600 truncate max-w-[104px]">
-                            {activeSlice.label}
+                          <div className="text-[11px] font-semibold text-slate-600">
+                            {donutValueMode === 'per_person' ? 'জনপ্রতি গড়' : 'মোট খরচ'}
                           </div>
-                          <div className="text-base font-bold text-slate-900 font-mono-num">
-                            {formatTaka(Math.round(activeSlice.amount))}
+                          <div className="text-base font-extrabold text-slate-950 font-bn-num leading-tight mt-0.5">
+                            {donutValueMode === 'per_person'
+                              ? formatTaka(Math.round(focusDonutSlices.totalPerPerson))
+                              : formatTaka(Math.round(focusDonutSlices.total))}
                           </div>
-                          <div className="text-xs font-bold text-teal-700 font-mono-num">
-                            {toBnDigits(activeSlice.pct.toFixed(1))}%
+                          <div className="text-[11px] font-semibold text-teal-700 font-bn-num mt-0.5">
+                            {donutValueMode === 'per_person'
+                              ? `মোট ${formatTaka(Math.round(focusDonutSlices.total))}`
+                              : `গড় ${formatTaka(Math.round(focusDonutSlices.totalPerPerson))}/জন`}
+                          </div>
+                          <div className="text-[10px] text-slate-500 font-bn-num">
+                            {toBnDigits(focusDonutSlices.slices.length)} সক্রিয় খাত
                           </div>
                         </>
                       );
-                    }
+                    })()}
+                  </div>
+                </div>
+
+                {/* Ranked All-Expenses Breakdown List (Positive + Zero/Pending) */}
+                <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+                  {focusDonutSlices.slices.map((slice) => {
+                    const activeKey = hoveredDonutKey || lockedDonutKey;
+                    const isActiveSlice = activeKey === slice.key;
                     return (
-                      <>
-                        <div className="text-xs font-medium text-slate-600">
-                          মোট খরচ
+                      <div
+                        key={slice.key}
+                        onMouseEnter={() => setHoveredDonutKey(slice.key)}
+                        onMouseLeave={() => setHoveredDonutKey(null)}
+                        onClick={() =>
+                          setLockedDonutKey((prev) => (prev === slice.key ? null : slice.key))
+                        }
+                        className={`p-2 rounded-xl border transition cursor-pointer ${
+                          isActiveSlice
+                            ? 'bg-teal-50/70 border-teal-200'
+                            : 'border-transparent hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <span className="inline-flex items-center gap-2 font-bold text-slate-900 max-w-full">
+                              <span
+                                className="w-2.5 h-2.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: slice.color }}
+                              />
+                              <span className="truncate">{slice.label}</span>
+                            </span>
+                            <div className="text-[10.5px] text-slate-500 pl-4.5 truncate">
+                              {slice.subNote}
+                            </div>
+                          </div>
+                          <div className="text-right shrink-0 font-bn-num leading-tight">
+                            {donutValueMode === 'per_person' ? (
+                              <>
+                                <div className="font-extrabold text-teal-800 whitespace-nowrap">
+                                  {formatTaka(Math.round(slice.perPerson))}/জন{' '}
+                                  <span className="text-[10.5px] text-slate-500 font-semibold">
+                                    ({toBnDigits(slice.pct.toFixed(1))}%)
+                                  </span>
+                                </div>
+                                <div className="text-[10.5px] text-slate-600 font-semibold">
+                                  মোট {formatTaka(Math.round(slice.amount))}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="font-extrabold text-slate-950 whitespace-nowrap">
+                                  {formatTaka(Math.round(slice.amount))}{' '}
+                                  <span className="text-[10.5px] text-slate-500 font-semibold">
+                                    ({toBnDigits(slice.pct.toFixed(1))}%)
+                                  </span>
+                                </div>
+                                <div className="text-[10.5px] text-teal-700 font-bold">
+                                  {formatTaka(Math.round(slice.perPerson))}/জন
+                                </div>
+                              </>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-base font-bold text-slate-900 font-mono-num">
-                          {formatTaka(Math.round(focusDonutSlices.total))}
+                        <div className="mt-1.5 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full rounded-full transition-all duration-150"
+                            style={{
+                              width: `${Math.max(2, slice.pct)}%`,
+                              backgroundColor: slice.color,
+                            }}
+                          />
                         </div>
-                        <div className="text-xs text-slate-600 font-mono-num">
-                          {toBnDigits(focusDonutSlices.slices.length)} খাত
-                        </div>
-                      </>
+                      </div>
                     );
-                  })()}
+                  })}
+
+                  {focusDonutSlices.zeroItems.length > 0 && (
+                    <div className="pt-2 mt-1 border-t border-dashed border-slate-200 space-y-1">
+                      {focusDonutSlices.zeroItems.map((item) => (
+                        <div
+                          key={item.key}
+                          className="px-2 py-1 rounded-lg flex items-center justify-between gap-2 text-[11px] text-slate-500 bg-slate-50/70"
+                        >
+                          <span className="inline-flex items-center gap-2 truncate">
+                            <span
+                              className="w-2 h-2 rounded-xs shrink-0 opacity-50"
+                              style={{ backgroundColor: item.color }}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          <span className="font-bn-num whitespace-nowrap shrink-0">
+                            ৳০ · এন্ট্রি বাকি
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Ranked Expense Breakdown List */}
-              <div className="space-y-2.5 max-h-[260px] overflow-y-auto pr-1">
-                {focusDonutSlices.slices.map((slice) => {
-                  const isActiveSlice = hoveredDonutKey === slice.key;
-                  return (
-                    <div
-                      key={slice.key}
-                      onMouseEnter={() => setHoveredDonutKey(slice.key)}
-                      onMouseLeave={() => setHoveredDonutKey(null)}
-                      className={`p-2 rounded-xl transition cursor-default ${
-                        isActiveSlice ? 'bg-slate-100' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="inline-flex items-center gap-2 font-semibold text-slate-800 truncate">
-                          <span
-                            className="w-2.5 h-2.5 rounded-xs shrink-0"
-                            style={{ backgroundColor: slice.color }}
-                          />
-                          <span className="truncate">{slice.label}</span>
-                        </span>
-                        <span className="font-mono-num font-bold text-slate-900 whitespace-nowrap shrink-0">
-                          {formatTaka(Math.round(slice.amount))}{' '}
-                          <span className="text-slate-500 font-normal">
-                            ({toBnDigits(slice.pct.toFixed(1))}%)
-                          </span>
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                        <div
-                          className="h-full rounded-full transition-all duration-150"
-                          style={{
-                            width: `${Math.max(2, slice.pct)}%`,
-                            backgroundColor: slice.color,
-                          }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
+              {/* Bottom Per-Person Cost Summary Strip */}
+              <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-100 text-center">
+                <div className="p-2 rounded-xl bg-teal-50/70 border border-teal-100">
+                  <div className="text-[10.5px] font-semibold text-teal-800">মিল খরচ / জন</div>
+                  <div className="text-sm font-extrabold font-bn-num text-teal-950 mt-0.5">
+                    {formatTaka(Math.round(focusDonutSlices.bazaarPerPerson))}
+                  </div>
+                  <div className="text-[10px] text-teal-700 font-bn-num">
+                    {focusDonutSlices.mealRate > 0
+                      ? `রেট ৳${toBnDigits(focusDonutSlices.mealRate.toFixed(1))}`
+                      : 'মিল রেট বাকি'}
+                  </div>
+                </div>
+                <div className="p-2 rounded-xl bg-indigo-50/70 border border-indigo-100">
+                  <div className="text-[10.5px] font-semibold text-indigo-800">ফিক্সড বিল / জন</div>
+                  <div className="text-sm font-extrabold font-bn-num text-indigo-950 mt-0.5">
+                    {formatTaka(Math.round(focusDonutSlices.fixedPerPerson))}
+                  </div>
+                  <div className="text-[10px] text-indigo-700">খালা, গ্যাস, বিল</div>
+                </div>
+                <div className="p-2 rounded-xl bg-slate-100/90 border border-slate-200">
+                  <div className="text-[10.5px] font-semibold text-slate-700">মোট গড় / জন</div>
+                  <div className="text-sm font-extrabold font-bn-num text-slate-950 mt-0.5">
+                    {formatTaka(Math.round(focusDonutSlices.totalPerPerson))}
+                  </div>
+                  <div className="text-[10px] text-slate-600">মিল + ফিক্সড</div>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </section>
 
