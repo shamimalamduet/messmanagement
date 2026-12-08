@@ -2090,5 +2090,416 @@ export async function captureMemberLedgerPng(
   );
 }
 
+// ============================================================================
+// 4. MONTHLY BAZAAR DUTY ROSTER CALENDAR — SHAREABLE PNG
+// ============================================================================
+
+export interface BazaarRosterCalendarPngDay {
+  dateStr: string;
+  dayNum: number;
+  isToday: boolean;
+  isScheduled: boolean;
+  primaryName: string | null;
+  alternateName: string | null;
+  isAlternateActing: boolean;
+  isCustomOverride: boolean;
+  completedAmount: number;
+  actualShoppers?: Array<{ name: string; amount: number }>;
+  completionStatus?: 'pending' | 'matched' | 'alternate_done' | 'unscheduled_done';
+  rebalanceNote?: string | null;
+}
+
+export interface BazaarRosterCalendarPngPayload {
+  messName: string;
+  monthKey: string;
+  leadingBlanks: number;
+  days: BazaarRosterCalendarPngDay[];
+  scheduledCount: number;
+  completedCount?: number;
+  alternateActingCount: number;
+  rebalancedCount?: number;
+}
+
+const ROSTER_WEEKDAYS_BN = ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি'];
+
+function createBazaarRosterCalendarElement(
+  payload: BazaarRosterCalendarPngPayload
+): HTMLDivElement {
+  const {
+    messName,
+    monthKey,
+    leadingBlanks,
+    days,
+    scheduledCount,
+    completedCount = 0,
+    alternateActingCount,
+    rebalancedCount = 0,
+  } = payload;
+  const clock = getDhakaClockDisplay();
+
+  const wrapper = document.createElement('div');
+  wrapper.style.position = 'fixed';
+  wrapper.style.left = '-10000px';
+  wrapper.style.top = '0';
+  wrapper.style.width = '900px';
+  wrapper.style.backgroundColor = '#ffffff';
+  wrapper.style.color = '#0f172a';
+  wrapper.style.fontFamily = "'Hind Siliguri', sans-serif";
+  wrapper.style.boxSizing = 'border-box';
+  wrapper.style.border = '1px solid #cbd5e1';
+
+  // Build rows of 7 cells each
+  const cells: Array<BazaarRosterCalendarPngDay | null> = [];
+  for (let i = 0; i < leadingBlanks; i++) cells.push(null);
+  for (const d of days) cells.push(d);
+  while (cells.length % 7 !== 0) cells.push(null);
+
+  const weeksHtml: string[] = [];
+  for (let i = 0; i < cells.length; i += 7) {
+    const rowCells = cells.slice(i, i + 7);
+    const tds = rowCells
+      .map((cell, colIdx) => {
+        if (!cell) {
+          return `<td style="width:14.2857%;height:96px;background-color:#f8fafc;border:1px solid #cbd5e1;vertical-align:top;padding:6px;box-sizing:border-box;"></td>`;
+        }
+        const isWeekend = colIdx === 5 || colIdx === 6;
+        const status =
+          cell.completionStatus || (cell.completedAmount > 0 ? 'matched' : 'pending');
+        const cellBg =
+          status === 'matched'
+            ? '#ecfdf5'
+            : status === 'alternate_done'
+            ? '#fffbeb'
+            : cell.isToday
+            ? '#f0fdfa'
+            : !cell.isScheduled
+            ? '#f8fafc'
+            : cell.rebalanceNote
+            ? '#f5f3ff'
+            : cell.isAlternateActing
+            ? '#fffbeb'
+            : '#ffffff';
+        const dayColor = cell.isToday
+          ? '#0f766e'
+          : !cell.isScheduled && status === 'pending'
+          ? '#94a3b8'
+          : isWeekend
+          ? '#be123c'
+          : '#0f172a';
+        const borderCss = cell.isToday ? '2px solid #0f766e' : '1px solid #cbd5e1';
+
+        const todayTag = cell.isToday
+          ? `<span style="font-size:9px;font-weight:700;background-color:#0f766e;color:#ffffff;padding:1px 4px;border-radius:3px;margin-left:4px;">আজ</span>`
+          : '';
+        const topCheck =
+          status === 'matched'
+            ? `<span style="display:inline-block;width:16px;height:16px;line-height:16px;text-align:center;border-radius:999px;background-color:#059669;color:#ffffff;font-size:10.5px;font-weight:800;">✓</span>`
+            : status === 'alternate_done'
+            ? `<span style="display:inline-block;padding:0 4px;line-height:15px;border-radius:4px;background-color:#d97706;color:#ffffff;font-size:9px;font-weight:700;">বদলি ✓</span>`
+            : '';
+
+        const shoppers = cell.actualShoppers || [];
+        let bodyHtml = `<div style="margin-top:20px;text-align:center;font-size:10.5px;color:#94a3b8;font-weight:500;">বাজার নেই</div>`;
+
+        if (status === 'matched' && shoppers.length > 0) {
+          const shopperLines = shoppers
+            .map(
+              (s) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:3px;padding:2.5px 5px;border-radius:4px;background-color:#ffffff;border:1px solid #6ee7b7;font-size:10.5px;font-weight:700;color:#065f46;margin-top:2px;">
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">✓ ${escapeHtmlText(
+                  s.name
+                )}</span>
+                <span style="white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(s.amount))
+                )}</span>
+              </div>
+            `
+            )
+            .join('');
+          bodyHtml = `
+            <div style="margin-top:5px;">
+              ${shopperLines}
+              <div style="margin-top:3px;font-size:9.5px;font-weight:600;color:#047857;text-align:right;">
+                রোস্টার অনুযায়ী
+              </div>
+            </div>
+          `;
+        } else if (status === 'alternate_done' && shoppers.length > 0) {
+          const plannedLine = cell.primaryName
+            ? `<div style="font-size:9.5px;color:#be123c;text-decoration:line-through;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2;">মূল: ${escapeHtmlText(
+                cell.primaryName
+              )}</div>`
+            : '';
+          const shopperLines = shoppers
+            .map(
+              (s) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:3px;padding:2.5px 5px;border-radius:4px;background-color:#fef3c7;border:1px solid #f59e0b;font-size:10.5px;font-weight:700;color:#78350f;margin-top:2px;">
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtmlText(
+                  s.name
+                )}</span>
+                <span style="white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(s.amount))
+                )}</span>
+              </div>
+            `
+            )
+            .join('');
+          bodyHtml = `
+            <div style="margin-top:4px;">
+              ${plannedLine}
+              ${shopperLines}
+              <div style="margin-top:2px;font-size:9px;font-weight:700;color:#b45309;">
+                বিকল্প করেছেন
+              </div>
+            </div>
+          `;
+        } else if (status === 'unscheduled_done' && shoppers.length > 0) {
+          const shopperLines = shoppers
+            .map(
+              (s) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:3px;padding:2.5px 5px;border-radius:4px;background-color:#ecfdf5;border:1px solid #a7f3d0;font-size:10.5px;font-weight:700;color:#065f46;margin-top:2px;">
+                <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtmlText(
+                  s.name
+                )}</span>
+                <span style="white-space:nowrap;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  formatTaka(Math.round(s.amount))
+                )}</span>
+              </div>
+            `
+            )
+            .join('');
+          bodyHtml = `<div style="margin-top:6px;">${shopperLines}</div>`;
+        } else if (cell.isScheduled && cell.primaryName) {
+          if (cell.isAlternateActing && cell.alternateName) {
+            bodyHtml = `
+              <div style="margin-top:5px;">
+                <div style="font-size:9.5px;color:#be123c;text-decoration:line-through;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25;">
+                  ${escapeHtmlText(cell.primaryName)} (নেই)
+                </div>
+                <div style="margin-top:2px;padding:3px 5px;border-radius:5px;background-color:#fef3c7;border:1px solid #f59e0b;font-size:11px;font-weight:700;color:#78350f;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25;">
+                  ${escapeHtmlText(cell.alternateName)}
+                </div>
+                <div style="margin-top:2px;font-size:9px;font-weight:700;color:#b45309;line-height:1.1;">
+                  অলটারনেট দায়িত্ব
+                </div>
+              </div>
+            `;
+          } else {
+            const boxBg = cell.rebalanceNote
+              ? '#ede9fe'
+              : cell.isCustomOverride
+              ? '#eef2ff'
+              : '#f0fdfa';
+            const boxBorder = cell.rebalanceNote
+              ? '#c4b5fd'
+              : cell.isCustomOverride
+              ? '#a5b4fc'
+              : '#99f6e4';
+            const boxColor = cell.rebalanceNote
+              ? '#4c1d95'
+              : cell.isCustomOverride
+              ? '#312e81'
+              : '#115e59';
+            const altHtml = cell.alternateName
+              ? `<div style="margin-top:3px;font-size:9.5px;color:#475569;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.25;">বিকল্প: <strong style="color:#1e293b;">${escapeHtmlText(
+                  cell.alternateName
+                )}</strong></div>`
+              : '';
+            const rebalHtml = cell.rebalanceNote
+              ? `<div style="margin-top:2px;font-size:9px;font-weight:700;color:#6d28d9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">↺ ${escapeHtmlText(
+                  cell.rebalanceNote
+                )}</div>`
+              : '';
+            bodyHtml = `
+              <div style="margin-top:6px;">
+                <div style="padding:3px 5px;border-radius:5px;background-color:${boxBg};border:1px solid ${boxBorder};font-size:11px;font-weight:700;color:${boxColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3;">
+                  ${escapeHtmlText(cell.primaryName)}
+                </div>
+                ${altHtml}
+                ${rebalHtml}
+              </div>
+            `;
+          }
+        }
+
+        return `
+          <td style="width:14.2857%;height:96px;background-color:${cellBg};border:${borderCss};vertical-align:top;padding:6px;box-sizing:border-box;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:2px;">
+              <div style="display:flex;align-items:center;">
+                <span style="font-size:14px;font-weight:800;color:${dayColor};line-height:1;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  toBnDigits(cell.dayNum)
+                )}</span>${todayTag}
+              </div>
+              ${topCheck}
+            </div>
+            ${bodyHtml}
+          </td>
+        `;
+      })
+      .join('');
+    weeksHtml.push(`<tr>${tds}</tr>`);
+  }
+
+  // Count acting/completed duty days & spend per member
+  const dutyStatsMap = new Map<string, { planned: number; done: number; spent: number }>();
+  for (const d of days) {
+    if (d.actualShoppers && d.actualShoppers.length > 0) {
+      for (const s of d.actualShoppers) {
+        const prev = dutyStatsMap.get(s.name) || { planned: 0, done: 0, spent: 0 };
+        prev.done += 1;
+        prev.spent += s.amount;
+        dutyStatsMap.set(s.name, prev);
+      }
+    } else if (d.isScheduled) {
+      const activeName = d.isAlternateActing && d.alternateName ? d.alternateName : d.primaryName;
+      if (activeName) {
+        const prev = dutyStatsMap.get(activeName) || { planned: 0, done: 0, spent: 0 };
+        prev.planned += 1;
+        dutyStatsMap.set(activeName, prev);
+      }
+    }
+  }
+  const dutyCounts = Array.from(dutyStatsMap.entries()).sort(
+    (a, b) => b[1].done + b[1].planned - (a[1].done + a[1].planned)
+  );
+  const summaryStripHtml =
+    dutyCounts.length > 0
+      ? `
+        <div style="margin-top:12px;padding:10px 14px;border-radius:10px;background-color:#f8fafc;border:1px solid #cbd5e1;font-size:11.5px;color:#334155;line-height:1.7;">
+          <strong style="color:#0f172a;margin-right:8px;">সদস্যভিত্তিক হিসাব:</strong>
+          ${dutyCounts
+            .map(([name, st]) => {
+              const totalDays = st.done + st.planned;
+              const spentPart =
+                st.done > 0
+                  ? ` <span style="color:#059669;">(✓${escapeHtmlText(
+                      toBnDigits(st.done)
+                    )} · ${escapeHtmlText(formatTaka(Math.round(st.spent)))})</span>`
+                  : '';
+              return `<span style="display:inline-block;margin-right:12px;white-space:nowrap;">${escapeHtmlText(
+                name
+              )}: <strong style="color:#0f766e;">${escapeHtmlText(
+                toBnDigits(totalDays)
+              )} দিন</strong>${spentPart}</span>`;
+            })
+            .join('')}
+        </div>
+      `
+      : '';
+
+  const weekdayHeadersHtml = ROSTER_WEEKDAYS_BN.map((wd, idx) => {
+    const color = idx === 5 || idx === 6 ? '#be123c' : '#1e293b';
+    return `<th style="width:14.2857%;padding:9px 4px;text-align:center;font-size:13px;font-weight:700;color:${color};background-color:#f1f5f9;border:1px solid #cbd5e1;">${escapeHtmlText(
+      wd
+    )}</th>`;
+  }).join('');
+
+  wrapper.innerHTML = `
+    <div style="background-color:#0f766e;color:#ffffff;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px;">
+      <div>
+        <div style="font-size:21px;font-weight:800;line-height:1.25;">বাজার ডিউটি রোস্টার ক্যালেন্ডার</div>
+        <div style="font-size:13.5px;color:#ccfbf1;margin-top:3px;font-weight:600;">
+          ${escapeHtmlText(messName)} · ${escapeHtmlText(formatBengaliMonth(monthKey))}
+        </div>
+      </div>
+      <div style="text-align:right;font-size:12px;color:#f0fdfa;font-weight:600;">
+        <div style="font-size:15px;font-weight:800;color:#ffffff;">
+          নির্ধারিত: ${escapeHtmlText(toBnDigits(scheduledCount))} দিন${
+    completedCount > 0 ? ` · সম্পন্ন: ${escapeHtmlText(toBnDigits(completedCount))}` : ''
+  }
+        </div>
+        ${
+          alternateActingCount > 0 || rebalancedCount > 0
+            ? `<div style="margin-top:2px;color:#fde68a;">${
+                alternateActingCount > 0
+                  ? `অলটারনেট: ${escapeHtmlText(toBnDigits(alternateActingCount))} দিন`
+                  : ''
+              }${alternateActingCount > 0 && rebalancedCount > 0 ? ' · ' : ''}${
+                rebalancedCount > 0
+                  ? `প্ল্যান সমন্বয়: ${escapeHtmlText(toBnDigits(rebalancedCount))} দিন`
+                  : ''
+              }</div>`
+            : ''
+        }
+      </div>
+    </div>
+
+    <div style="padding:14px 18px 16px 18px;background-color:#ffffff;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:11px;color:#475569;font-weight:600;">
+        <div>বিকল্প কেউ বাজার করলে পরবর্তী রোস্টার প্ল্যান স্বয়ংক্রিয়ভাবে সমন্বয় হয়।</div>
+        <div style="display:flex;align-items:center;gap:10px;white-space:nowrap;">
+          <span><span style="display:inline-block;width:9px;height:9px;background-color:#059669;border-radius:2px;margin-right:3px;vertical-align:middle;"></span>রোস্টার ✓</span>
+          <span><span style="display:inline-block;width:9px;height:9px;background-color:#f59e0b;border-radius:2px;margin-right:3px;vertical-align:middle;"></span>বিকল্প/বদলি</span>
+          <span><span style="display:inline-block;width:9px;height:9px;background-color:#7c3aed;border-radius:2px;margin-right:3px;vertical-align:middle;"></span>প্ল্যান সমন্বয়</span>
+          <span><span style="display:inline-block;width:9px;height:9px;background-color:#0f766e;border-radius:2px;margin-right:3px;vertical-align:middle;"></span>নির্ধারিত</span>
+        </div>
+      </div>
+
+      <table style="width:100%;table-layout:fixed;border-collapse:collapse;">
+        <thead>
+          <tr>${weekdayHeadersHtml}</tr>
+        </thead>
+        <tbody>
+          ${weeksHtml.join('')}
+        </tbody>
+      </table>
+
+      ${summaryStripHtml}
+
+      <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;font-size:11.5px;font-weight:600;color:#64748b;">
+        <span>তৈরির সময়: ${escapeHtmlText(clock)} (ঢাকা)</span>
+        <span>${escapeHtmlText(messName)}</span>
+      </div>
+    </div>
+  `;
+
+  return wrapper;
+}
+
+export async function captureBazaarRosterCalendarPng(
+  payload: BazaarRosterCalendarPngPayload
+): Promise<CapturedReportPng> {
+  const el = createBazaarRosterCalendarElement(payload);
+  return captureOffscreenHtmlCard(
+    el,
+    900,
+    `bazaar-roster-calendar-${payload.monthKey}.png`,
+    () =>
+      renderSimpleListCanvasFallback(
+        `বাজার ডিউটি রোস্টার ক্যালেন্ডার`,
+        '#0f766e',
+        payload.monthKey,
+        payload.messName,
+        'নির্ধারিত দিন',
+        `${toBnDigits(payload.scheduledCount)} দিন`,
+        payload.days
+          .filter((d) => d.isScheduled || (d.actualShoppers && d.actualShoppers.length > 0))
+          .map((d) => {
+            const actualText =
+              d.actualShoppers && d.actualShoppers.length > 0
+                ? d.actualShoppers.map((s) => s.name).join(', ')
+                : null;
+            return {
+              date: formatCompactBnDate(d.dateStr),
+              name: actualText
+                ? `✓ ${actualText}${d.completionStatus === 'alternate_done' ? ' (বিকল্প)' : ''}`
+                : d.isAlternateActing && d.alternateName
+                ? `${d.alternateName} (অলটারনেট)`
+                : d.primaryName || '-',
+              sub: d.rebalanceNote
+                ? `প্ল্যান সমন্বয়: ${d.rebalanceNote}`
+                : d.completionStatus === 'alternate_done' && d.primaryName
+                ? `মূল: ${d.primaryName}`
+                : d.alternateName
+                ? `বিকল্প: ${d.alternateName}`
+                : '',
+              amount: d.completedAmount > 0 ? formatTaka(Math.round(d.completedAmount)) : '',
+            };
+          })
+      )
+  );
+}
+
+
 
 

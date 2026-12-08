@@ -897,93 +897,107 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             ))}
         </div>
 
-        {/* SVG Chart Container with Live Hover Inspection Bar */}
+        {/* SVG Chart Container with Fixed-Height Zero-Shift Hover Inspection Bar */}
         <div className="relative">
-          {hoveredMonthIdx !== null && comparedSnapshots[hoveredMonthIdx] && (
-            <div className="mb-3 px-3.5 py-2.5 rounded-xl bg-slate-900 text-white text-xs flex flex-wrap items-center justify-between gap-3">
-              <div className="font-bold">
-                {comparedSnapshots[hoveredMonthIdx].label} (
-                {comparedSnapshots[hoveredMonthIdx].monthKey})
+          {multiChartGeom.hasRealLeftData && (
+            <div className="relative mb-3 min-h-[40px]">
+              <div
+                aria-hidden={hoveredMonthIdx !== null}
+                className={`min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-slate-500 text-xs flex items-center justify-between gap-2 ${
+                  hoveredMonthIdx !== null ? 'invisible' : 'visible'
+                }`}
+              >
+                <span>যেকোনো মাসের ওপর মাউস রাখলে বিস্তারিত দেখাবে</span>
+                <span className="hidden sm:inline text-slate-400">ক্লিক করে মাস ফোকাস করুন</span>
               </div>
-              {comparisonLens === 'cost_vs_bill' && (
-                <div className="flex flex-wrap items-center gap-4 font-mono-num">
-                  <span>
-                    বাজার:{' '}
-                    {formatTaka(
-                      Math.round(comparedSnapshots[hoveredMonthIdx].calc.totalBazaarCost)
-                    )}
-                  </span>
-                  <span>
-                    ফিক্সড বিল:{' '}
-                    {formatTaka(
-                      Math.round(
-                        comparedSnapshots[hoveredMonthIdx].calc.totalFixedExpenses
-                      )
-                    )}
-                  </span>
-                  <span className="text-amber-300 font-bold">
-                    মোট খরচ:{' '}
-                    {formatTaka(
-                      Math.round(comparedSnapshots[hoveredMonthIdx].calc.grandTotalCost)
-                    )}
-                  </span>
-                  <span className="text-emerald-300 font-bold">
-                    মোট জমা:{' '}
-                    {formatTaka(
-                      Math.round(comparedSnapshots[hoveredMonthIdx].calc.grandTotalCredit)
-                    )}
-                  </span>
-                </div>
-              )}
-              {comparisonLens === 'meals_and_rate' && (
-                <div className="flex flex-wrap items-center gap-4 font-mono-num">
-                  <span>
-                    সকাল:{' '}
-                    {toBnDigits(
-                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandMorning)
-                    )}
-                  </span>
-                  <span>
-                    দুপুর:{' '}
-                    {toBnDigits(
-                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandNoon)
-                    )}
-                  </span>
-                  <span>
-                    রাত:{' '}
-                    {toBnDigits(
-                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandNight)
-                    )}
-                  </span>
-                  <span className="text-teal-300 font-bold">
-                    মোট মিল:{' '}
-                    {toBnDigits(
-                      formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandMeals)
-                    )}
-                  </span>
-                  <span className="text-rose-300 font-bold">
-                    মিল রেট: ৳
-                    {toBnDigits(comparedSnapshots[hoveredMonthIdx].calc.mealRate.toFixed(2))}
-                  </span>
-                </div>
-              )}
-              {comparisonLens === 'expense_heads' && (
-                <div className="flex flex-wrap items-center gap-3 font-mono-num">
-                  {comparedSnapshots[hoveredMonthIdx].calc.expenseHeadCalcs
-                    .filter((h) => h.effectiveTotal > 0)
-                    .map((h) => (
-                      <span key={h.head.id}>
-                        {h.head.name}: {formatTaka(Math.round(h.effectiveTotal))}
+
+              {hoveredMonthIdx !== null && comparedSnapshots[hoveredMonthIdx] && (
+                <div className="absolute inset-x-0 top-0 z-10 pointer-events-none min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs shadow-md flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <div className="font-bold">
+                    {comparedSnapshots[hoveredMonthIdx].label} (
+                    {comparedSnapshots[hoveredMonthIdx].monthKey})
+                  </div>
+                  {comparisonLens === 'cost_vs_bill' && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num">
+                      <span>
+                        বাজার:{' '}
+                        {formatTaka(
+                          Math.round(comparedSnapshots[hoveredMonthIdx].calc.totalBazaarCost)
+                        )}
                       </span>
-                    ))}
-                  <span className="text-amber-300 font-bold">
-                    মোট:{' '}
-                    {formatTaka(
-                      Math.round(
-                        comparedSnapshots[hoveredMonthIdx].calc.totalFixedExpenses
-                      )
-                    )}
-                  </span>
+                      <span>
+                        ফিক্সড বিল:{' '}
+                        {formatTaka(
+                          Math.round(
+                            comparedSnapshots[hoveredMonthIdx].calc.totalFixedExpenses
+                          )
+                        )}
+                      </span>
+                      <span className="text-amber-300 font-bold">
+                        মোট খরচ:{' '}
+                        {formatTaka(
+                          Math.round(comparedSnapshots[hoveredMonthIdx].calc.grandTotalCost)
+                        )}
+                      </span>
+                      <span className="text-emerald-300 font-bold">
+                        মোট জমা:{' '}
+                        {formatTaka(
+                          Math.round(comparedSnapshots[hoveredMonthIdx].calc.grandTotalCredit)
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {comparisonLens === 'meals_and_rate' && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num">
+                      <span>
+                        সকাল:{' '}
+                        {toBnDigits(
+                          formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandMorning)
+                        )}
+                      </span>
+                      <span>
+                        দুপুর:{' '}
+                        {toBnDigits(
+                          formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandNoon)
+                        )}
+                      </span>
+                      <span>
+                        রাত:{' '}
+                        {toBnDigits(
+                          formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandNight)
+                        )}
+                      </span>
+                      <span className="text-teal-300 font-bold">
+                        মোট মিল:{' '}
+                        {toBnDigits(
+                          formatMealCount(comparedSnapshots[hoveredMonthIdx].calc.grandMeals)
+                        )}
+                      </span>
+                      <span className="text-rose-300 font-bold">
+                        মিল রেট: ৳
+                        {toBnDigits(comparedSnapshots[hoveredMonthIdx].calc.mealRate.toFixed(2))}
+                      </span>
+                    </div>
+                  )}
+                  {comparisonLens === 'expense_heads' && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono-num">
+                      {comparedSnapshots[hoveredMonthIdx].calc.expenseHeadCalcs
+                        .filter((h) => h.effectiveTotal > 0)
+                        .map((h) => (
+                          <span key={h.head.id}>
+                            {h.head.name}: {formatTaka(Math.round(h.effectiveTotal))}
+                          </span>
+                        ))}
+                      <span className="text-amber-300 font-bold">
+                        মোট:{' '}
+                        {formatTaka(
+                          Math.round(
+                            comparedSnapshots[hoveredMonthIdx].calc.totalFixedExpenses
+                          )
+                        )}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1020,13 +1034,14 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                 className="w-full min-w-[600px] h-auto select-none"
                 role="img"
                 aria-label="মাসিক তুলনামূলক গ্রাফ"
+                onMouseLeave={() => setHoveredMonthIdx(null)}
               >
                 {/* Horizontal Grid Lines + Left Y-Axis Labels */}
                 {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
                   const y = multiChartGeom.padT + multiChartGeom.plotH * (1 - frac);
                   const val = multiChartGeom.niceMaxLeft * frac;
                   return (
-                    <g key={`grid-${frac}`}>
+                    <g key={`grid-${frac}`} className="pointer-events-none">
                       <line
                         x1={multiChartGeom.padL}
                         x2={multiChartGeom.width - multiChartGeom.padR}
@@ -1086,12 +1101,19 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       key={snap.monthKey}
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredMonthIdx(idx)}
-                      onMouseLeave={() => setHoveredMonthIdx(null)}
                       onClick={() => {
                         setHoveredMonthIdx(idx);
                         handleFocusMonthClick(snap);
                       }}
                     >
+                      {/* Full contiguous hit area (no dead gaps between slots) */}
+                      <rect
+                        x={multiChartGeom.padL + multiChartGeom.slotW * idx}
+                        y={multiChartGeom.padT}
+                        width={multiChartGeom.slotW}
+                        height={multiChartGeom.plotH + multiChartGeom.padB}
+                        fill="transparent"
+                      />
                       {/* Subtle Highlight Backdrop on Hover or Focus */}
                       <rect
                         x={multiChartGeom.padL + multiChartGeom.slotW * idx + 4}
@@ -1099,6 +1121,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                         width={Math.max(10, multiChartGeom.slotW - 8)}
                         height={multiChartGeom.plotH}
                         rx={8}
+                        className="pointer-events-none"
                         fill={
                           isHovered
                             ? 'rgba(15, 118, 110, 0.08)'
@@ -1423,7 +1446,11 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-[196px_1fr] gap-5 items-center flex-1">
                 {/* SVG Donut Chart */}
                 <div className="relative flex items-center justify-center mx-auto">
-                  <svg viewBox="0 0 180 180" className="w-48 h-48 -rotate-90">
+                  <svg
+                    viewBox="0 0 180 180"
+                    className="w-48 h-48 -rotate-90"
+                    onMouseLeave={() => setHoveredDonutKey(null)}
+                  >
                     <circle
                       cx="90"
                       cy="90"
@@ -1431,6 +1458,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       fill="none"
                       stroke="#f1f5f9"
                       strokeWidth="26"
+                      className="pointer-events-none"
                     />
                     {focusDonutSlices.slices.map((slice) => {
                       const circumference = 2 * Math.PI * 64;
@@ -1441,24 +1469,36 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       const isDimmed = Boolean(activeKey && activeKey !== slice.key);
 
                       return (
-                        <circle
-                          key={slice.key}
-                          cx="90"
-                          cy="90"
-                          r="64"
-                          fill="none"
-                          stroke={slice.color}
-                          strokeOpacity={isDimmed ? 0.35 : 1}
-                          strokeWidth={isActiveSlice ? 30 : 25}
-                          strokeDasharray={`${dashLen} ${circumference}`}
-                          strokeDashoffset={dashOffset}
-                          className="cursor-pointer transition-all duration-150"
-                          onMouseEnter={() => setHoveredDonutKey(slice.key)}
-                          onMouseLeave={() => setHoveredDonutKey(null)}
-                          onClick={() =>
-                            setLockedDonutKey((prev) => (prev === slice.key ? null : slice.key))
-                          }
-                        />
+                        <g key={slice.key}>
+                          <circle
+                            cx="90"
+                            cy="90"
+                            r="64"
+                            fill="none"
+                            stroke={slice.color}
+                            strokeOpacity={isDimmed ? 0.35 : 1}
+                            strokeWidth={isActiveSlice ? 30 : 25}
+                            strokeDasharray={`${dashLen} ${circumference}`}
+                            strokeDashoffset={dashOffset}
+                            className="pointer-events-none transition-[stroke-opacity,stroke-width] duration-150"
+                          />
+                          {/* Constant-width invisible hit arc prevents edge hover flicker */}
+                          <circle
+                            cx="90"
+                            cy="90"
+                            r="64"
+                            fill="none"
+                            stroke="transparent"
+                            strokeWidth={34}
+                            strokeDasharray={`${dashLen} ${circumference}`}
+                            strokeDashoffset={dashOffset}
+                            className="cursor-pointer"
+                            onMouseEnter={() => setHoveredDonutKey(slice.key)}
+                            onClick={() =>
+                              setLockedDonutKey((prev) => (prev === slice.key ? null : slice.key))
+                            }
+                          />
+                        </g>
                       );
                     })}
                   </svg>
@@ -1515,7 +1555,10 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                 </div>
 
                 {/* Ranked All-Expenses Breakdown List (Positive + Zero/Pending) */}
-                <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
+                <div
+                  className="space-y-2 max-h-[280px] overflow-y-auto pr-1"
+                  onMouseLeave={() => setHoveredDonutKey(null)}
+                >
                   {focusDonutSlices.slices.map((slice) => {
                     const activeKey = hoveredDonutKey || lockedDonutKey;
                     const isActiveSlice = activeKey === slice.key;
@@ -1523,7 +1566,6 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       <div
                         key={slice.key}
                         onMouseEnter={() => setHoveredDonutKey(slice.key)}
-                        onMouseLeave={() => setHoveredDonutKey(null)}
                         onClick={() =>
                           setLockedDonutKey((prev) => (prev === slice.key ? null : slice.key))
                         }
@@ -2013,48 +2055,60 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
-            {hoveredDailyIdx !== null && dailyTimelineData.points[hoveredDailyIdx] && (
-              <div className="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold">
-                  {dailyTimelineData.points[hoveredDailyIdx].fullDateBn}
-                </span>
-                <div className="flex flex-wrap items-center gap-4 font-mono-num">
-                  <span>
-                    সকাল:{' '}
-                    {toBnDigits(
-                      formatMealCount(dailyTimelineData.points[hoveredDailyIdx].morning)
-                    )}
-                  </span>
-                  <span>
-                    দুপুর:{' '}
-                    {toBnDigits(
-                      formatMealCount(dailyTimelineData.points[hoveredDailyIdx].noon)
-                    )}
-                  </span>
-                  <span>
-                    রাত:{' '}
-                    {toBnDigits(
-                      formatMealCount(dailyTimelineData.points[hoveredDailyIdx].night)
-                    )}
-                  </span>
-                  <span className="text-teal-300 font-bold">
-                    মোট মিল:{' '}
-                    {toBnDigits(
-                      formatMealCount(
-                        dailyTimelineData.points[hoveredDailyIdx].totalMeals
-                      )
-                    )}
-                  </span>
-                  <span className="text-amber-300 font-bold">
-                    বাজার:{' '}
-                    {formatTaka(
-                      Math.round(dailyTimelineData.points[hoveredDailyIdx].bazaarCost)
-                    )}
-                  </span>
-                </div>
+          <div className="space-y-2.5">
+            {/* Fixed-height zero-shift hover inspection bar */}
+            <div className="relative min-h-[38px]">
+              <div
+                aria-hidden={hoveredDailyIdx !== null}
+                className={`min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-slate-500 text-xs flex items-center ${
+                  hoveredDailyIdx !== null ? 'invisible' : 'visible'
+                }`}
+              >
+                যেকোনো তারিখের ওপর মাউস রাখলে ওই দিনের মিল ও বাজারের হিসাব দেখাবে
               </div>
-            )}
+
+              {hoveredDailyIdx !== null && dailyTimelineData.points[hoveredDailyIdx] && (
+                <div className="absolute inset-x-0 top-0 z-10 pointer-events-none min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs shadow-md flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <span className="font-bold">
+                    {dailyTimelineData.points[hoveredDailyIdx].fullDateBn}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono-num">
+                    <span>
+                      সকাল:{' '}
+                      {toBnDigits(
+                        formatMealCount(dailyTimelineData.points[hoveredDailyIdx].morning)
+                      )}
+                    </span>
+                    <span>
+                      দুপুর:{' '}
+                      {toBnDigits(
+                        formatMealCount(dailyTimelineData.points[hoveredDailyIdx].noon)
+                      )}
+                    </span>
+                    <span>
+                      রাত:{' '}
+                      {toBnDigits(
+                        formatMealCount(dailyTimelineData.points[hoveredDailyIdx].night)
+                      )}
+                    </span>
+                    <span className="text-teal-300 font-bold">
+                      মোট মিল:{' '}
+                      {toBnDigits(
+                        formatMealCount(
+                          dailyTimelineData.points[hoveredDailyIdx].totalMeals
+                        )
+                      )}
+                    </span>
+                    <span className="text-amber-300 font-bold">
+                      বাজার:{' '}
+                      {formatTaka(
+                        Math.round(dailyTimelineData.points[hoveredDailyIdx].bazaarCost)
+                      )}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
 
             <div className="overflow-x-auto">
               {(() => {
@@ -2114,6 +2168,7 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                     className="w-full min-w-[600px] h-auto select-none"
                     role="img"
                     aria-label="দৈনিক মিল ও বাজার গ্রাফ"
+                    onMouseLeave={() => setHoveredDailyIdx(null)}
                   >
                     <defs>
                       <linearGradient id="dailyMealAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -2216,27 +2271,28 @@ export const MonthlyAnalyticsCharts: React.FC<MonthlyAnalyticsChartsProps> = ({
                       </>
                     )}
 
-                    {/* Data Nodes + Hover/Click Zones + X Labels */}
+                    {/* Data Nodes + Contiguous Hover/Click Zones + X Labels */}
                     {coords.map((c, idx) => {
                       const isHover = hoveredDailyIdx === idx;
+                      const hitW = pts.length === 1 ? Math.min(120, plotW) : stepX;
                       return (
                         <g
                           key={`d-pt-${idx}`}
                           className="cursor-pointer"
                           onMouseEnter={() => setHoveredDailyIdx(idx)}
-                          onMouseLeave={() => setHoveredDailyIdx(null)}
                           onClick={() => setHoveredDailyIdx(idx)}
                         >
                           <rect
-                            x={c.x - Math.max(14, stepX / 2)}
+                            x={c.x - hitW / 2}
                             y={padT}
-                            width={Math.max(28, stepX)}
+                            width={hitW}
                             height={plotH + padB}
                             fill="transparent"
                           />
                           {isHover && (
                             <line
                               x1={c.x}
+                              className="pointer-events-none"
                               x2={c.x}
                               y1={padT}
                               y2={padT + plotH}

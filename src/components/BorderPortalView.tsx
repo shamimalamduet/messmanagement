@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Clock,
   Copy,
   CopyPlus,
   Download,
@@ -1121,21 +1120,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   return (
     <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col">
-      {/* Minimal Distraction-Free Header (NO navigation menus) */}
-      <header className="bg-white border-b border-slate-200 px-4 py-3.5">
+      {/* Minimal Distraction-Free Header */}
+      <header className="bg-white border-b border-slate-200 px-4 py-3">
         <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
           <div className="min-w-0">
             <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
               {settings.messName}
             </h1>
-            <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500 mt-0.5">
-              <span>বর্ডার এন্ট্রি পোর্টাল</span>
-              <span aria-hidden="true">·</span>
-              <span className="inline-flex items-center gap-1 text-teal-700 font-semibold font-bn-num">
-                <Clock className="w-3.5 h-3.5" />
-                {nowClock}
-              </span>
-            </div>
+            <p className="text-xs text-slate-500 mt-0.5">বর্ডার এন্ট্রি পোর্টাল</p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -1210,41 +1202,35 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           </button>
         </div>
 
-        {/* Today's Bazaar Duty Strip (with Alternate & Leave Handover) */}
+        {/* Quiet Single-Line Bazaar Duty Strip */}
         {dutyToday.isScheduled && dutyToday.member && (
-          <div
-            className={`rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm border ${
-              dutyToday.isAlternateActing
-                ? 'bg-amber-50 border-amber-300 text-amber-950'
-                : 'bg-teal-50 border-teal-200 text-teal-900'
-            }`}
-          >
-            <div className="flex items-start gap-2 font-medium min-w-0">
+          <div className="px-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-600">
+            <div className="flex items-center gap-1.5 min-w-0">
               <ShoppingBasket
-                className={`w-4 h-4 shrink-0 mt-0.5 ${
-                  dutyToday.isAlternateActing ? 'text-amber-700' : 'text-teal-700'
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  dutyToday.isAlternateActing ? 'text-amber-600' : 'text-teal-700'
                 }`}
               />
-              <div className="leading-snug">
-                <span>
-                  {date === todayDhaka ? 'আজকের বাজার ডিউটি:' : 'বাজার ডিউটি:'}{' '}
-                  <strong className="font-bold">{dutyToday.member.name}</strong>
-                </span>
+              <span className="truncate">
+                {date === todayDhaka ? 'আজকের বাজার:' : 'বাজার ডিউটি:'}{' '}
+                <strong className="font-semibold text-slate-900">{dutyToday.member.name}</strong>
                 {dutyToday.isAlternateActing && dutyToday.primaryMember ? (
-                  <span className="block text-[11px] font-semibold text-amber-800 mt-0.5">
-                    ⚠️ {dutyToday.primaryMember.name} মেসে না থাকায় বিকল্প (অলটারনেট) হিসেবে দায়িত্ব হস্তান্তর হয়েছে।
+                  <span className="text-amber-700">
+                    {' '}
+                    · বিকল্প ({dutyToday.primaryMember.name} ছুটিতে)
                   </span>
                 ) : dutyToday.alternateMember ? (
-                  <span className="block text-[11px] text-teal-800/80 mt-0.5">
-                    অলটারনেট (বিকল্প): <strong>{dutyToday.alternateMember.name}</strong>
+                  <span className="text-slate-500">
+                    {' '}
+                    · বিকল্প: {dutyToday.alternateMember.name}
                   </span>
                 ) : null}
-              </div>
+              </span>
             </div>
             {dutyToday.member.id === memberId && (
               <span
-                className={`text-[11px] font-bold text-white px-2.5 py-1 rounded-lg whitespace-nowrap ${
-                  dutyToday.isAlternateActing ? 'bg-amber-600' : 'bg-teal-700'
+                className={`font-semibold whitespace-nowrap ${
+                  dutyToday.isAlternateActing ? 'text-amber-700' : 'text-teal-700'
                 }`}
               >
                 {dutyToday.isAlternateActing ? 'আপনার বিকল্প পালা' : 'আপনার পালা'}
@@ -1254,12 +1240,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         )}
 
         {/* Shared Member Selection Card */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2">
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
           <label
             htmlFor="border-member-select"
-            className="block text-sm font-semibold text-slate-800"
+            className="block text-xs font-semibold text-slate-600"
           >
-            আপনার নাম নির্বাচন করুন
+            আপনার নাম
           </label>
           {activeMembers.length === 0 ? (
             <p className="text-sm text-slate-500">কোনো সক্রিয় বর্ডার পাওয়া যায়নি।</p>
@@ -1296,72 +1282,48 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           )}
 
           {selectedMember && (
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
+            <div className="grid grid-cols-3 divide-x divide-slate-200 pt-2.5 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => jumpToMemberHistory('meal')}
-                className={`text-left rounded-xl border px-2.5 py-2 transition cursor-pointer ${
-                  portalMode === 'meal' && memberHistoryTab === 'meal'
-                    ? 'bg-teal-50/90 border-teal-300'
-                    : 'bg-slate-50 border-slate-200 hover:bg-teal-50/50 hover:border-teal-200'
-                }`}
+                className="text-left pr-2.5 py-0.5 hover:opacity-80 transition cursor-pointer"
               >
-                <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                  <UtensilsCrossed className="w-3 h-3 text-teal-700 shrink-0" />
-                  <span className="truncate">মোট মিল</span>
-                </div>
-                <div className="text-sm sm:text-base font-bold font-bn-num text-teal-900 mt-0.5 leading-tight">
+                <div className="text-[11px] font-medium text-slate-500">মোট মিল</div>
+                <div className="text-base sm:text-lg font-bold font-bn-num text-teal-800 leading-tight mt-0.5">
                   {formatMealCount(memberMealHistory.grandTotal)}
-                </div>
-                <div className="text-[10.5px] text-slate-500 font-bn-num truncate mt-0.5">
-                  {toBnDigits(memberMealHistory.eatenDays)} দিন চলেছে
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => jumpToMemberHistory('bazaar')}
-                className={`text-left rounded-xl border px-2.5 py-2 transition cursor-pointer ${
-                  portalMode === 'meal' && memberHistoryTab === 'bazaar'
-                    ? 'bg-amber-50/90 border-amber-300'
-                    : 'bg-slate-50 border-slate-200 hover:bg-amber-50/50 hover:border-amber-200'
-                }`}
+                className="text-left px-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
               >
-                <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                  <ShoppingBasket className="w-3 h-3 text-amber-700 shrink-0" />
-                  <span className="truncate">বাজার খরচ</span>
-                </div>
-                <div className="text-sm sm:text-base font-bold font-bn-num text-slate-900 mt-0.5 leading-tight truncate">
+                <div className="text-[11px] font-medium text-slate-500 truncate">বাজার খরচ</div>
+                <div className="text-base sm:text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5 truncate">
                   {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
                 </div>
-                <div className="text-[10.5px] text-slate-500 font-bn-num truncate mt-0.5">
-                  {memberFinanceSummary.gasBazaarTotal > 0
-                    ? `গ্যাস ${formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}`
-                    : `${toBnDigits(memberFinanceSummary.pureBazaarCount)} বার`}
-                </div>
+                {memberFinanceSummary.gasBazaarTotal > 0 && (
+                  <div className="text-[10.5px] text-orange-700 font-bn-num truncate mt-0.5">
+                    + গ্যাস {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
+                  </div>
+                )}
               </button>
 
               <button
                 type="button"
                 onClick={() => jumpToMemberHistory('deposit')}
-                className={`text-left rounded-xl border px-2.5 py-2 transition cursor-pointer ${
-                  portalMode === 'meal' && memberHistoryTab === 'deposit'
-                    ? 'bg-emerald-50/90 border-emerald-300'
-                    : 'bg-slate-50 border-slate-200 hover:bg-emerald-50/50 hover:border-emerald-200'
-                }`}
+                className="text-left pl-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
               >
-                <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-1">
-                  <Wallet className="w-3 h-3 text-emerald-700 shrink-0" />
-                  <span className="truncate">মোট জমা</span>
-                </div>
-                <div className="text-sm sm:text-base font-bold font-bn-num text-emerald-900 mt-0.5 leading-tight truncate">
+                <div className="text-[11px] font-medium text-slate-500 truncate">মোট জমা</div>
+                <div className="text-base sm:text-lg font-bold font-bn-num text-emerald-800 leading-tight mt-0.5 truncate">
                   {formatTaka(Math.round(memberFinanceSummary.totalCredit))}
                 </div>
-                <div className="text-[10.5px] text-slate-500 font-bn-num truncate mt-0.5">
-                  {memberFinanceSummary.advanceRemaining > 0
-                    ? `এ্যাড. বাকি ${formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}`
-                    : `নগদ ${formatTaka(Math.round(memberFinanceSummary.advanceDepositTotal))}`}
-                </div>
+                {memberFinanceSummary.advanceRemaining > 0 && (
+                  <div className="text-[10.5px] text-slate-500 font-bn-num truncate mt-0.5">
+                    এ্যাড. বাকি {formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}
+                  </div>
+                )}
               </button>
             </div>
           )}
@@ -1371,34 +1333,29 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         {portalMode === 'meal' && activeMembers.length > 0 && (
           <>
             <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
                 <div>
                   <h2 className="text-base font-bold text-slate-900">দৈনিক মিল এন্ট্রি</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')} ·{' '}
-                    {hasExistingMealEntry
-                      ? 'পূর্বের মিল লোড হয়েছে — পরিবর্তন করে আপডেট করুন'
-                      : '০ বা খালি রাখলে রিপোর্টে (-) দেখাবে'}
+                    সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')}
                   </p>
                 </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {hasMealInput && (
-                    <button
-                      type="button"
-                      onClick={clearMealInputs}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      মুছুন
-                    </button>
-                  )}
-                </div>
+                {hasMealInput && (
+                  <button
+                    type="button"
+                    onClick={clearMealInputs}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    মুছুন
+                  </button>
+                )}
               </div>
 
               {date === todayDhaka && lateStatus.isLate && (
-                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium leading-relaxed">
-                  ⏰ নির্ধারিত সময় ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) অতিক্রম করেছে। এখন এন্ট্রি বা পরিবর্তন করলে লেট এন্ট্রি হিসেবে আপডেট রিপোর্টে যুক্ত হবে।
-                </div>
+                <p className="text-xs text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-xl px-3 py-2 font-medium">
+                  সময়সীমা ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) পার হয়েছে — এটি লেট এন্ট্রি হিসেবে যুক্ত হবে।
+                </p>
               )}
 
               <form onSubmit={handleMealSubmit} className="space-y-4">
@@ -1407,9 +1364,9 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label
                       htmlFor="border-meal-date"
-                      className="block text-sm font-semibold text-slate-800"
+                      className="block text-xs font-semibold text-slate-600"
                     >
-                      তারিখ নির্বাচন করুন
+                      তারিখ
                     </label>
                     <span className="text-xs font-medium text-teal-700">
                       {formatBengaliDate(date)}
@@ -1478,77 +1435,65 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   )}
                 </div>
 
-                {(selectedMemberLeave || yesterdayMemberMeal || hasExistingMealEntry) && (
-                  <div className="space-y-2">
-                    {selectedMemberLeave && (
-                      <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          🏖️ আপনি {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} —{' '}
-                          {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত মিল
-                          অফ রেখেছেন
-                          {selectedMemberLeave.reason ? ` (${selectedMemberLeave.reason})` : ''}।
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setPortalMode('leave')}
-                          className="text-[11px] font-semibold text-amber-900 underline whitespace-nowrap cursor-pointer"
-                        >
-                          পরিচালনা করুন
-                        </button>
-                      </div>
-                    )}
-                    {yesterdayMemberMeal && (
-                      <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-slate-700">
-                          গতকাল:{' '}
-                          <span className="font-bn-num font-bold text-slate-900 text-xs sm:text-sm">
-                            স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
-                            {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
-                            {formatMealNum(yesterdayMemberMeal.night)}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMorningInput(
-                              yesterdayMemberMeal.morning && yesterdayMemberMeal.morning > 0
-                                ? toBnDigits(String(yesterdayMemberMeal.morning))
-                                : ''
-                            );
-                            setNoonInput(
-                              yesterdayMemberMeal.noon && yesterdayMemberMeal.noon > 0
-                                ? toBnDigits(String(yesterdayMemberMeal.noon))
-                                : ''
-                            );
-                            setNightInput(
-                              yesterdayMemberMeal.night && yesterdayMemberMeal.night > 0
-                                ? toBnDigits(String(yesterdayMemberMeal.night))
-                                : ''
-                            );
-                            notify('গতকালের মিল বসানো হয়েছে।', 'info');
-                          }}
-                          className="text-xs font-semibold text-teal-800 hover:text-teal-950 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                        >
-                          <CopyPlus className="w-3.5 h-3.5" />
-                          গতকালের মিল বসান
-                        </button>
-                      </div>
-                    )}
-                    {hasExistingMealEntry && (
-                      <div className="px-3 py-2 rounded-xl bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
-                        ✓ আপনার পূর্বের এন্ট্রি লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
-                      </div>
-                    )}
+                {selectedMemberLeave && (
+                  <div className="px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} —{' '}
+                      {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত মিল অফ রয়েছে
+                      {selectedMemberLeave.reason ? ` (${selectedMemberLeave.reason})` : ''}।
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPortalMode('leave')}
+                      className="font-semibold text-amber-900 underline whitespace-nowrap cursor-pointer"
+                    >
+                      পরিবর্তন
+                    </button>
+                  </div>
+                )}
+
+                {yesterdayMemberMeal && (
+                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 px-0.5">
+                    <span className="font-bn-num">
+                      গতকাল: স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
+                      {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
+                      {formatMealNum(yesterdayMemberMeal.night)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMorningInput(
+                          yesterdayMemberMeal.morning && yesterdayMemberMeal.morning > 0
+                            ? toBnDigits(String(yesterdayMemberMeal.morning))
+                            : ''
+                        );
+                        setNoonInput(
+                          yesterdayMemberMeal.noon && yesterdayMemberMeal.noon > 0
+                            ? toBnDigits(String(yesterdayMemberMeal.noon))
+                            : ''
+                        );
+                        setNightInput(
+                          yesterdayMemberMeal.night && yesterdayMemberMeal.night > 0
+                            ? toBnDigits(String(yesterdayMemberMeal.night))
+                            : ''
+                        );
+                        notify('গতকালের মিল বসানো হয়েছে।', 'info');
+                      }}
+                      className="font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    >
+                      <CopyPlus className="w-3.5 h-3.5" />
+                      গতকালের মিল বসান
+                    </button>
                   </div>
                 )}
 
                 {/* 3 Meal Slots with Enlarged Input Box & Tactile Quick-Tap Buttons on One Line */}
-                <div className="space-y-3">
+                <div className="divide-y divide-slate-100 border-t border-slate-100">
                   {(
                     [
                       {
                         key: 'morning',
-                        label: 'সকাল (Breakfast)',
+                        label: 'সকাল',
                         value: morningInput,
                         setter: setMorningInput,
                         saved: existingEntry?.morning,
@@ -1556,7 +1501,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       },
                       {
                         key: 'noon',
-                        label: 'দুপুর (Lunch)',
+                        label: 'দুপুর',
                         value: noonInput,
                         setter: setNoonInput,
                         saved: existingEntry?.noon,
@@ -1564,7 +1509,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       },
                       {
                         key: 'night',
-                        label: 'রাত (Dinner)',
+                        label: 'রাত',
                         value: nightInput,
                         setter: setNightInput,
                         saved: existingEntry?.night,
@@ -1573,24 +1518,29 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     ] as const
                   ).map((field) => {
                     const isFiveButtons = field.quickValues.length === 5;
+                    const currentNum = field.value === '' ? null : parseBnOrEnNumber(field.value);
+                    const savedNum =
+                      field.saved !== null && field.saved !== undefined && field.saved > 0
+                        ? field.saved
+                        : null;
+                    const isChangedFromSaved =
+                      hasExistingMealEntry &&
+                      (currentNum ?? 0) !== (savedNum ?? 0) &&
+                      savedNum !== null;
                     return (
-                      <div
-                        key={field.key}
-                        className="p-3 sm:p-3.5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2"
-                      >
+                      <div key={field.key} className="py-3 first:pt-3.5 last:pb-1 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <label
                             htmlFor={`portal-${field.key}`}
-                            className="text-sm font-semibold text-slate-900"
+                            className="text-sm font-semibold text-slate-800"
                           >
                             {field.label}
                           </label>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-[11px] font-medium text-teal-900">
-                            আগের মান:{' '}
-                            <strong className="text-sm font-bold font-bn-num text-slate-900">
-                              {formatMealNum(field.saved)}
-                            </strong>
-                          </span>
+                          {isChangedFromSaved && (
+                            <span className="text-[11px] font-bn-num text-slate-400">
+                              আগে: {formatMealNum(field.saved)}
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -1598,12 +1548,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             id={`portal-${field.key}`}
                             type="text"
                             inputMode="decimal"
-                            placeholder="মিল"
+                            placeholder="—"
                             value={field.value}
                             onChange={(e) =>
                               field.setter(sanitizeBnNumberInput(e.target.value, true))
                             }
-                            className="w-[82px] sm:w-28 shrink-0 min-h-[44px] px-2.5 rounded-xl border-2 border-slate-300 bg-white text-lg sm:text-xl font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-sans placeholder:font-normal placeholder:text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                            className="w-[82px] sm:w-28 shrink-0 min-h-[44px] px-2.5 rounded-xl border-2 border-slate-300 bg-white text-lg sm:text-xl font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                           />
 
                           <div
@@ -1642,52 +1592,56 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   })}
                 </div>
 
-                {/* Optional Daily Deposit */}
-                <div className="p-3 rounded-xl bg-teal-50/60 border border-teal-200 space-y-1.5">
+                {/* Optional Daily Deposit (clean inline row) */}
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
                   <label
                     htmlFor="portal-deposit"
-                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-teal-900"
+                    className="text-xs sm:text-sm font-medium text-slate-700"
                   >
-                    <Wallet className="w-4 h-4 text-teal-700" />
-                    আজকের টাকা জমা (ঐচ্ছিক, ৳)
+                    টাকা জমা <span className="text-slate-400">(ঐচ্ছিক)</span>
                   </label>
-                  <input
-                    id="portal-deposit"
-                    type="text"
-                    inputMode="decimal"
-                    placeholder="যেমন: ৫০০ বা 500"
-                    value={depositInput}
-                    onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
-                    className="w-full min-h-[42px] px-3 rounded-lg border border-teal-300 bg-white text-base sm:text-lg font-bold font-bn-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
-                  />
+                  <div className="relative w-36 sm:w-44">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400 pointer-events-none">
+                      ৳
+                    </span>
+                    <input
+                      id="portal-deposit"
+                      type="text"
+                      inputMode="decimal"
+                      placeholder="০"
+                      value={depositInput}
+                      onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
+                      className="w-full min-h-[40px] pl-7 pr-3 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-bold font-bn-num text-slate-900 text-right placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                    />
+                  </div>
                 </div>
 
-                {/* Explicit Update Report Toggle */}
-                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-50/70 border border-rose-200 cursor-pointer">
+                {/* Quiet Update Report Checkbox */}
+                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={markAsUpdateReport}
                     onChange={(e) => setMarkAsUpdateReport(e.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                    className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
                   />
-                  <span className="text-xs text-slate-800 leading-relaxed">
-                    <strong className="text-rose-800">🔄 আপডেট রিপোর্ট হিসেবে যুক্ত করুন</strong>{' '}
-                    {hasExistingMealEntry
-                      ? '(এই তারিখে পূর্বের মিল থাকায় অটো সিলেক্ট রয়েছে)'
-                      : '(আগের মিল পরিবর্তন করলে বা নতুন আপডেট হিসেবে জানাতে চাইলে টিক দিন)'}
+                  <span>
+                    আপডেট রিপোর্টে যুক্ত করুন
+                    {hasExistingMealEntry && (
+                      <span className="text-slate-400"> · পূর্বের মিল থাকায় চালু</span>
+                    )}
                   </span>
                 </label>
 
                 <button
                   type="submit"
                   disabled={!canSubmitMeal}
-                  className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-600 disabled:border disabled:border-slate-300 disabled:cursor-not-allowed font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+                  className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   {hasExistingMealEntry
-                    ? 'আপডেট করুন'
+                    ? 'মিল আপডেট করুন'
                     : markAsUpdateReport
-                    ? '🔄 আপডেটসহ মিল সেভ করুন'
+                    ? 'আপডেটসহ সেভ করুন'
                     : 'মিল সেভ করুন'}
                 </button>
               </form>
@@ -1740,56 +1694,21 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               ref={memberHistorySectionRef}
               className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 scroll-mt-4"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
-                <div>
-                  <h3 className="text-sm sm:text-base font-bold text-slate-900">
-                    {selectedMember?.name || 'সদস্য'}-এর মাসিক মিল, বাজার ও জমা
-                  </h3>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {formatBengaliMonth(memberMealHistory.monthKey)} · মিল:{' '}
-                    <strong className="font-bn-num text-teal-800">
-                      {formatMealCount(memberMealHistory.grandTotal)}
-                    </strong>{' '}
-                    · বাজার:{' '}
-                    <strong className="font-bn-num text-slate-800">
-                      {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
-                    </strong>
-                    {memberFinanceSummary.gasBazaarTotal > 0 && (
-                      <>
-                        {' '}
-                        · গ্যাস:{' '}
-                        <strong className="font-bn-num text-orange-800">
-                          {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
-                        </strong>
-                      </>
-                    )}{' '}
-                    · জমা:{' '}
-                    <strong className="font-bn-num text-emerald-800">
-                      {formatTaka(Math.round(memberFinanceSummary.totalCredit))}
-                    </strong>
-                  </p>
-                </div>
-                {memberHistoryTab === 'meal' && (
-                  <div className="flex items-center gap-1.5 text-[11px] font-bn-num font-semibold">
-                    <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900">
-                      স: {formatMealCount(memberMealHistory.totalMorning)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900">
-                      দু: {formatMealCount(memberMealHistory.totalNoon)}
-                    </span>
-                    <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900">
-                      রা: {formatMealCount(memberMealHistory.totalNight)}
-                    </span>
-                  </div>
-                )}
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                  {selectedMember?.name || 'সদস্য'}-এর হিসাব
+                </h3>
+                <span className="text-xs text-slate-500 whitespace-nowrap">
+                  {formatBengaliMonth(memberMealHistory.monthKey)}
+                </span>
               </div>
 
-              {/* Section Underline Tabs: মিল | বাজার খরচ | জমা টাকা */}
+              {/* Section Underline Tabs: মিল | বাজার | জমা টাকা */}
               <div className="grid grid-cols-3 border-b border-slate-200 -mx-1 px-1">
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('meal')}
-                  className={`py-2 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`py-2 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                     memberHistoryTab === 'meal'
                       ? 'border-teal-700 text-teal-800'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1797,14 +1716,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 >
                   <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">মিল</span>
-                  <span className="text-[11px] font-bn-num opacity-80">
-                    ({formatMealCount(memberMealHistory.grandTotal)})
-                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('bazaar')}
-                  className={`py-2 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`py-2 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                     memberHistoryTab === 'bazaar'
                       ? 'border-amber-600 text-amber-800'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1812,14 +1728,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 >
                   <ShoppingBasket className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">বাজার</span>
-                  <span className="text-[11px] font-bn-num opacity-80">
-                    ({toBnDigits(memberFinanceSummary.bazaarList.length)})
-                  </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('deposit')}
-                  className={`py-2 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`py-2 px-1.5 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                     memberHistoryTab === 'deposit'
                       ? 'border-emerald-700 text-emerald-800'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -1827,9 +1740,6 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 >
                   <Wallet className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">জমা টাকা</span>
-                  <span className="text-[11px] font-bn-num opacity-80">
-                    ({toBnDigits(memberFinanceSummary.depositList.length)})
-                  </span>
                 </button>
               </div>
 
@@ -1914,13 +1824,13 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 </span>
                               )}
                               {isSelectedDay && (
-                                <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal-100 text-teal-900">
-                                  নির্বাচিত
+                                <span className="ml-1 text-[10.5px] font-semibold text-teal-700">
+                                  · নির্বাচিত
                                 </span>
                               )}
                               {hRow.onLeave && hRow.total === 0 && (
-                                <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
-                                  ছুটি
+                                <span className="ml-1 text-[10.5px] font-semibold text-amber-700">
+                                  · ছুটি
                                 </span>
                               )}
                             </td>
@@ -2005,42 +1915,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               )}
 
               {memberHistoryTab === 'bazaar' && (
-                <div className="space-y-3">
-                  {/* Bazaar & Gas mini breakdown */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                      <div className="text-[11px] text-slate-500 font-medium">মোট বাজার (মিল খাত)</div>
-                      <div className="text-sm font-bold font-bn-num text-slate-900 mt-0.5">
-                        {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-teal-200 bg-teal-50/60 px-3 py-2">
-                      <div className="text-[11px] text-teal-800 font-medium">নিজ পকেট / জমায় যুক্ত</div>
-                      <div className="text-sm font-bold font-bn-num text-teal-900 mt-0.5">
-                        {formatTaka(Math.round(memberFinanceSummary.bazaarOwnPocket))}
-                      </div>
-                    </div>
-                    {memberFinanceSummary.gasBazaarTotal > 0 ? (
-                      <div className="col-span-2 sm:col-span-1 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2">
-                        <div className="text-[11px] text-orange-800 font-medium">🔥 গ্যাস (আলাদা খাত)</div>
-                        <div className="text-sm font-bold font-bn-num text-orange-900 mt-0.5">
-                          {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="col-span-2 sm:col-span-1 rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2">
-                        <div className="text-[11px] text-sky-800 font-medium">এ্যাডভান্স থেকে খরচ</div>
-                        <div className="text-sm font-bold font-bn-num text-sky-900 mt-0.5">
-                          {formatTaka(Math.round(memberFinanceSummary.bazaarAdvanceUsed))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
+                <div className="space-y-2.5">
                   {memberFinanceSummary.bazaarList.length === 0 ? (
-                    <div className="border border-dashed border-slate-300 rounded-xl p-6 text-center space-y-2.5">
+                    <div className="py-6 text-center space-y-2.5">
                       <p className="text-xs sm:text-sm text-slate-500">
-                        {formatBengaliMonth(memberMealHistory.monthKey)} মাসে এখনো কোনো বাজার বা গ্যাস এন্ট্রি নেই।
+                        এই মাসে এখনো কোনো বাজার এন্ট্রি নেই।
                       </p>
                       <button
                         type="button"
@@ -2052,250 +1931,245 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <div className="border border-slate-200 rounded-xl overflow-hidden">
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs sm:text-sm border-collapse">
-                          <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                            <tr>
-                              <th className="text-left py-2 px-3 font-semibold text-xs whitespace-nowrap">
-                                তারিখ
-                              </th>
-                              <th className="text-left py-2 px-2 font-semibold text-xs">
-                                বিবরণ ও মাধ্যম
-                              </th>
-                              <th className="text-right py-2 px-3 font-semibold text-xs whitespace-nowrap">
-                                টাকা
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {memberFinanceSummary.bazaarList.map((item) => {
-                              const split = getBazaarPaymentSplit(item, depositAmountById);
-                              const isGasItem = item.category === 'gas';
-                              const dateShort = formatBengaliDate(item.date).split(',')[0];
-                              return (
-                                <tr key={item.id} className="bg-white hover:bg-slate-50/80">
-                                  <td className="py-2 px-3 text-xs font-bn-num font-medium text-slate-700 whitespace-nowrap align-top">
-                                    {dateShort}
-                                  </td>
-                                  <td className="py-2 px-2 align-top min-w-[140px]">
-                                    <div className="font-semibold text-slate-900 leading-snug flex flex-wrap items-center gap-1.5">
-                                      <span>{item.description}</span>
-                                      {isGasItem && (
-                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-orange-100 text-orange-900">
-                                          🔥 গ্যাস
-                                        </span>
-                                      )}
-                                      {item.receiptImage && (
-                                        <button
-                                          type="button"
-                                          onClick={() =>
-                                            setPreviewReceipt({
-                                              title: `${dateShort} — ${item.description}`,
-                                              image: item.receiptImage!,
-                                            })
-                                          }
-                                          className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 inline-flex items-center gap-0.5 cursor-pointer"
-                                        >
-                                          <ImageIcon className="w-2.5 h-2.5" />
-                                          রশিদ
-                                        </button>
-                                      )}
-                                    </div>
-                                    <div className="text-[11px] font-medium mt-0.5 font-bn-num">
-                                      {split.isSplit ? (
-                                        <span className="text-amber-800">
-                                          এ্যাডভান্স {formatTaka(Math.round(split.advanceAmount))} +{' '}
-                                          {isGasItem ? 'গ্যাস নগদ ' : 'নগদ '}
-                                          {formatTaka(Math.round(split.cashAmount))}
-                                        </span>
-                                      ) : split.cashAmount > 0 ? (
-                                        <span
-                                          className={
-                                            isGasItem ? 'text-orange-700' : 'text-teal-700'
-                                          }
-                                        >
-                                          {isGasItem
-                                            ? 'নিজ পকেট (গ্যাস জমায় যুক্ত)'
-                                            : 'নগদ (জমায় যুক্ত)'}
-                                        </span>
-                                      ) : (
-                                        <span className="text-sky-700">এ্যাডভান্স থেকে</span>
-                                      )}
-                                    </div>
-                                  </td>
-                                  <td
-                                    className={`py-2 px-3 text-right font-bn-num font-bold whitespace-nowrap align-top ${
-                                      isGasItem ? 'text-orange-800' : 'text-slate-900'
-                                    }`}
-                                  >
-                                    {formatTaka(Math.round(item.amount))}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                          <tfoot className="text-xs sm:text-sm font-bold">
-                            <tr className="bg-amber-50/70 border-t border-slate-300 text-slate-900">
-                              <td colSpan={2} className="py-2 px-3 text-xs">
-                                মোট বাজার ({toBnDigits(memberFinanceSummary.pureBazaarCount)} বার · মিল খাত)
-                              </td>
-                              <td className="py-2 px-3 text-right font-bn-num text-slate-900 whitespace-nowrap">
-                                {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
-                              </td>
-                            </tr>
-                            {memberFinanceSummary.gasBazaarTotal > 0 && (
-                              <tr className="bg-orange-50/70 border-t border-orange-200 text-orange-900">
-                                <td colSpan={2} className="py-1.5 px-3 text-xs font-semibold">
-                                  🔥 গ্যাস সিলিন্ডার ({toBnDigits(memberFinanceSummary.gasBazaarCount)} বার · মিল রেটে যুক্ত নয়)
+                    <>
+                      <p className="text-xs text-slate-500 font-bn-num px-0.5">
+                        নিজ পকেট:{' '}
+                        <strong className="text-slate-800">
+                          {formatTaka(Math.round(memberFinanceSummary.bazaarOwnPocket))}
+                        </strong>{' '}
+                        · এ্যাডভান্স:{' '}
+                        <strong className="text-slate-800">
+                          {formatTaka(Math.round(memberFinanceSummary.bazaarAdvanceUsed))}
+                        </strong>
+                        {memberFinanceSummary.gasBazaarTotal > 0 && (
+                          <>
+                            {' '}
+                            · গ্যাস:{' '}
+                            <strong className="text-orange-700">
+                              {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
+                            </strong>
+                          </>
+                        )}
+                      </p>
+
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs sm:text-sm border-collapse">
+                            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                              <tr>
+                                <th className="text-left py-2 px-3 font-semibold text-xs whitespace-nowrap">
+                                  তারিখ
+                                </th>
+                                <th className="text-left py-2 px-2 font-semibold text-xs">
+                                  বিবরণ
+                                </th>
+                                <th className="text-right py-2 px-3 font-semibold text-xs whitespace-nowrap">
+                                  টাকা
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {memberFinanceSummary.bazaarList.map((item) => {
+                                const split = getBazaarPaymentSplit(item, depositAmountById);
+                                const isGasItem = item.category === 'gas';
+                                const dateShort = formatBengaliDate(item.date).split(',')[0];
+                                return (
+                                  <tr key={item.id} className="bg-white hover:bg-slate-50/70">
+                                    <td className="py-2 px-3 text-xs font-bn-num text-slate-600 whitespace-nowrap align-top">
+                                      {dateShort}
+                                    </td>
+                                    <td className="py-2 px-2 align-top min-w-[140px]">
+                                      <div className="font-semibold text-slate-900 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                        <span>{item.description}</span>
+                                        {isGasItem && (
+                                          <span className="text-[11px] font-medium text-orange-700">
+                                            · গ্যাস
+                                          </span>
+                                        )}
+                                        {item.receiptImage && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setPreviewReceipt({
+                                                title: `${dateShort} — ${item.description}`,
+                                                image: item.receiptImage!,
+                                              })
+                                            }
+                                            className="text-[11px] font-medium text-teal-700 hover:text-teal-900 underline inline-flex items-center gap-0.5 cursor-pointer"
+                                          >
+                                            <ImageIcon className="w-3 h-3" />
+                                            রশিদ
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="text-[11px] mt-0.5 font-bn-num text-slate-500">
+                                        {split.isSplit
+                                          ? `এ্যাডভান্স ${formatTaka(Math.round(split.advanceAmount))} + নগদ ${formatTaka(Math.round(split.cashAmount))}`
+                                          : split.cashAmount > 0
+                                          ? isGasItem
+                                            ? 'নিজ পকেট (গ্যাস জমা)'
+                                            : 'নিজ পকেট (জমায় যুক্ত)'
+                                          : 'এ্যাডভান্স থেকে'}
+                                      </div>
+                                    </td>
+                                    <td
+                                      className={`py-2 px-3 text-right font-bn-num font-bold whitespace-nowrap align-top ${
+                                        isGasItem ? 'text-orange-800' : 'text-slate-900'
+                                      }`}
+                                    >
+                                      {formatTaka(Math.round(item.amount))}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                            <tfoot className="text-xs sm:text-sm font-bold">
+                              <tr className="bg-slate-50 border-t border-slate-200 text-slate-900">
+                                <td colSpan={2} className="py-2 px-3 text-xs">
+                                  মোট বাজার ({toBnDigits(memberFinanceSummary.pureBazaarCount)} বার)
                                 </td>
-                                <td className="py-1.5 px-3 text-right font-bn-num whitespace-nowrap">
-                                  {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
+                                <td className="py-2 px-3 text-right font-bn-num whitespace-nowrap">
+                                  {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
                                 </td>
                               </tr>
-                            )}
-                          </tfoot>
-                        </table>
+                              {memberFinanceSummary.gasBazaarTotal > 0 && (
+                                <tr className="bg-orange-50/50 border-t border-slate-200 text-orange-900">
+                                  <td colSpan={2} className="py-1.5 px-3 text-xs font-semibold">
+                                    গ্যাস সিলিন্ডার ({toBnDigits(memberFinanceSummary.gasBazaarCount)} বার)
+                                  </td>
+                                  <td className="py-1.5 px-3 text-right font-bn-num whitespace-nowrap">
+                                    {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
+                                  </td>
+                                </tr>
+                              )}
+                            </tfoot>
+                          </table>
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
                 </div>
               )}
 
               {memberHistoryTab === 'deposit' && (
-                <div className="space-y-3">
-                  {/* Deposit breakdown */}
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-3 py-2">
-                      <div className="text-[11px] text-emerald-800 font-medium">এ্যাডভান্স / নগদ জমা</div>
-                      <div className="text-sm font-bold font-bn-num text-emerald-900 mt-0.5">
-                        {formatTaka(Math.round(memberFinanceSummary.advanceDepositTotal))}
-                      </div>
-                    </div>
-                    <div className="rounded-xl border border-teal-200 bg-teal-50/60 px-3 py-2">
-                      <div className="text-[11px] text-teal-800 font-medium">বাজার থেকে জমা</div>
-                      <div className="text-sm font-bold font-bn-num text-teal-900 mt-0.5">
-                        {formatTaka(Math.round(memberFinanceSummary.bazaarCreditTotal))}
-                      </div>
-                    </div>
-                    {memberFinanceSummary.gasCreditTotal > 0 ? (
-                      <div className="col-span-2 sm:col-span-1 rounded-xl border border-orange-200 bg-orange-50/70 px-3 py-2">
-                        <div className="text-[11px] text-orange-800 font-medium">🔥 গ্যাস বাবদ জমা</div>
-                        <div className="text-sm font-bold font-bn-num text-orange-900 mt-0.5">
-                          {formatTaka(Math.round(memberFinanceSummary.gasCreditTotal))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="col-span-2 sm:col-span-1 rounded-xl border border-sky-200 bg-sky-50/60 px-3 py-2">
-                        <div className="text-[11px] text-sky-800 font-medium">অবশিষ্ট এ্যাডভান্স</div>
-                        <div className="text-sm font-bold font-bn-num text-sky-900 mt-0.5">
-                          {formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {memberFinanceSummary.gasCreditTotal > 0 &&
-                    memberFinanceSummary.advanceRemaining > 0 && (
-                      <div className="text-[11.5px] text-sky-900 bg-sky-50 border border-sky-200 rounded-lg px-3 py-1.5 font-medium font-bn-num">
-                        হাতে থাকা অবশিষ্ট এ্যাডভান্স:{' '}
-                        <strong>
-                          {formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}
-                        </strong>
-                      </div>
-                    )}
-
+                <div className="space-y-2.5">
                   {memberFinanceSummary.depositList.length === 0 ? (
-                    <div className="border border-dashed border-slate-300 rounded-xl p-6 text-center">
-                      <p className="text-xs sm:text-sm text-slate-500">
-                        {formatBengaliMonth(memberMealHistory.monthKey)} মাসে এখনো কোনো টাকা জমা পাওয়া যায়নি।
-                      </p>
-                    </div>
+                    <p className="py-6 text-center text-xs sm:text-sm text-slate-500">
+                      এই মাসে এখনো কোনো টাকা জমা নেই।
+                    </p>
                   ) : (
-                    <div className="border border-slate-200 rounded-xl overflow-hidden">
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-xs sm:text-sm border-collapse">
-                          <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
-                            <tr>
-                              <th className="text-left py-2 px-3 font-semibold text-xs whitespace-nowrap">
-                                তারিখ
-                              </th>
-                              <th className="text-left py-2 px-2 font-semibold text-xs">
-                                খাত / বিবরণ
-                              </th>
-                              <th className="text-right py-2 px-3 font-semibold text-xs whitespace-nowrap">
-                                টাকা
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {memberFinanceSummary.depositList.map((dep) => {
-                              const dateShort = formatBengaliDate(dep.date).split(',')[0];
-                              const badge =
-                                dep.kind === 'gas'
-                                  ? {
-                                      label: '🔥 গ্যাস জমা',
-                                      cls: 'bg-orange-100 text-orange-900',
-                                    }
-                                  : dep.kind === 'bazaar'
-                                  ? {
-                                      label: 'বাজার জমা',
-                                      cls: 'bg-teal-100 text-teal-900',
-                                    }
-                                  : {
-                                      label: 'নগদ / এ্যাডভান্স',
-                                      cls: 'bg-emerald-100 text-emerald-900',
-                                    };
-                              return (
-                                <tr key={dep.id} className="bg-white hover:bg-slate-50/80">
-                                  <td className="py-2 px-3 text-xs font-bn-num font-medium text-slate-700 whitespace-nowrap align-top">
-                                    {dateShort}
-                                  </td>
-                                  <td className="py-2 px-2 align-top min-w-[140px]">
-                                    <div className="font-semibold text-slate-900 leading-snug">
-                                      {dep.note || 'নগদ জমা'}
-                                    </div>
-                                    <span
-                                      className={`inline-block mt-0.5 text-[10px] font-semibold px-1.5 py-0.5 rounded ${badge.cls}`}
-                                    >
-                                      {badge.label}
-                                    </span>
-                                  </td>
-                                  <td className="py-2 px-3 text-right font-bn-num font-bold text-emerald-900 whitespace-nowrap align-top">
-                                    {formatTaka(Math.round(dep.amount))}
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                          <tfoot className="text-xs sm:text-sm font-bold">
-                            <tr className="bg-emerald-50/80 border-t border-slate-300 text-emerald-950">
-                              <td colSpan={2} className="py-2 px-3 text-xs">
-                                সর্বমোট জমা ({toBnDigits(memberFinanceSummary.depositList.length)} টি রেকর্ড)
-                              </td>
-                              <td className="py-2 px-3 text-right font-bn-num whitespace-nowrap">
-                                {formatTaka(Math.round(memberFinanceSummary.totalCredit))}
-                              </td>
-                            </tr>
-                          </tfoot>
-                        </table>
+                    <>
+                      <p className="text-xs text-slate-500 font-bn-num px-0.5">
+                        নগদ:{' '}
+                        <strong className="text-slate-800">
+                          {formatTaka(Math.round(memberFinanceSummary.advanceDepositTotal))}
+                        </strong>{' '}
+                        · বাজার জমা:{' '}
+                        <strong className="text-slate-800">
+                          {formatTaka(Math.round(memberFinanceSummary.bazaarCreditTotal))}
+                        </strong>
+                        {memberFinanceSummary.gasCreditTotal > 0 && (
+                          <>
+                            {' '}
+                            · গ্যাস:{' '}
+                            <strong className="text-orange-700">
+                              {formatTaka(Math.round(memberFinanceSummary.gasCreditTotal))}
+                            </strong>
+                          </>
+                        )}
+                        {memberFinanceSummary.advanceRemaining > 0 && (
+                          <>
+                            {' '}
+                            · এ্যাড. বাকি:{' '}
+                            <strong className="text-teal-800">
+                              {formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}
+                            </strong>
+                          </>
+                        )}
+                      </p>
+
+                      <div className="border border-slate-200 rounded-xl overflow-hidden">
+                        <div className="overflow-x-auto">
+                          <table className="w-full text-xs sm:text-sm border-collapse">
+                            <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
+                              <tr>
+                                <th className="text-left py-2 px-3 font-semibold text-xs whitespace-nowrap">
+                                  তারিখ
+                                </th>
+                                <th className="text-left py-2 px-2 font-semibold text-xs">
+                                  বিবরণ
+                                </th>
+                                <th className="text-right py-2 px-3 font-semibold text-xs whitespace-nowrap">
+                                  টাকা
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {memberFinanceSummary.depositList.map((dep) => {
+                                const dateShort = formatBengaliDate(dep.date).split(',')[0];
+                                const kindLabel =
+                                  dep.kind === 'gas'
+                                    ? 'গ্যাস জমা'
+                                    : dep.kind === 'bazaar'
+                                    ? 'বাজার জমা'
+                                    : 'নগদ / এ্যাডভান্স';
+                                const titleText = dep.note?.trim() || 'নগদ জমা';
+                                return (
+                                  <tr key={dep.id} className="bg-white hover:bg-slate-50/70">
+                                    <td className="py-2 px-3 text-xs font-bn-num text-slate-600 whitespace-nowrap align-top">
+                                      {dateShort}
+                                    </td>
+                                    <td className="py-2 px-2 align-top min-w-[140px]">
+                                      <div className="font-semibold text-slate-900 leading-snug">
+                                        {titleText}
+                                      </div>
+                                      {titleText !== kindLabel && (
+                                        <div
+                                          className={`text-[11px] mt-0.5 ${
+                                            dep.kind === 'gas'
+                                              ? 'text-orange-700'
+                                              : 'text-slate-500'
+                                          }`}
+                                        >
+                                          {kindLabel}
+                                        </div>
+                                      )}
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-bn-num font-bold text-emerald-800 whitespace-nowrap align-top">
+                                      {formatTaka(Math.round(dep.amount))}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </tbody>
+                            <tfoot className="text-xs sm:text-sm font-bold">
+                              <tr className="bg-emerald-50/70 border-t border-slate-200 text-emerald-950">
+                                <td colSpan={2} className="py-2 px-3 text-xs">
+                                  সর্বমোট জমা ({toBnDigits(memberFinanceSummary.depositList.length)} বার)
+                                </td>
+                                <td className="py-2 px-3 text-right font-bn-num whitespace-nowrap">
+                                  {formatTaka(Math.round(memberFinanceSummary.totalCredit))}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
                 </div>
               )}
             </section>
 
             {/* LIVE ALL-BORDERS DAILY / UPDATE REPORT + PNG DOWNLOAD & WHATSAPP SHARE */}
-            <section className="space-y-3.5">
-              <div className="px-1">
-                <h3 className="text-base font-bold text-slate-900">
-                  সকল বর্ডারের দৈনিক ও আপডেট মিল রিপোর্ট
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2 px-1">
+                <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                  সকল বর্ডারের দৈনিক রিপোর্ট
                 </h3>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  {formatBengaliDate(date)} · এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
-                  {toBnDigits(dailySummary.activeMemberCount)} জন
-                  {hasUpdates ? ` · আপডেট: ${toBnDigits(dayLogs.length)}টি` : ''}
+                <p className="text-xs text-slate-500 font-bn-num">
+                  {toBnDigits(dailySummary.enteredCount)}/{toBnDigits(dailySummary.activeMemberCount)} জন
+                  {hasUpdates ? ` · আপডেট ${toBnDigits(dayLogs.length)}` : ''}
                 </p>
               </div>
 
@@ -2720,101 +2594,99 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
 
                 {/* Report PNG Download & WhatsApp Share Action Bar */}
-                <div className="bg-white border border-slate-200 rounded-2xl p-4 space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="bg-white border border-slate-200 rounded-2xl p-3.5 space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
                       onClick={handleDownloadReportPng}
                       disabled={downloadingPng}
-                      className="min-h-[46px] px-4 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.99] cursor-pointer"
                     >
                       {downloadingPng ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
                         <Download className="w-4 h-4" />
                       )}
-                      🖼️ ইমেজ ডাউনলোড (PNG পোট্রেট)
+                      PNG ডাউনলোড
                     </button>
 
                     <button
                       type="button"
                       onClick={handleShareReportWhatsApp}
                       disabled={sharingWhatsApp}
-                      className="min-h-[46px] px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition active:scale-[0.99]"
+                      className="min-h-[42px] px-3 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.99] cursor-pointer"
                     >
                       {sharingWhatsApp ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
                         <MessageCircle className="w-4 h-4" />
                       )}
-                      📲 WhatsApp-এ শেয়ার করুন (PNG)
+                      WhatsApp (PNG)
                     </button>
                   </div>
 
-                {waFallbackReady && (
-                  <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2.5">
-                    <p className="text-xs text-emerald-900 leading-relaxed">
-                      🖼️ PNG ইমেজটি কপি ও ডাউনলোড হয়েছে। নিচের বাটনে ক্লিক করে WhatsApp খুলে{' '}
-                      <strong>Paste (Ctrl+V)</strong> বা ডাউনলোড করা ছবি অ্যাটাচ করুন:
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {preparedSharePng && canNativeFileShare && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSharePreparedNative(preparedSharePng)}
-                          className="min-h-[36px] px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                  {waFallbackReady && (
+                    <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2">
+                      <p className="text-xs text-emerald-900 leading-relaxed">
+                        PNG ইমেজ কপি ও ডাউনলোড হয়েছে। WhatsApp খুলে{' '}
+                        <strong>Paste (Ctrl+V)</strong> বা ছবিটি অ্যাটাচ করুন:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {preparedSharePng && canNativeFileShare && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSharePreparedNative(preparedSharePng)}
+                            className="min-h-[34px] px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                          >
+                            শেয়ার শিট খুলুন
+                          </button>
+                        )}
+                        <a
+                          href={directManagerWaUrl || 'https://web.whatsapp.com/'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[34px] px-3 py-1 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
                         >
-                          📲 এখনই শেয়ার শিট খুলুন (PNG)
-                        </button>
-                      )}
-                      <a
-                        href={directManagerWaUrl || 'https://web.whatsapp.com/'}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        {settings.managerWhatsApp.trim()
-                          ? `ম্যানেজার WhatsApp (${settings.managerWhatsApp})`
-                          : 'WhatsApp খুলুন'}
-                      </a>
-                      <a
-                        href={whatsappTextUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
-                      >
-                        টেক্সটসহ শেয়ার করুন
-                      </a>
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          WhatsApp খুলুন
+                        </a>
+                        <a
+                          href={whatsappTextUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[34px] px-3 py-1 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                        >
+                          টেক্সট পাঠান
+                        </a>
+                      </div>
                     </div>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={handleCopyReportText}
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      {copiedReportText ? (
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      {copiedReportText ? 'কপি হয়েছে' : 'টেক্সট কপি'}
+                    </button>
+
+                    <a
+                      href={whatsappTextUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 inline-flex items-center gap-1.5 transition"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      WhatsApp টেক্সট
+                    </a>
                   </div>
-                )}
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={handleCopyReportText}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 transition"
-                  >
-                    {copiedReportText ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                    {copiedReportText ? 'রিপোর্ট টেক্সট কপি হয়েছে' : 'রিপোর্ট টেক্সট কপি'}
-                  </button>
-
-                  <a
-                    href={whatsappTextUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 inline-flex items-center gap-1.5 transition"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    WhatsApp-এ টেক্সট পাঠান
-                  </a>
                 </div>
-              </div>
             </section>
           </>
         )}
@@ -2823,17 +2695,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         {portalMode === 'leave' && activeMembers.length > 0 && (
           <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="pb-3 border-b border-slate-100">
-              <h2 className="text-base font-bold text-slate-900">একাধিক দিন মিল অফ (ছুটি)</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                ৩/৪ দিন বা যেকোনো তারিখের জন্য মেসে না থাকলে এখান থেকেই মিল অফ রাখুন
-              </p>
+              <h2 className="text-base font-bold text-slate-900">মিল অফ (ছুটি)</h2>
             </div>
 
             <form onSubmit={handleLeaveSubmit} className="space-y-3.5">
               {/* Quick Duration Presets */}
               <div>
-                <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  কত দিনের জন্য মিল অফ রাখবেন?
+                <span className="block text-xs font-semibold text-slate-600 mb-1.5">
+                  কত দিন
                 </span>
                 <div className="grid grid-cols-5 gap-1.5">
                   {LEAVE_DURATION_PRESETS.map((days) => {
@@ -2894,34 +2763,17 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
               </div>
 
-              {/* Live Day Count Summary */}
-              {leaveDayCount > 0 ? (
-                <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-                  <span>
-                    সময়কাল:{' '}
-                    <strong className="font-semibold">
-                      {leaveStartDate === leaveEndDate
-                        ? formatBengaliDate(leaveStartDate).split(',')[0]
-                        : `${formatBengaliDate(leaveStartDate).split(',')[0]} — ${
-                            formatBengaliDate(leaveEndDate).split(',')[0]
-                          }`}
-                    </strong>
-                  </span>
-                  <span className="font-bn-num font-bold text-amber-900">
-                    মোট {toBnDigits(leaveDayCount)} দিন
-                  </span>
-                </div>
-              ) : (
-                <div className="px-3 py-2 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 font-medium">
+              {leaveDayCount <= 0 && (
+                <p className="text-xs text-rose-700 font-medium">
                   শেষের তারিখ শুরুর তারিখের সমান বা পরের দিন দিন।
-                </div>
+                </p>
               )}
 
               {/* Optional Reason */}
               <div>
                 <label
                   htmlFor="portal-leave-reason"
-                  className="block text-xs font-semibold text-slate-700 mb-1"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
                 >
                   কারণ (ঐচ্ছিক)
                 </label>
@@ -2929,17 +2781,15 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   id="portal-leave-reason"
                   type="text"
                   maxLength={120}
-                  placeholder="যেমন: বাড়ি যাওয়া, অফিস ট্যুর, অসুস্থতা..."
+                  placeholder="যেমন: বাড়ি যাওয়া, অফিস ট্যুর..."
                   value={leaveReason}
                   onChange={(e) => setLeaveReason(e.target.value)}
                   className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
                 />
               </div>
 
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                মিল অফ থাকাকালীন দৈনিক রিপোর্টে আপনার নামের পাশে <strong>ছুটি</strong> দেখাবে এবং এই
-                সময়ে আপনার বাজার ডিউটি থাকলে তা স্বয়ংক্রিয়ভাবে{' '}
-                <strong>অলটারনেট (বিকল্প)</strong> সদস্যের কাছে হস্তান্তর হবে।
+              <p className="text-[11px] text-slate-500">
+                ছুটির সময় রিপোর্টে ‘ছুটি’ দেখাবে এবং বাজার ডিউটি বিকল্প সদস্যের কাছে যাবে।
               </p>
 
               <button
@@ -2993,11 +2843,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               </div>
 
               {memberActiveLeaves.length === 0 ? (
-                <div className="px-3 py-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-500 text-center">
+                <p className="py-3 text-xs text-slate-500 text-center">
                   কোনো চলমান বা আসন্ন মিল অফ নেই।
-                </div>
+                </p>
               ) : (
-                <div className="space-y-2">
+                <div className="divide-y divide-slate-100">
                   {memberActiveLeaves.map((leave) => {
                     const days = countInclusiveDays(leave.startDate, leave.endDate);
                     const isRunning = leave.startDate <= todayDhaka && leave.endDate >= todayDhaka;
@@ -3007,34 +2857,28 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     return (
                       <div
                         key={leave.id}
-                        className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
-                          isRunning
-                            ? 'bg-amber-50/80 border-amber-200'
-                            : 'bg-slate-50 border-slate-200'
-                        }`}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-2"
                       >
                         <div className="min-w-0 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-900">
-                            <span className="font-bn-num">
-                              {leave.startDate === leave.endDate
-                                ? startText
-                                : `${startText} — ${endText}`}
-                            </span>
-                            <span className="text-[11px] font-bn-num font-semibold px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                              {toBnDigits(days)} দিন
+                          <div className="text-xs sm:text-sm font-semibold text-slate-900 font-bn-num">
+                            {leave.startDate === leave.endDate
+                              ? startText
+                              : `${startText} — ${endText}`}
+                            <span className="font-normal text-slate-500">
+                              {' '}
+                              · {toBnDigits(days)} দিন
                             </span>
                             <span
-                              className={`text-[10.5px] font-semibold px-1.5 py-0.5 rounded ${
-                                isRunning
-                                  ? 'bg-amber-200/80 text-amber-950'
-                                  : 'bg-teal-100 text-teal-900'
+                              className={`text-xs font-semibold ${
+                                isRunning ? 'text-amber-700' : 'text-teal-700'
                               }`}
                             >
-                              {isRunning ? 'চলমান' : 'আসন্ন'}
+                              {' '}
+                              · {isRunning ? 'চলমান' : 'আসন্ন'}
                             </span>
                           </div>
                           {leave.reason && (
-                            <p className="text-xs text-slate-600 truncate">{leave.reason}</p>
+                            <p className="text-xs text-slate-500 truncate">{leave.reason}</p>
                           )}
                         </div>
 
@@ -3060,7 +2904,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmCancelLeaveId(leave.id)}
-                              className="min-h-[32px] px-2.5 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
+                              className="min-h-[32px] px-2 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-semibold inline-flex items-center gap-1 shrink-0 transition cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                               বাতিল
@@ -3073,8 +2917,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               )}
 
               {showPastLeaves && memberPastLeaves.length > 0 && (
-                <div className="pt-2 space-y-1.5">
-                  <div className="text-[11px] font-semibold text-slate-500">পূর্বের মিল অফ</div>
+                <div className="pt-2 border-t border-slate-100 divide-y divide-slate-100">
                   {memberPastLeaves.map((leave) => {
                     const days = countInclusiveDays(leave.startDate, leave.endDate);
                     const startText = formatBengaliDate(leave.startDate).split(',')[0];
@@ -3082,7 +2925,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     return (
                       <div
                         key={leave.id}
-                        className="px-3 py-2 rounded-lg bg-slate-50/70 border border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500"
+                        className="py-1.5 flex items-center justify-between gap-2 text-xs text-slate-500"
                       >
                         <span className="truncate font-bn-num">
                           {leave.startDate === leave.endDate
@@ -3090,7 +2933,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             : `${startText} — ${endText}`}
                           {leave.reason ? ` · ${leave.reason}` : ''}
                         </span>
-                        <span className="font-bn-num font-semibold whitespace-nowrap">
+                        <span className="font-bn-num whitespace-nowrap">
                           {toBnDigits(days)} দিন
                         </span>
                       </div>
@@ -3106,10 +2949,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         {portalMode === 'bazaar' && activeMembers.length > 0 && (
           <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="pb-3 border-b border-slate-100">
-              <h2 className="text-base font-bold text-slate-900">দৈনিক বাজার এন্ট্রি</h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                আজকের বাজারের বিবরণ ও মোট খরচ এন্ট্রি দিন
-              </p>
+              <h2 className="text-base font-bold text-slate-900">বাজার এন্ট্রি</h2>
             </div>
 
             <form onSubmit={handleBazaarSubmit} className="space-y-3.5">
@@ -3195,161 +3035,132 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   />
                 </div>
               ) : (
-                <div className="px-3 py-2 rounded-xl bg-orange-50 border border-orange-200 text-xs text-orange-900 leading-relaxed">
-                  🔥 গ্যাস সিলিন্ডারের খরচ বাজার বা মিল রেটে যোগ হবে না — সরাসরি{' '}
-                  <strong>মাসিক সামারি &gt; মোট খরচের হিসাব</strong>-এ সবার সমান ভাগে যুক্ত হবে এবং
-                  নগদ দিলে আলাদা <strong>গ্যাস বাবদ</strong> জমা হিসেবে দেখাবে।
-                </div>
+                <p className="text-xs text-orange-800 bg-orange-50/70 border border-orange-200/80 rounded-xl px-3 py-2">
+                  গ্যাস খরচ মিল রেটে যোগ হবে না — সবার সমান ভাগে যুক্ত হবে।
+                </p>
               )}
 
-              {/* Total Bazaar Cost + Payment Source Block with Per-Member Advance Auto-Split */}
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div>
+              {/* Total Cost */}
+              <div>
+                <label
+                  htmlFor="portal-bazaar-amount"
+                  className="block text-xs font-semibold text-slate-700 mb-1"
+                >
+                  {bazaarCategory === 'gas' ? 'গ্যাস সিলিন্ডারের দাম (৳)' : 'মোট বাজার খরচ (৳)'}
+                </label>
+                <input
+                  id="portal-bazaar-amount"
+                  type="text"
+                  inputMode="decimal"
+                  required
+                  placeholder={bazaarCategory === 'gas' ? 'যেমন: ১৪৫০' : 'যেমন: ৫০০'}
+                  value={bazaarAmount}
+                  onChange={(e) => setBazaarAmount(sanitizeBnNumberInput(e.target.value, true))}
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-lg font-bold font-bn-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                />
+              </div>
+
+              {/* Payment Source */}
+              <div className="space-y-2.5">
+                <span className="block text-xs font-semibold text-slate-700">
+                  খরচের মাধ্যম
+                </span>
+                <div className="grid grid-cols-2 gap-2">
                   <label
-                    htmlFor="portal-bazaar-amount"
-                    className="block text-sm font-semibold text-slate-900 mb-1"
+                    className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                      paymentSource === 'cash'
+                        ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
                   >
-                    {bazaarCategory === 'gas' ? 'গ্যাস সিলিন্ডারের দাম (৳)' : 'মোট বাজার খরচ (৳)'}
+                    <input
+                      type="radio"
+                      name="portalPaymentSource"
+                      value="cash"
+                      checked={paymentSource === 'cash'}
+                      onChange={() => setPaymentSource('cash')}
+                      className="mt-0.5 h-4 w-4 text-teal-700 focus:ring-teal-600"
+                    />
+                    <span className="text-xs sm:text-sm font-semibold leading-tight">
+                      নগদ টাকা
+                      <span className="block text-[11px] font-normal text-slate-500 mt-0.5">
+                        নিজ পকেট
+                      </span>
+                    </span>
                   </label>
-                  <input
-                    id="portal-bazaar-amount"
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    placeholder={bazaarCategory === 'gas' ? 'যেমন: ১৪৫০ বা 1450' : 'যেমন: ৩০০ বা 300'}
-                    value={bazaarAmount}
-                    onChange={(e) => setBazaarAmount(sanitizeBnNumberInput(e.target.value, true))}
-                    className="w-full min-h-[44px] px-3.5 rounded-lg border border-slate-300 bg-white text-lg font-bold font-bn-num text-slate-900 placeholder:font-sans placeholder:font-normal placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
-                  />
-                </div>
 
-                <div>
-                  <span className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    কোন টাকা থেকে খরচ করা হয়েছে?
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    <label
-                      className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
-                        paymentSource === 'cash'
-                          ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="portalPaymentSource"
-                        value="cash"
-                        checked={paymentSource === 'cash'}
-                        onChange={() => setPaymentSource('cash')}
-                        className="mt-0.5 h-4 w-4 text-teal-700 focus:ring-teal-600"
-                      />
-                      <span className="text-xs sm:text-sm font-semibold leading-tight">
-                        নগদ টাকা
-                        <span className="block text-[11px] font-normal text-slate-600 mt-0.5">
-                          নিজের পকেট (জমায় যুক্ত)
-                        </span>
+                  <label
+                    className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                      paymentSource === 'advance'
+                        ? portalNoAdvance
+                          ? 'bg-rose-50 border-rose-500 text-rose-900 ring-1 ring-rose-400'
+                          : 'bg-sky-50 border-sky-600 text-sky-950 ring-1 ring-sky-600'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="portalPaymentSource"
+                      value="advance"
+                      checked={paymentSource === 'advance'}
+                      onChange={() => setPaymentSource('advance')}
+                      className="mt-0.5 h-4 w-4 text-sky-700 focus:ring-sky-600"
+                    />
+                    <span className="text-xs sm:text-sm font-semibold leading-tight">
+                      এ্যাডভান্স
+                      <span className="block text-[11px] font-medium font-bn-num text-slate-500 mt-0.5">
+                        জমা: {formatTaka(selectedMemberAdv)}
                       </span>
-                    </label>
-
-                    <label
-                      className={`flex items-start gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
-                        paymentSource === 'advance'
-                          ? portalNoAdvance
-                            ? 'bg-rose-50 border-rose-500 text-rose-900 ring-1 ring-rose-400'
-                            : 'bg-sky-50 border-sky-600 text-sky-950 ring-1 ring-sky-600'
-                          : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="portalPaymentSource"
-                        value="advance"
-                        checked={paymentSource === 'advance'}
-                        onChange={() => setPaymentSource('advance')}
-                        className="mt-0.5 h-4 w-4 text-sky-700 focus:ring-sky-600"
-                      />
-                      <span className="text-xs sm:text-sm font-semibold leading-tight">
-                        এ্যাডভান্স
-                        <span className="block text-[11px] font-medium font-bn-num text-slate-700 mt-0.5">
-                          জমা: {formatTaka(selectedMemberAdv)}
-                        </span>
-                      </span>
-                    </label>
-                  </div>
+                    </span>
+                  </label>
                 </div>
 
                 {paymentSource === 'advance' &&
                   (portalNoAdvance ? (
-                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-300 text-xs text-rose-900 space-y-2">
-                      <div className="flex items-start gap-2 font-medium leading-snug">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                        <span>
-                          <strong>{selectedMember?.name || 'আপনার'}</strong> নামে কোনো এ্যাডভান্স জমা
-                          নেই (বর্তমান এ্যাডভান্স:{' '}
-                          <span className="font-bn-num font-bold">৳০</span>)। নগদ টাকা সিলেক্ট করুন
-                          অথবা আগে এ্যাডভান্স জমা দিন।
-                        </span>
-                      </div>
+                    <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2">
+                      <span>কোনো এ্যাডভান্স জমা নেই (৳০)।</span>
                       <button
                         type="button"
                         onClick={() => setPaymentSource('cash')}
-                        className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition cursor-pointer"
+                        className="font-semibold text-teal-800 underline whitespace-nowrap cursor-pointer"
                       >
-                        নগদ টাকায় পরিবর্তন করুন
+                        নগদ টাকা সিলেক্ট করুন
                       </button>
                     </div>
                   ) : portalIsSplit ? (
-                    <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 space-y-2">
+                    <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-xs space-y-2">
                       <div className="font-semibold text-amber-900">
-                        ⚡ অটো-স্প্লিট হিসাব (এ্যাডভান্স কম থাকায়):
+                        অটো-স্প্লিট (এ্যাডভান্স কম থাকায়)
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5 text-center">
-                        <div className="bg-white border border-sky-200 rounded-lg px-2 py-1.5">
-                          <div className="text-[10.5px] text-slate-600">এ্যাডভান্স থেকে</div>
+                      <div className="grid grid-cols-3 divide-x divide-amber-200/80 text-center">
+                        <div className="pr-2">
+                          <div className="text-[10.5px] text-slate-600">এ্যাডভান্স</div>
                           <div className="text-sm font-bold font-bn-num text-sky-900">
                             {formatTaka(portalAdvUsed)}
                           </div>
                         </div>
-                        <div className="bg-white border border-teal-200 rounded-lg px-2 py-1.5">
-                          <div className="text-[10.5px] text-slate-600">নগদ (জমায় যুক্ত)</div>
+                        <div className="px-2">
+                          <div className="text-[10.5px] text-slate-600">
+                            {bazaarCategory === 'gas' ? 'গ্যাস জমা' : 'নগদ জমা'}
+                          </div>
                           <div className="text-sm font-bold font-bn-num text-teal-900">
                             {formatTaka(portalCashSplit)}
                           </div>
                         </div>
-                        <div className="bg-white border border-slate-300 rounded-lg px-2 py-1.5">
-                          <div className="text-[10.5px] text-slate-600">মোট খরচ</div>
+                        <div className="pl-2">
+                          <div className="text-[10.5px] text-slate-600">মোট</div>
                           <div className="text-sm font-bold font-bn-num text-slate-900">
                             {formatTaka(cleanPortalBazaarAmt)}
                           </div>
                         </div>
                       </div>
-                      <div className="text-[11px] text-amber-900">
-                        এ্যাডভান্স থেকে <strong>{formatTaka(portalAdvUsed)}</strong> কাটা হবে এবং
-                        বাকি <strong>{formatTaka(portalCashSplit)}</strong> আপনার{' '}
-                        {bazaarCategory === 'gas' ? 'গ্যাস বাবদ জমায়' : 'নগদ জমায়'} যুক্ত হবে।
-                      </div>
                     </div>
                   ) : hasValidPortalBazaarAmt ? (
-                    <div className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-center justify-between gap-2 font-medium">
-                      <span>
-                        ✓ পুরো{' '}
-                        <strong className="font-bn-num font-bold">
-                          {formatTaka(cleanPortalBazaarAmt)}
-                        </strong>{' '}
-                        এ্যাডভান্স থেকে কাটা হবে
-                      </span>
-                      <span className="font-bn-num font-bold whitespace-nowrap">
-                        বাকি: {formatTaka(portalRemainingAdv)}
-                      </span>
+                    <div className="text-xs text-emerald-800 font-bn-num flex items-center justify-between gap-2 px-0.5">
+                      <span>এ্যাডভান্স থেকে {formatTaka(cleanPortalBazaarAmt)} কাটা হবে</span>
+                      <span className="font-semibold">বাকি: {formatTaka(portalRemainingAdv)}</span>
                     </div>
-                  ) : (
-                    <div className="px-3 py-2 rounded-xl bg-sky-50 border border-sky-200 text-xs text-sky-900 flex items-center justify-between gap-2">
-                      <span>💼 আপনার বর্তমান এ্যাডভান্স:</span>
-                      <strong className="font-bn-num font-bold">
-                        {formatTaka(selectedMemberAdv)}
-                      </strong>
-                    </div>
-                  ))}
+                  ) : null)}
               </div>
 
               {/* Optional Receipt/Memo Photo Upload or Camera Capture */}
@@ -3398,9 +3209,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             {/* Selected Border's Recent Bazaar Entries */}
             {memberRecentBazaar.length > 0 && (
               <div className="pt-3 border-t border-slate-100 space-y-2">
-                <h3 className="text-xs font-semibold text-slate-600">
-                  আপনার সাম্প্রতিক বাজার ও গ্যাস এন্ট্রি
-                </h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-600">সাম্প্রতিক এন্ট্রি</h3>
+                  {memberFinanceSummary.bazaarList.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => jumpToMemberHistory('bazaar')}
+                      className="text-xs font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                    >
+                      সব দেখুন
+                    </button>
+                  )}
+                </div>
                 <div className="divide-y divide-slate-100 text-xs sm:text-sm">
                   {memberRecentBazaar.map((item) => {
                     const split = getBazaarPaymentSplit(item, depositAmountById);
@@ -3412,35 +3232,28 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       >
                         <div className="min-w-0">
                           <div className="font-semibold text-slate-900 truncate">
-                            {isGasItem ? '🔥 ' : ''}
                             {item.description}
-                          </div>
-                          <div className="text-[11px] text-slate-500 font-medium">
-                            {formatBengaliDate(item.date).split(',')[0]} ·{' '}
-                            {split.isSplit ? (
-                              <span className="text-amber-800 font-semibold font-bn-num">
-                                এ্যাডভান্স {formatTaka(split.advanceAmount)} +{' '}
-                                {isGasItem ? 'গ্যাস নগদ ' : 'নগদ '}
-                                {formatTaka(split.cashAmount)}
+                            {isGasItem && (
+                              <span className="text-[11px] font-medium text-orange-700">
+                                {' '}
+                                · গ্যাস
                               </span>
-                            ) : split.cashAmount > 0 ? (
-                              <span
-                                className={
-                                  isGasItem
-                                    ? 'text-orange-700 font-semibold'
-                                    : 'text-teal-700 font-semibold'
-                                }
-                              >
-                                {isGasItem ? 'গ্যাস বাবদ জমা' : 'নগদ (জমায় যুক্ত)'}
-                              </span>
-                            ) : (
-                              <span className="text-sky-700 font-semibold">এ্যাডভান্স থেকে</span>
                             )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 font-bn-num">
+                            {formatBengaliDate(item.date).split(',')[0]} ·{' '}
+                            {split.isSplit
+                              ? `এ্যাডভান্স ${formatTaka(split.advanceAmount)} + নগদ ${formatTaka(split.cashAmount)}`
+                              : split.cashAmount > 0
+                              ? isGasItem
+                                ? 'গ্যাস জমা'
+                                : 'নিজ পকেট'
+                              : 'এ্যাডভান্স থেকে'}
                           </div>
                         </div>
                         <div
                           className={`font-bn-num text-sm font-bold whitespace-nowrap ${
-                            isGasItem ? 'text-orange-800' : 'text-teal-900'
+                            isGasItem ? 'text-orange-800' : 'text-slate-900'
                           }`}
                         >
                           {formatTaka(item.amount)}
