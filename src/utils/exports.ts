@@ -23,6 +23,14 @@ import {
   getDhakaClockDisplay,
   toBnDigits,
 } from './dateAndFormat';
+import {
+  formatAlignedKeyValueBlock,
+  formatAlignedTextTable,
+  normalizeCellText,
+  ReportTextFormat,
+  stripMemberSerial,
+  wrapCodeBlock,
+} from './textTable';
 
 export function formatUpdateLogSentence(log: MealUpdateLog): string {
   const changesText = log.changes
@@ -45,164 +53,100 @@ export function formatUpdateLogSentence(log: MealUpdateLog): string {
   )})`;
 }
 
-/**
- * Estimates visual column width of Bengali/Latin strings in monospace text
- * so combining vowel signs (কার/ফলা) and conjuncts do not skew column alignment.
- */
-function measureVisualChars(str: string): number {
-  let width = 0;
-  let afterHasanta = false;
-  for (const ch of str) {
-    const code = ch.codePointAt(0) ?? 0;
-    // Zero-width marks: ZWNJ, ZWJ, nukta, candrabindu, bottom vowel signs, hasanta
-    if (
-      code === 0x200c ||
-      code === 0x200d ||
-      code === 0x09bc ||
-      code === 0x0981 ||
-      code === 0x09c1 ||
-      code === 0x09c2 ||
-      code === 0x09c3 ||
-      code === 0x09c4 ||
-      code === 0x09e2 ||
-      code === 0x09e3
-    ) {
-      continue;
-    }
-    if (code === 0x09cd) {
-      afterHasanta = true;
-      continue;
-    }
-    if (afterHasanta) {
-      // Conjunct second consonant renders fused with previous glyph (~0.35 extra width)
-      width += 0.35;
-      afterHasanta = false;
-      continue;
-    }
-    // Side vowel signs (া, ি, ী, ে, ৈ, ো, ৌ, ৗ, ং, ঃ)
-    if (
-      (code >= 0x09be && code <= 0x09c0) ||
-      (code >= 0x09c7 && code <= 0x09cc) ||
-      code === 0x09d7 ||
-      code === 0x0982 ||
-      code === 0x0983
-    ) {
-      width += 0.55;
-      continue;
-    }
-    // Emoji / wide symbols
-    if (code > 0x1f000) {
-      width += 2;
-      continue;
-    }
-    width += 1;
-  }
-  return Math.ceil(width);
-}
-
-function padVisualEnd(str: string, targetWidth: number): string {
-  const diff = targetWidth - measureVisualChars(str);
-  return diff > 0 ? str + ' '.repeat(diff) : str;
-}
-
-function padVisualStart(str: string, targetWidth: number): string {
-  const diff = targetWidth - measureVisualChars(str);
-  return diff > 0 ? ' '.repeat(diff) + str : str;
-}
+export type DailyReportTextFormat = ReportTextFormat;
 
 export function buildDailyReportText(
   dateStr: string,
   summary: DailySummary,
   updateLogs: MealUpdateLog[],
   settings: AppSettings,
-  isUpdateMode: boolean
+  isUpdateMode: boolean,
+  options?: { format?: DailyReportTextFormat }
 ): string {
+  const format: DailyReportTextFormat = options?.format ?? 'whatsapp';
+  const isEmail = format === 'email';
+  const bold = (text: string) => (isEmail ? text : `*${text}*`);
+
   const lines: string[] = [];
   const bnDate = formatBengaliDate(dateStr);
 
   if (isUpdateMode && updateLogs.length > 0) {
-    lines.push(`🔄 *আপডেট রিপোর্ট — ${settings.messName}*`);
+    lines.push(`🔄 ${bold(`আপডেট রিপোর্ট — ${settings.messName}`)}`);
   } else {
-    lines.push(`🍽️ *দৈনিক মিল রিপোর্ট — ${settings.messName}*`);
+    lines.push(`🍽️ ${bold(`দৈনিক মিল রিপোর্ট — ${settings.messName}`)}`);
   }
   lines.push(`📅 তারিখ: ${bnDate}`);
-  lines.push(`👥 এন্ট্রি: ${toBnDigits(summary.enteredCount)}/${toBnDigits(summary.activeMemberCount)} জন`);
+  lines.push(
+    `👥 এন্ট্রি: ${toBnDigits(summary.enteredCount)}/${toBnDigits(summary.activeMemberCount)} জন`
+  );
   lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  lines.push('📊 *মোট মিল সামারি:*');
+  lines.push(`📊 ${bold('মোট মিল সামারি:')}`);
   lines.push(
-    `• সকাল: ${formatMealCount(summary.totalMorning)}  |  দুপুর: ${formatMealCount(
-      summary.totalNoon
-    )}  |  রাত: ${formatMealCount(summary.totalNight)}`
+    ...wrapCodeBlock(
+      formatAlignedTextTable({
+        headers: ['সকাল', 'দুপুর', 'রাত', 'সর্বমোট'],
+        rows: [
+          [
+            formatMealCount(summary.totalMorning),
+            formatMealCount(summary.totalNoon),
+            formatMealCount(summary.totalNight),
+            formatMealCount(summary.grandTotal),
+          ],
+        ],
+        columns: [
+          { align: 'center', minWidth: 6, equalGroup: 'sum' },
+          { align: 'center', minWidth: 6, equalGroup: 'sum' },
+          { align: 'center', minWidth: 6, equalGroup: 'sum' },
+          { align: 'center', minWidth: 6, equalGroup: 'sum' },
+        ],
+        format,
+        colGap: 2,
+      }),
+      format
+    )
   );
-  lines.push(`• *সর্বমোট মিল: ${formatMealCount(summary.grandTotal)}*`);
   lines.push('');
 
-  lines.push('📋 *সদস্য অনুযায়ী মিল তালিকা:*');
+  lines.push(`📋 ${bold('সদস্য অনুযায়ী মিল তালিকা:')}`);
 
-  const rowDisplayNames = summary.rows.map((row) =>
-    row.isLate ? `${row.member.name} (লেট)` : row.member.name
-  );
-  const nameColWidth = Math.max(
-    18,
-    measureVisualChars('মেম্বারের নাম'),
-    measureVisualChars('সর্বমোট মিল'),
-    ...rowDisplayNames.map((n) => measureVisualChars(n))
-  ) + 2;
-  const slotW = 5;
-  const totalW = 5;
-
-  const headerLine =
-    padVisualEnd('মেম্বারের নাম', nameColWidth) +
-    padVisualStart('সকাল', slotW) +
-    ' ' +
-    padVisualStart('দুপুর', slotW) +
-    ' ' +
-    padVisualStart('রাত', slotW) +
-    ' ' +
-    padVisualStart('মোট', totalW);
-
-  const ruleLen = Math.min(48, nameColWidth + slotW * 3 + totalW + 3);
-  const divider = '─'.repeat(ruleLen);
-
-  lines.push('```');
-  lines.push(headerLine);
-  lines.push(divider);
-
-  summary.rows.forEach((row, idx) => {
-    const label = rowDisplayNames[idx];
+  const bodyRows: string[][] = summary.rows.map((row) => {
+    const label = normalizeCellText(row.isLate ? `${row.member.name} (লেট)` : row.member.name);
     const m = formatMealNum(row.morning);
     const n = formatMealNum(row.noon);
     const ni = formatMealNum(row.night);
     const tot = row.hasAnyEntry ? formatMealNum(row.total) : '-';
-    lines.push(
-      padVisualEnd(label, nameColWidth) +
-        padVisualStart(m, slotW) +
-        ' ' +
-        padVisualStart(n, slotW) +
-        ' ' +
-        padVisualStart(ni, slotW) +
-        ' ' +
-        padVisualStart(tot, totalW)
-    );
+    return [label, m, n, ni, tot];
   });
 
-  lines.push(divider);
-  lines.push(
-    padVisualEnd('সর্বমোট মিল', nameColWidth) +
-      padVisualStart(formatMealCount(summary.totalMorning), slotW) +
-      ' ' +
-      padVisualStart(formatMealCount(summary.totalNoon), slotW) +
-      ' ' +
-      padVisualStart(formatMealCount(summary.totalNight), slotW) +
-      ' ' +
-      padVisualStart(formatMealCount(summary.grandTotal), totalW)
-  );
-  lines.push('```');
+  const totalRow: string[] = [
+    'সর্বমোট মিল',
+    formatMealCount(summary.totalMorning),
+    formatMealCount(summary.totalNoon),
+    formatMealCount(summary.totalNight),
+    formatMealCount(summary.grandTotal),
+  ];
+
+  const tableLines = formatAlignedTextTable({
+    headers: ['মেম্বারের নাম', 'সকাল', 'দুপুর', 'রাত', 'মোট'],
+    rows: bodyRows,
+    footerRow: totalRow,
+    columns: [
+      { align: 'left', minWidth: 16 },
+      { align: 'center', minWidth: 5, equalGroup: 'meal' },
+      { align: 'center', minWidth: 5, equalGroup: 'meal' },
+      { align: 'center', minWidth: 5, equalGroup: 'meal' },
+      { align: 'center', minWidth: 5, equalGroup: 'meal' },
+    ],
+    format,
+    colGap: 2,
+  });
+
+  lines.push(...wrapCodeBlock(tableLines, format));
 
   if (isUpdateMode && updateLogs.length > 0) {
     lines.push('');
-    lines.push('⚠️ *সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:*');
+    lines.push(`⚠️ ${bold('সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:')}`);
     const latestLogs = updateLogs.slice(-5).reverse();
     for (const log of latestLogs) {
       lines.push(`• ${formatUpdateLogSentence(log)}`);
@@ -1210,35 +1154,59 @@ export interface BazaarListPngPayload {
   messName: string;
 }
 
+function formatCompactBnDate(isoDate: string): string {
+  const parts = isoDate.split('-');
+  if (parts.length === 3) {
+    return `${toBnDigits(parts[2])}/${toBnDigits(parts[1])}`;
+  }
+  return formatBengaliDate(isoDate).split(',')[0];
+}
+
 export function buildBazaarListWhatsAppText(payload: BazaarListPngPayload): string {
   const { monthKey, entries, memberNameMap, totalBazaarCost, mealRate, grandMeals, messName } =
     payload;
   const lines: string[] = [];
   lines.push(`🛒 *চলতি মাসের বাজার তালিকা — ${messName}*`);
   lines.push(`📅 মাস: ${formatBengaliMonth(monthKey)}`);
-  lines.push(`💰 মোট বাজার: *${formatTaka(Math.round(totalBazaarCost))}* (${toBnDigits(entries.length)} টি এন্ট্রি)`);
+
+  const summaryPairs: Array<[string, string]> = [
+    ['মোট এন্ট্রি', `${toBnDigits(entries.length)} টি`],
+    ['মোট বাজার', formatTaka(Math.round(totalBazaarCost))],
+  ];
   if (grandMeals > 0) {
-    lines.push(
-      `📊 চলতি মিল রেট: *৳${toBnDigits(mealRate.toFixed(2))}* (মোট মিল: ${formatMealCount(grandMeals)})`
-    );
+    summaryPairs.push(['মোট মিল', formatMealCount(grandMeals)]);
+    summaryPairs.push(['চলতি মিল রেট', `৳${toBnDigits(mealRate.toFixed(2))}`]);
   }
-  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  lines.push(
+    ...wrapCodeBlock(
+      formatAlignedKeyValueBlock(summaryPairs, { style: 'columns', minLabelWidth: 12 })
+    )
+  );
+  lines.push('');
 
   if (entries.length === 0) {
     lines.push('কোনো বাজার এন্ট্রি নেই।');
   } else {
-    entries.forEach((item, idx) => {
-      const dateBn = formatBengaliDate(item.date).split(',')[0];
-      const memberName = memberNameMap.get(item.memberId) || item.memberId;
-      lines.push(
-        `${toBnDigits(idx + 1)}. ${dateBn} | ${memberName} — ${item.description} : *${formatTaka(
-          Math.round(item.amount)
-        )}*`
-      );
+    const rows = entries.map((item) => {
+      const dateShort = formatCompactBnDate(item.date);
+      const memberName = stripMemberSerial(memberNameMap.get(item.memberId) || item.memberId);
+      const desc = item.category === 'gas' ? `${item.description} (গ্যাস)` : item.description;
+      return [dateShort, memberName, desc || '-', formatTaka(Math.round(item.amount))];
     });
+    const tableLines = formatAlignedTextTable({
+      headers: ['তারিখ', 'সদস্য', 'বিবরণ', 'টাকা'],
+      rows,
+      footerRow: ['মোট', `${toBnDigits(entries.length)} টি`, '', formatTaka(Math.round(totalBazaarCost))],
+      columns: [
+        { align: 'left', minWidth: 5 },
+        { align: 'left', minWidth: 10, maxWidth: 14 },
+        { align: 'left', minWidth: 8, maxWidth: 14 },
+        { align: 'right', minWidth: 7 },
+      ],
+      colGap: 2,
+    });
+    lines.push(...wrapCodeBlock(tableLines));
   }
-  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  lines.push(`*সর্বমোট বাজার: ${formatTaka(Math.round(totalBazaarCost))}*`);
   return lines.join('\n');
 }
 
@@ -1532,29 +1500,47 @@ export function buildDepositListWhatsAppText(payload: DepositListPngPayload): st
   const lines: string[] = [];
   lines.push(`💰 *চলতি মাসের জমা তালিকা — ${messName}*`);
   lines.push(`📅 মাস: ${formatBengaliMonth(monthKey)}`);
-  lines.push(`💵 সর্বমোট জমা: *${formatTaka(Math.round(totalDeposits))}* (${toBnDigits(entries.length)} টি রেকর্ড)`);
+
+  const summaryPairs: Array<[string, string]> = [
+    ['এডভান্স/নগদ', formatTaka(Math.round(totalAdvanceDeposit))],
+    ['বাজার জমা', formatTaka(Math.round(totalBazaarCredit))],
+  ];
+  if (totalGasCredit > 0) {
+    summaryPairs.push(['গ্যাস জমা', formatTaka(Math.round(totalGasCredit))]);
+  }
   lines.push(
-    `• এডভান্স/নগদ: ${formatTaka(Math.round(totalAdvanceDeposit))}  |  বাজার: ${formatTaka(
-      Math.round(totalBazaarCredit)
-    )}${totalGasCredit > 0 ? `  |  গ্যাস: ${formatTaka(Math.round(totalGasCredit))}` : ''}`
+    ...wrapCodeBlock(
+      formatAlignedKeyValueBlock(summaryPairs, {
+        style: 'columns',
+        minLabelWidth: 12,
+        footer: ['সর্বমোট জমা', formatTaka(Math.round(totalDeposits))],
+      })
+    )
   );
-  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  lines.push('');
 
   if (entries.length === 0) {
     lines.push('কোনো টাকা জমা এন্ট্রি নেই।');
   } else {
-    entries.forEach((dep, idx) => {
-      const dateBn = formatBengaliDate(dep.date).split(',')[0];
-      const memberName = memberNameMap.get(dep.memberId) || dep.memberId;
-      lines.push(
-        `${toBnDigits(idx + 1)}. ${dateBn} | ${memberName} (${dep.note || 'জমা'}) : *${formatTaka(
-          Math.round(dep.amount)
-        )}*`
-      );
+    const rows = entries.map((dep) => {
+      const dateShort = formatCompactBnDate(dep.date);
+      const memberName = stripMemberSerial(memberNameMap.get(dep.memberId) || dep.memberId);
+      return [dateShort, memberName, dep.note || 'জমা', formatTaka(Math.round(dep.amount))];
     });
+    const tableLines = formatAlignedTextTable({
+      headers: ['তারিখ', 'সদস্য', 'খাত/নোট', 'টাকা'],
+      rows,
+      footerRow: ['মোট', `${toBnDigits(entries.length)} টি`, '', formatTaka(Math.round(totalDeposits))],
+      columns: [
+        { align: 'left', minWidth: 5 },
+        { align: 'left', minWidth: 10, maxWidth: 14 },
+        { align: 'left', minWidth: 8, maxWidth: 14 },
+        { align: 'right', minWidth: 7 },
+      ],
+      colGap: 2,
+    });
+    lines.push(...wrapCodeBlock(tableLines));
   }
-  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  lines.push(`*সর্বমোট জমা: ${formatTaka(Math.round(totalDeposits))}*`);
   return lines.join('\n');
 }
 
@@ -1763,51 +1749,99 @@ export function buildMemberLedgerWhatsAppText(payload: MemberLedgerPngPayload): 
   const lines: string[] = [];
   lines.push(`📊 *সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব — ${formatBengaliMonth(calc.monthKey)}*`);
   lines.push(`🏠 ${messName}`);
-  lines.push(
-    `• মোট মিল: ${formatMealCount(calc.grandMeals)} | মিল রেট: ৳${toBnDigits(
-      calc.mealRate.toFixed(2)
-    )}`
-  );
-  lines.push(
-    `• মোট বাজার: ${formatTaka(Math.round(calc.totalBazaarCost))} | ফিক্সড বিল: ${formatTaka(
-      Math.round(calc.totalFixedExpenses)
-    )}`
-  );
-  lines.push(
-    `• সর্বমোট খরচ: *${formatTaka(Math.round(calc.grandTotalCost))}* | মোট জমা: *${formatTaka(
-      Math.round(calc.grandTotalCredit)
-    )}*`
-  );
-  lines.push('━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  for (const row of calc.rows) {
+  const summaryPairs: Array<[string, string]> = [
+    ['মোট মিল', formatMealCount(calc.grandMeals)],
+    ['মিল রেট', `৳${toBnDigits(calc.mealRate.toFixed(2))}`],
+    ['মোট বাজার', formatTaka(Math.round(calc.totalBazaarCost))],
+    ['ফিক্সড বিল', formatTaka(Math.round(calc.totalFixedExpenses))],
+    ['সর্বমোট খরচ', formatTaka(Math.round(calc.grandTotalCost))],
+    ['সর্বমোট জমা', formatTaka(Math.round(calc.grandTotalCredit))],
+  ];
+  lines.push(
+    ...wrapCodeBlock(
+      formatAlignedKeyValueBlock(summaryPairs, { style: 'columns', minLabelWidth: 13 })
+    )
+  );
+  lines.push('');
+
+  lines.push('📋 *সদস্য অনুযায়ী দেনা-পাওনা:*');
+  const memberRows = calc.rows.map((row) => {
     const bal = Math.round(row.balance);
-    const status =
+    const balText =
       bal > 0
-        ? `পাবে +${formatTaka(bal)}`
+        ? `+${formatTaka(bal)}`
         : bal < 0
-        ? `দিবে -${formatTaka(Math.abs(bal))}`
-        : 'পরিশোধিত';
-    const expParts = calc.expenseHeadCalcs.map(
-      (eCalc) =>
-        `${eCalc.head.name}: ${formatTaka(Math.round(row.fixedCostBreakdown[eCalc.head.id] ?? 0))}`
-    );
-    lines.push(`*${row.member.name}* — মিল: ${formatMealCount(row.totalMeals)}`);
-    lines.push(
-      `  মিল খরচ: ${formatTaka(Math.round(row.mealCost))}${
-        expParts.length > 0 ? ' | ' + expParts.join(' | ') : ''
-      }`
-    );
-    lines.push(
-      `  মোট খরচ: ${formatTaka(Math.round(row.totalPayable))} | জমা: ${formatTaka(
-        Math.round(row.totalCredit)
-      )} (বাজার ${formatTaka(Math.round(row.totalBazaarCredit))}${
-        row.totalGasCredit > 0 ? ` + গ্যাস ${formatTaka(Math.round(row.totalGasCredit))}` : ''
-      } + এডভান্স ${formatTaka(Math.round(row.totalAdvanceDeposit))})`
-    );
-    lines.push(`  👉 *${status}*`);
-    lines.push('');
+        ? `-${formatTaka(Math.abs(bal))}`
+        : '৳০';
+    return [
+      normalizeCellText(row.member.name),
+      formatMealCount(row.totalMeals),
+      formatTaka(Math.round(row.totalPayable)),
+      formatTaka(Math.round(row.totalCredit)),
+      balText,
+    ];
+  });
+
+  const netBal = Math.round(calc.grandTotalCredit - calc.grandTotalCost);
+  const netBalText =
+    netBal > 0
+      ? `+${formatTaka(netBal)}`
+      : netBal < 0
+      ? `-${formatTaka(Math.abs(netBal))}`
+      : '৳০';
+
+  lines.push(
+    ...wrapCodeBlock(
+      formatAlignedTextTable({
+        headers: ['মেম্বারের নাম', 'মিল', 'খরচ', 'জমা', 'জের'],
+        rows: memberRows,
+        footerRow: [
+          'সর্বমোট',
+          formatMealCount(calc.grandMeals),
+          formatTaka(Math.round(calc.grandTotalCost)),
+          formatTaka(Math.round(calc.grandTotalCredit)),
+          netBalText,
+        ],
+        columns: [
+          { align: 'left', minWidth: 12, maxWidth: 18 },
+          { align: 'right', minWidth: 4 },
+          { align: 'right', minWidth: 6, equalGroup: 'money' },
+          { align: 'right', minWidth: 6, equalGroup: 'money' },
+          { align: 'right', minWidth: 7 },
+        ],
+        colGap: 2,
+      })
+    )
+  );
+
+  if (calc.expenseHeadCalcs.length > 0) {
+    const activeHeads = calc.expenseHeadCalcs.filter((e) => Math.round(e.head.amount) > 0);
+    if (activeHeads.length > 0) {
+      lines.push('');
+      lines.push('🧾 *খাত অনুযায়ী ফিক্সড বিল:*');
+      lines.push(
+        ...wrapCodeBlock(
+          formatAlignedTextTable({
+            headers: ['খাতের নাম', 'টাকা'],
+            rows: activeHeads.map((eCalc) => [
+              eCalc.head.name,
+              formatTaka(Math.round(eCalc.head.amount)),
+            ]),
+            footerRow: ['মোট বিল', formatTaka(Math.round(calc.totalFixedExpenses))],
+            columns: [
+              { align: 'left', minWidth: 16 },
+              { align: 'right', minWidth: 8 },
+            ],
+            colGap: 2,
+          })
+        )
+      );
+    }
   }
+
+  lines.push('');
+  lines.push('_(+ পাবে / - দিবে)_');
   return lines.join('\n').trim();
 }
 

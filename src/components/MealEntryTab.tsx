@@ -156,7 +156,22 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   const [sendingEmailPng, setSendingEmailPng] = useState(false);
   const [waFallbackReady, setWaFallbackReady] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+  const [copiedEmailText, setCopiedEmailText] = useState(false);
   const [showTextPreview, setShowTextPreview] = useState(false);
+  const [textPreviewTab, setTextPreviewTab] = useState<'whatsapp' | 'email'>('whatsapp');
+  const [fontsReadyTick, setFontsReadyTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (active) setFontsReadyTick((t) => t + 1);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Leave modal, Copy-Yesterday confirm, Future-Date confirm states
   const [isLeaveModalOpen, setIsLeaveModalOpen] = useState(false);
@@ -333,8 +348,19 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   );
 
   const reportText = useMemo(
-    () => buildDailyReportText(selectedDate, dailySummary, dayLogs, settings, isUpdateMode),
-    [selectedDate, dailySummary, dayLogs, settings, isUpdateMode]
+    () =>
+      buildDailyReportText(selectedDate, dailySummary, dayLogs, settings, isUpdateMode, {
+        format: 'whatsapp',
+      }),
+    [selectedDate, dailySummary, dayLogs, settings, isUpdateMode, fontsReadyTick]
+  );
+
+  const emailReportText = useMemo(
+    () =>
+      buildDailyReportText(selectedDate, dailySummary, dayLogs, settings, isUpdateMode, {
+        format: 'email',
+      }),
+    [selectedDate, dailySummary, dayLogs, settings, isUpdateMode, fontsReadyTick]
   );
 
   const whatsappUrl = useMemo(() => buildWhatsAppShareUrl(reportText), [reportText]);
@@ -351,8 +377,8 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
     : `🍽️ দৈনিক মিল রিপোর্ট (${formatBengaliDate(selectedDate)}) — ${settings.messName}`;
 
   const mailtoUrl = useMemo(
-    () => buildMailtoUrl(settings.managerEmails, emailSubject, reportText),
-    [settings.managerEmails, emailSubject, reportText]
+    () => buildMailtoUrl(settings.managerEmails, emailSubject, emailReportText),
+    [settings.managerEmails, emailSubject, emailReportText]
   );
 
   const handleCopyBorderLink = async () => {
@@ -1498,10 +1524,65 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               </button>
 
               {showTextPreview && (
-                <div className="mt-2 bg-slate-50 border border-slate-200 rounded-xl p-3.5 max-h-72 overflow-auto">
-                  <pre className="text-xs sm:text-sm text-slate-800 whitespace-pre font-mono leading-relaxed">
-                    {reportText}
-                  </pre>
+                <div className="mt-2 bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+                  <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-white border-b border-slate-200">
+                    <div className="flex items-center gap-3 text-xs font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setTextPreviewTab('whatsapp')}
+                        className={`py-1 border-b-2 transition cursor-pointer ${
+                          textPreviewTab === 'whatsapp'
+                            ? 'border-emerald-600 text-emerald-700'
+                            : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        WhatsApp
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTextPreviewTab('email')}
+                        className={`py-1 border-b-2 transition cursor-pointer ${
+                          textPreviewTab === 'email'
+                            ? 'border-slate-900 text-slate-900'
+                            : 'border-transparent text-slate-500 hover:text-slate-800'
+                        }`}
+                      >
+                        ইমেইল (Gmail)
+                      </button>
+                    </div>
+                    {textPreviewTab === 'email' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const ok = await copyTextToClipboard(emailReportText);
+                          if (ok) {
+                            setCopiedEmailText(true);
+                            onToast('📧 ইমেইল টেক্সট কপি হয়েছে!', 'success');
+                            window.setTimeout(() => setCopiedEmailText(false), 2000);
+                          }
+                        }}
+                        className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {copiedEmailText ? (
+                          <Check className="w-3 h-3 text-teal-600" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        {copiedEmailText ? 'কপি হয়েছে' : 'ইমেইল কপি'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="p-3.5 max-h-72 overflow-auto">
+                    <pre
+                      className={`text-xs sm:text-sm text-slate-800 whitespace-pre leading-relaxed ${
+                        textPreviewTab === 'email'
+                          ? 'font-report-email font-normal'
+                          : 'font-report-mono font-medium'
+                      }`}
+                    >
+                      {textPreviewTab === 'email' ? emailReportText : reportText}
+                    </pre>
+                  </div>
                 </div>
               )}
             </div>

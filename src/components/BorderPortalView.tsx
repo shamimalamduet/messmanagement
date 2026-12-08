@@ -48,6 +48,7 @@ import { ReceiptPhotoPicker } from './ReceiptPhotoPicker';
 import {
   checkIsLateEntry,
   formatBengaliDate,
+  formatBengaliMonth,
   formatMealCount,
   formatMealNum,
   formatTaka,
@@ -68,6 +69,11 @@ import {
   copyTextToClipboard,
   formatUpdateLogSentence,
 } from '../utils/exports';
+import {
+  formatAlignedKeyValueBlock,
+  formatAlignedTextTable,
+  wrapCodeBlock,
+} from '../utils/textTable';
 
 interface BorderPortalViewProps {
   members: Member[];
@@ -119,7 +125,8 @@ interface BorderPortalViewProps {
 }
 
 type PortalMode = 'meal' | 'leave' | 'bazaar';
-const QUICK_VALUES = [0, 0.5, 1, 2];
+const MORNING_QUICK_VALUES = [0.5, 1, 1.5, 2, 2.5] as const;
+const MAIN_MEAL_QUICK_VALUES = [1, 2, 3, 4] as const;
 const LEAVE_DURATION_PRESETS = [1, 2, 3, 4, 7];
 
 function countInclusiveDays(start: string, end: string): number {
@@ -182,14 +189,32 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     summaryText: string;
   } | null>(null);
 
-  // Live Daily Report mode & PNG / WhatsApp Share State
-  const [reportModeOverride, setReportModeOverride] = useState<'auto' | 'daily' | 'update'>('auto');
+  // Live Daily Report PNG / WhatsApp Share State
   const [downloadingPng, setDownloadingPng] = useState(false);
   const [sharingWhatsApp, setSharingWhatsApp] = useState(false);
   const [preparedSharePng, setPreparedSharePng] = useState<CapturedReportPng | null>(null);
   const [waFallbackReady, setWaFallbackReady] = useState(false);
   const [canNativeFileShare, setCanNativeFileShare] = useState(false);
   const [copiedReportText, setCopiedReportText] = useState(false);
+  const [fontsReadyTick, setFontsReadyTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (active) setFontsReadyTick((t) => t + 1);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+  const [historyChunkTab, setHistoryChunkTab] = useState<0 | 1 | 2>(() => {
+    const dayNum = Number(getDhakaDateString().split('-')[2] || '1');
+    if (dayNum <= 10) return 0;
+    if (dayNum <= 20) return 1;
+    return 2;
+  });
 
   // Bazaar Entry state
   const [bazaarDate, setBazaarDate] = useState<string>(() => getDhakaDateString());
@@ -314,8 +339,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const dayMeals = mealsByDate[date] || {};
   const dayLogs = updateLogsByDate[date] || [];
   const hasUpdates = dayLogs.length > 0;
-  const isUpdateMode =
-    reportModeOverride === 'update' || (reportModeOverride === 'auto' && hasUpdates);
+  const isUpdateMode = hasUpdates;
   const existingEntry = memberId ? dayMeals[memberId] : undefined;
   const hasExistingMealEntry = Boolean(
     existingEntry &&
@@ -326,6 +350,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   );
 
   // Auto-prefill previously saved meals for selected member & date so user can edit directly
+  // Auto-check the update report checkbox when editing an existing entry on the same date
   useEffect(() => {
     setMorningInput(
       existingEntry?.morning !== null &&
@@ -349,14 +374,128 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         : ''
     );
     setDepositInput('');
-    setMarkAsUpdateReport(false);
+    setMarkAsUpdateReport(hasExistingMealEntry);
   }, [
     memberId,
     date,
+    hasExistingMealEntry,
     existingEntry?.morning,
     existingEntry?.noon,
     existingEntry?.night,
   ]);
+
+  // Keep the 10-day history tab aligned when user changes the selected date
+  useEffect(() => {
+    const dayNum = Number(date.split('-')[2] || '1');
+    if (dayNum >= 1 && dayNum <= 10) setHistoryChunkTab(0);
+    else if (dayNum <= 20) setHistoryChunkTab(1);
+    else setHistoryChunkTab(2);
+  }, [date]);
+
+  // Selected member's all-days date-wise meal history split into 3 ten-day tabs (১-১০, ১১-২০, ২১-শেষ)
+  const memberMealHistory = useMemo(() => {
+    const existingKeys = Object.keys(mealsByDate)
+      .filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+      .sort((a, b) => a.localeCompare(b));
+    const dateMonth = /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? date.slice(0, 7)
+      : getDhakaDateString().slice(0, 7);
+    const monthKey =
+      existingKeys.length === 0 || existingKeys.some((k) => k.startsWith(dateMonth))
+        ? dateMonth
+        : existingKeys[existingKeys.length - 1].slice(0, 7);
+
+    const [yStr, mStr] = monthKey.split('-');
+    const yearNum = Number(yStr) || 2026;
+    const monthNum = Number(mStr) || 1;
+    const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
+
+    type HistoryRow = {
+      dateKey: string;
+      dayNum: number;
+      morning: number | null;
+      noon: number | null;
+      night: number | null;
+      total: number;
+      onLeave: boolean;
+    };
+
+    const allRows: HistoryRow[] = [];
+    let totalMorning = 0;
+    let totalNoon = 0;
+    let totalNight = 0;
+    let eatenDays = 0;
+
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum += 1) {
+      const dd = String(dayNum).padStart(2, '0');
+      const dateKey = `${monthKey}-${dd}`;
+      const entry = memberId ? mealsByDate[dateKey]?.[memberId] : undefined;
+      const m =
+        entry?.morning !== null && entry?.morning !== undefined && entry.morning > 0
+          ? entry.morning
+          : null;
+      const n =
+        entry?.noon !== null && entry?.noon !== undefined && entry.noon > 0 ? entry.noon : null;
+      const ni =
+        entry?.night !== null && entry?.night !== undefined && entry.night > 0
+          ? entry.night
+          : null;
+      const total = round2((m ?? 0) + (n ?? 0) + (ni ?? 0));
+      if (m) totalMorning = round2(totalMorning + m);
+      if (n) totalNoon = round2(totalNoon + n);
+      if (ni) totalNight = round2(totalNight + ni);
+      if (total > 0) eatenDays += 1;
+
+      allRows.push({
+        dateKey,
+        dayNum,
+        morning: m,
+        noon: n,
+        night: ni,
+        total,
+        onLeave: memberId ? Boolean(getActiveLeaveForMember(mealLeaves, memberId, dateKey)) : false,
+      });
+    }
+
+    const buildChunk = (index: 0 | 1 | 2, startDay: number, endDay: number) => {
+      const rows = allRows.slice(startDay - 1, endDay);
+      const cMorning = round2(rows.reduce((acc, r) => acc + (r.morning ?? 0), 0));
+      const cNoon = round2(rows.reduce((acc, r) => acc + (r.noon ?? 0), 0));
+      const cNight = round2(rows.reduce((acc, r) => acc + (r.night ?? 0), 0));
+      const cTotal = round2(cMorning + cNoon + cNight);
+      return {
+        index,
+        startDay,
+        endDay,
+        label: `${toBnDigits(startDay)}–${toBnDigits(endDay)} তারিখ`,
+        shortLabel: `${toBnDigits(startDay)}–${toBnDigits(endDay)}`,
+        rows,
+        morning: cMorning,
+        noon: cNoon,
+        night: cNight,
+        total: cTotal,
+      };
+    };
+
+    const chunks = [
+      buildChunk(0, 1, Math.min(10, daysInMonth)),
+      buildChunk(1, 11, Math.min(20, daysInMonth)),
+      buildChunk(2, 21, daysInMonth),
+    ] as const;
+
+    return {
+      monthKey,
+      daysInMonth,
+      chunks,
+      totalMorning,
+      totalNoon,
+      totalNight,
+      grandTotal: round2(totalMorning + totalNoon + totalNight),
+      eatenDays,
+    };
+  }, [mealsByDate, mealLeaves, memberId, date]);
+
+  const activeHistoryChunk = memberMealHistory.chunks[historyChunkTab] || memberMealHistory.chunks[0];
 
   const dailySummary = useMemo(
     () => calculateDailySummary(members, dayMeals),
@@ -364,8 +503,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   );
 
   const reportText = useMemo(
-    () => buildDailyReportText(date, dailySummary, dayLogs, settings, isUpdateMode),
-    [date, dailySummary, dayLogs, settings, isUpdateMode]
+    () =>
+      buildDailyReportText(date, dailySummary, dayLogs, settings, isUpdateMode, {
+        format: 'whatsapp',
+      }),
+    [date, dailySummary, dayLogs, settings, isUpdateMode, fontsReadyTick]
   );
 
   const whatsappTextUrl = useMemo(() => buildWhatsAppShareUrl(reportText), [reportText]);
@@ -439,7 +581,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     setNoonInput('');
     setNightInput('');
     setDepositInput('');
-    setMarkAsUpdateReport(false);
+    setMarkAsUpdateReport(hasExistingMealEntry);
   };
 
   const notify = useCallback(
@@ -628,32 +770,57 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       setPendingFutureMeal(null);
       const wasMarkedUpdate = markAsUpdateReport || Boolean(res.updateLog) || hasExistingMealEntry;
       setDepositInput('');
-      setMarkAsUpdateReport(false);
-      if (markAsUpdateReport || Boolean(res.updateLog)) {
-        setReportModeOverride('update');
-      }
+      setMarkAsUpdateReport(
+        hasExistingMealEntry ||
+          vals.morning !== null ||
+          vals.noon !== null ||
+          vals.night !== null
+      );
       const memberLabel = selectedMember?.name || 'সদস্য';
-      const mealParts = [
-        vals.morning !== null || hasExistingMealEntry
-          ? `সকাল: ${formatMealNum(vals.morning)}`
-          : null,
-        vals.noon !== null || hasExistingMealEntry ? `দুপুর: ${formatMealNum(vals.noon)}` : null,
-        vals.night !== null || hasExistingMealEntry ? `রাত: ${formatMealNum(vals.night)}` : null,
-        vals.depositAmount && vals.depositAmount > 0
-          ? `জমা: ${formatTaka(vals.depositAmount)}`
-          : null,
-      ].filter(Boolean);
+      const totalMealVal =
+        (vals.morning ?? 0) + (vals.noon ?? 0) + (vals.night ?? 0);
+      const hasAnyMeal =
+        (vals.morning !== null && vals.morning > 0) ||
+        (vals.noon !== null && vals.noon > 0) ||
+        (vals.night !== null && vals.night > 0);
+      const infoPairs: Array<[string, string]> = [
+        ['সদস্য', memberLabel],
+        ['তারিখ', formatBengaliDate(date)],
+      ];
+      if (vals.depositAmount && vals.depositAmount > 0) {
+        infoPairs.push(['নগদ জমা', formatTaka(vals.depositAmount)]);
+      }
       setLastSavedNotice(
         `${memberLabel} — ${formatBengaliDate(date)} তারিখের ${
           wasMarkedUpdate ? 'আপডেট ' : ''
         }এন্ট্রি সংরক্ষিত হয়েছে।`
       );
       setLastMealWaText(
-        `${wasMarkedUpdate ? '🔄 *মিল আপডেট' : '🍽️ *মিল এন্ট্রি'} (${
-          settings.messName
-        })*\nসদস্য: ${memberLabel}\nতারিখ: ${formatBengaliDate(
-          date
-        )}\n${mealParts.join(' | ')}`
+        [
+          `${wasMarkedUpdate ? '🔄 *মিল আপডেট' : '🍽️ *মিল এন্ট্রি'} (${settings.messName})*`,
+          ...wrapCodeBlock([
+            ...formatAlignedKeyValueBlock(infoPairs, { style: 'colon', minLabelWidth: 7 }),
+            '',
+            ...formatAlignedTextTable({
+              headers: ['সকাল', 'দুপুর', 'রাত', 'মোট'],
+              rows: [
+                [
+                  formatMealNum(vals.morning),
+                  formatMealNum(vals.noon),
+                  formatMealNum(vals.night),
+                  hasAnyMeal ? formatMealNum(totalMealVal) : '-',
+                ],
+              ],
+              columns: [
+                { align: 'center', minWidth: 5, equalGroup: 'meal' },
+                { align: 'center', minWidth: 5, equalGroup: 'meal' },
+                { align: 'center', minWidth: 5, equalGroup: 'meal' },
+                { align: 'center', minWidth: 5, equalGroup: 'meal' },
+              ],
+              colGap: 2,
+            }),
+          ]),
+        ].join('\n')
       );
       if (res.shouldOfferEmail && res.updateLog) {
         const sentence = formatUpdateLogSentence(res.updateLog);
@@ -762,11 +929,25 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       `${memberLabel} — ${cleanDesc} (মোট ${formatTaka(cleanAmt)} · ${sourceLabel}) এন্ট্রি যুক্ত হয়েছে।`
     );
     setLastBazaarWaText(
-      `${isGas ? '🔥 *গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 *বাজার এন্ট্রি'} (${
-        settings.messName
-      })*\nবাজারকারী: ${memberLabel}\nতারিখ: ${formatBengaliDate(
-        bazaarDate
-      )}\nমাধ্যম: ${sourceLabel}\nবিবরণ: ${cleanDesc}\nমোট খরচ: ${formatTaka(cleanAmt)}`
+      [
+        `${isGas ? '🔥 *গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 *বাজার এন্ট্রি'} (${settings.messName})*`,
+        ...wrapCodeBlock(
+          formatAlignedKeyValueBlock(
+            [
+              ['বাজারকারী', memberLabel],
+              ['তারিখ', formatBengaliDate(bazaarDate)],
+              ['খাত', isGas ? 'গ্যাস সিলিন্ডার' : 'দৈনিক বাজার'],
+              ['মাধ্যম', sourceLabel],
+              ['বিবরণ', cleanDesc],
+            ],
+            {
+              style: 'colon',
+              minLabelWidth: 9,
+              footer: ['মোট খরচ', formatTaka(cleanAmt)],
+            }
+          )
+        ),
+      ].join('\n')
     );
     setBazaarDesc('');
     setBazaarAmount('');
@@ -815,10 +996,21 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     setLeaveSavedNotice(
       `${memberLabel} — ${rangeText} (${toBnDigits(days)} দিন) মিল অফ সেভ হয়েছে।`
     );
+    const leavePairs: Array<[string, string]> = [
+      ['সদস্য', memberLabel],
+      ['সময়কাল', rangeText],
+      ['মোট দিন', `${toBnDigits(days)} দিন`],
+    ];
+    if (cleanReason) {
+      leavePairs.push(['কারণ', cleanReason]);
+    }
     setLastLeaveWaText(
-      `🏖️ *মিল অফ / ছুটি (${settings.messName})*\nসদস্য: ${memberLabel}\nসময়কাল: ${rangeText} (${toBnDigits(
-        days
-      )} দিন)${cleanReason ? `\nকারণ: ${cleanReason}` : ''}`
+      [
+        `🏖️ *মিল অফ / ছুটি (${settings.messName})*`,
+        ...wrapCodeBlock(
+          formatAlignedKeyValueBlock(leavePairs, { style: 'colon', minLabelWidth: 7 })
+        ),
+      ].join('\n')
     );
     setLeaveReason('');
   };
@@ -1128,105 +1320,71 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   )}
                 </div>
 
-                {/* Current Saved Meals Summary for Selected Border */}
-                <div className="space-y-2">
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-slate-700">
-                        আপনার সংরক্ষিত মিল:
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setPortalMode('leave')}
-                        className="text-[11px] font-semibold text-amber-800 hover:text-amber-950 hover:underline inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <CalendarOff className="w-3 h-3" />
-                        ৩/৪ দিন মিল অফ রাখুন →
-                      </button>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="bg-amber-50 border border-amber-200/80 rounded-lg py-1.5 px-1">
-                        <div className="text-[11px] font-semibold text-amber-900">সকাল</div>
-                        <div className="text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5">
-                          {formatMealNum(existingEntry?.morning)}
-                        </div>
-                      </div>
-                      <div className="bg-emerald-50 border border-emerald-200/80 rounded-lg py-1.5 px-1">
-                        <div className="text-[11px] font-semibold text-emerald-900">দুপুর</div>
-                        <div className="text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5">
-                          {formatMealNum(existingEntry?.noon)}
-                        </div>
-                      </div>
-                      <div className="bg-indigo-50 border border-indigo-200/80 rounded-lg py-1.5 px-1">
-                        <div className="text-[11px] font-semibold text-indigo-900">রাত</div>
-                        <div className="text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5">
-                          {formatMealNum(existingEntry?.night)}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  {selectedMemberLeave && (
-                    <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2">
-                      <span>
-                        🏖️ আপনি {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} —{' '}
-                        {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত মিল
-                        অফ রেখেছেন
-                        {selectedMemberLeave.reason ? ` (${selectedMemberLeave.reason})` : ''}।
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setPortalMode('leave')}
-                        className="text-[11px] font-semibold text-amber-900 underline whitespace-nowrap cursor-pointer"
-                      >
-                        পরিচালনা করুন
-                      </button>
-                    </div>
-                  )}
-                  {yesterdayMemberMeal && (
-                    <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-slate-700">
-                        গতকাল:{' '}
-                        <span className="font-bn-num font-bold text-slate-900 text-xs sm:text-sm">
-                          স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
-                          {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
-                          {formatMealNum(yesterdayMemberMeal.night)}
+                {(selectedMemberLeave || yesterdayMemberMeal || hasExistingMealEntry) && (
+                  <div className="space-y-2">
+                    {selectedMemberLeave && (
+                      <div className="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          🏖️ আপনি {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} —{' '}
+                          {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত মিল
+                          অফ রেখেছেন
+                          {selectedMemberLeave.reason ? ` (${selectedMemberLeave.reason})` : ''}।
                         </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setMorningInput(
-                            yesterdayMemberMeal.morning && yesterdayMemberMeal.morning > 0
-                              ? toBnDigits(String(yesterdayMemberMeal.morning))
-                              : ''
-                          );
-                          setNoonInput(
-                            yesterdayMemberMeal.noon && yesterdayMemberMeal.noon > 0
-                              ? toBnDigits(String(yesterdayMemberMeal.noon))
-                              : ''
-                          );
-                          setNightInput(
-                            yesterdayMemberMeal.night && yesterdayMemberMeal.night > 0
-                              ? toBnDigits(String(yesterdayMemberMeal.night))
-                              : ''
-                          );
-                          notify('গতকালের মিল বসানো হয়েছে।', 'info');
-                        }}
-                        className="text-xs font-semibold text-teal-800 hover:text-teal-950 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
-                      >
-                        <CopyPlus className="w-3.5 h-3.5" />
-                        গতকালের মিল বসান
-                      </button>
-                    </div>
-                  )}
-                  {hasExistingMealEntry && (
-                    <div className="px-3 py-2 rounded-xl bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
-                      ✓ আপনার পূর্বের এন্ট্রি লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
-                    </div>
-                  )}
-                </div>
+                        <button
+                          type="button"
+                          onClick={() => setPortalMode('leave')}
+                          className="text-[11px] font-semibold text-amber-900 underline whitespace-nowrap cursor-pointer"
+                        >
+                          পরিচালনা করুন
+                        </button>
+                      </div>
+                    )}
+                    {yesterdayMemberMeal && (
+                      <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-slate-700">
+                          গতকাল:{' '}
+                          <span className="font-bn-num font-bold text-slate-900 text-xs sm:text-sm">
+                            স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
+                            {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
+                            {formatMealNum(yesterdayMemberMeal.night)}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMorningInput(
+                              yesterdayMemberMeal.morning && yesterdayMemberMeal.morning > 0
+                                ? toBnDigits(String(yesterdayMemberMeal.morning))
+                                : ''
+                            );
+                            setNoonInput(
+                              yesterdayMemberMeal.noon && yesterdayMemberMeal.noon > 0
+                                ? toBnDigits(String(yesterdayMemberMeal.noon))
+                                : ''
+                            );
+                            setNightInput(
+                              yesterdayMemberMeal.night && yesterdayMemberMeal.night > 0
+                                ? toBnDigits(String(yesterdayMemberMeal.night))
+                                : ''
+                            );
+                            notify('গতকালের মিল বসানো হয়েছে।', 'info');
+                          }}
+                          className="text-xs font-semibold text-teal-800 hover:text-teal-950 bg-teal-50 border border-teal-200 px-2.5 py-1 rounded-lg inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <CopyPlus className="w-3.5 h-3.5" />
+                          গতকালের মিল বসান
+                        </button>
+                      </div>
+                    )}
+                    {hasExistingMealEntry && (
+                      <div className="px-3 py-2 rounded-xl bg-teal-50 border border-teal-200 text-xs font-medium text-teal-900">
+                        ✓ আপনার পূর্বের এন্ট্রি লোড হয়েছে — প্রয়োজনমতো পরিবর্তন করে আপডেট করুন।
+                      </div>
+                    )}
+                  </div>
+                )}
 
-                {/* 3 Meal Slots with Clean, Crisp Numbers */}
+                {/* 3 Meal Slots with Enlarged Input Box & Tactile Quick-Tap Buttons on One Line */}
                 <div className="space-y-3">
                   {(
                     [
@@ -1236,6 +1394,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         value: morningInput,
                         setter: setMorningInput,
                         saved: existingEntry?.morning,
+                        quickValues: MORNING_QUICK_VALUES,
                       },
                       {
                         key: 'noon',
@@ -1243,6 +1402,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         value: noonInput,
                         setter: setNoonInput,
                         saved: existingEntry?.noon,
+                        quickValues: MAIN_MEAL_QUICK_VALUES,
                       },
                       {
                         key: 'night',
@@ -1250,64 +1410,78 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         value: nightInput,
                         setter: setNightInput,
                         saved: existingEntry?.night,
+                        quickValues: MAIN_MEAL_QUICK_VALUES,
                       },
                     ] as const
-                  ).map((field) => (
-                    <div
-                      key={field.key}
-                      className="p-3 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor={`portal-${field.key}`}
-                          className="text-sm font-semibold text-slate-900"
-                        >
-                          {field.label}
-                        </label>
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-[11px] font-medium text-teal-900">
-                          আগের মান:{' '}
-                          <strong className="text-sm font-bold font-bn-num text-slate-900">
-                            {formatMealNum(field.saved)}
-                          </strong>
-                        </span>
-                      </div>
+                  ).map((field) => {
+                    const isFiveButtons = field.quickValues.length === 5;
+                    return (
+                      <div
+                        key={field.key}
+                        className="p-3 sm:p-3.5 rounded-xl bg-slate-50/80 border border-slate-200 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label
+                            htmlFor={`portal-${field.key}`}
+                            className="text-sm font-semibold text-slate-900"
+                          >
+                            {field.label}
+                          </label>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 border border-teal-200 text-[11px] font-medium text-teal-900">
+                            আগের মান:{' '}
+                            <strong className="text-sm font-bold font-bn-num text-slate-900">
+                              {formatMealNum(field.saved)}
+                            </strong>
+                          </span>
+                        </div>
 
-                      <input
-                        id={`portal-${field.key}`}
-                        type="text"
-                        inputMode="decimal"
-                        placeholder="০, ০.৫, ১, ২"
-                        value={field.value}
-                        onChange={(e) =>
-                          field.setter(sanitizeBnNumberInput(e.target.value, true))
-                        }
-                        className="w-full min-h-[42px] px-3 rounded-lg border border-slate-300 bg-white text-xl font-bold font-bn-num text-slate-900 text-center placeholder:font-bn-num placeholder:font-medium placeholder:text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
-                      />
+                        <div className="flex items-center gap-1.5 sm:gap-2">
+                          <input
+                            id={`portal-${field.key}`}
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="মিল"
+                            value={field.value}
+                            onChange={(e) =>
+                              field.setter(sanitizeBnNumberInput(e.target.value, true))
+                            }
+                            className="w-[82px] sm:w-28 shrink-0 min-h-[44px] px-2.5 rounded-xl border-2 border-slate-300 bg-white text-lg sm:text-xl font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-sans placeholder:font-normal placeholder:text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                          />
 
-                      <div className="grid grid-cols-4 gap-2">
-                        {QUICK_VALUES.map((qv) => {
-                          const selected =
-                            field.value !== '' && parseBnOrEnNumber(field.value) === qv;
-                          return (
-                            <button
-                              key={qv}
-                              type="button"
-                              onClick={() =>
-                                field.setter(selected ? '' : toBnDigits(String(qv)))
-                              }
-                              className={`min-h-[38px] rounded-lg text-base font-bold font-bn-num border transition active:scale-95 cursor-pointer ${
-                                selected
-                                  ? 'bg-teal-700 text-white border-teal-700 shadow-xs'
-                                  : 'bg-white text-slate-900 border-slate-300 hover:border-teal-500 hover:bg-teal-50/50'
-                              }`}
-                            >
-                              {toBnDigits(String(qv))}
-                            </button>
-                          );
-                        })}
+                          <div
+                            className={`flex-1 min-w-0 grid ${
+                              isFiveButtons ? 'grid-cols-5 gap-1 sm:gap-1.5' : 'grid-cols-4 gap-1.5 sm:gap-2'
+                            }`}
+                          >
+                            {field.quickValues.map((qv) => {
+                              const selected =
+                                field.value !== '' && parseBnOrEnNumber(field.value) === qv;
+                              return (
+                                <button
+                                  key={qv}
+                                  type="button"
+                                  onClick={() =>
+                                    field.setter(selected ? '' : toBnDigits(String(qv)))
+                                  }
+                                  className={`min-h-[44px] px-0.5 sm:px-2 rounded-xl font-bold font-bn-num border border-b-[3px] shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
+                                    isFiveButtons
+                                      ? 'text-[12px] sm:text-sm'
+                                      : 'text-sm sm:text-base'
+                                  } ${
+                                    selected
+                                      ? 'bg-teal-700 text-white border-teal-800 border-b-teal-950 shadow-sm'
+                                      : 'bg-gradient-to-b from-white to-slate-50 text-slate-800 border-slate-300 border-b-slate-400 hover:from-teal-50 hover:to-teal-50/70 hover:text-teal-900 hover:border-teal-400 hover:border-b-teal-600'
+                                  }`}
+                                >
+                                  {toBnDigits(String(qv))}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* Optional Daily Deposit */}
@@ -1340,7 +1514,9 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   />
                   <span className="text-xs text-slate-800 leading-relaxed">
                     <strong className="text-rose-800">🔄 আপডেট রিপোর্ট হিসেবে যুক্ত করুন</strong>{' '}
-                    (আগের মিল পরিবর্তন করলে বা নতুন আপডেট হিসেবে জানাতে চাইলে টিক দিন)
+                    {hasExistingMealEntry
+                      ? '(এই তারিখে পূর্বের মিল থাকায় অটো সিলেক্ট রয়েছে)'
+                      : '(আগের মিল পরিবর্তন করলে বা নতুন আপডেট হিসেবে জানাতে চাইলে টিক দিন)'}
                   </span>
                 </label>
 
@@ -1401,44 +1577,216 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               )}
             </section>
 
-            {/* LIVE ALL-BORDERS DAILY / UPDATE REPORT + PNG DOWNLOAD & WHATSAPP SHARE */}
-            <section className="space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            {/* SELECTED BORDER'S ALL-DAYS MEAL HISTORY (3 TEN-DAY TABS) */}
+            <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                 <div>
-                  <h3 className="text-base font-bold text-slate-900">
-                    সকল বর্ডারের দৈনিক ও আপডেট মিল রিপোর্ট
+                  <h3 className="text-sm sm:text-base font-bold text-slate-900">
+                    {selectedMember?.name || 'সদস্য'}-এর সকল দিনের মিলের তালিকা
                   </h3>
-                  <p className="text-xs text-slate-600">
-                    {formatBengaliDate(date)} · এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
-                    {toBnDigits(dailySummary.activeMemberCount)} জন
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {formatBengaliMonth(memberMealHistory.monthKey)} · মিল চলেছে:{' '}
+                    <strong className="font-bn-num text-slate-700">
+                      {toBnDigits(memberMealHistory.eatenDays)}
+                    </strong>{' '}
+                    দিন · মোট মিল:{' '}
+                    <strong className="font-bn-num text-teal-800">
+                      {formatMealCount(memberMealHistory.grandTotal)}
+                    </strong>
                   </p>
                 </div>
-
-                {/* Report Card Type Toggle: Daily vs Update Report */}
-                <div className="inline-flex items-center rounded-xl bg-white border border-slate-300 p-1 gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setReportModeOverride('daily')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
-                      !isUpdateMode
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    🍽️ দৈনিক রিপোর্ট
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setReportModeOverride('update')}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition ${
-                      isUpdateMode
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    🔄 আপডেট রিপোর্ট{hasUpdates ? ` (${toBnDigits(dayLogs.length)})` : ''}
-                  </button>
+                <div className="flex items-center gap-1.5 text-[11px] font-bn-num font-semibold">
+                  <span className="px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-900">
+                    স: {formatMealCount(memberMealHistory.totalMorning)}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-900">
+                    দু: {formatMealCount(memberMealHistory.totalNoon)}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-900">
+                    রা: {formatMealCount(memberMealHistory.totalNight)}
+                  </span>
                 </div>
+              </div>
+
+              {/* 3 Ten-Day Range Tabs: ১–১০ | ১১–২০ | ২১–৩১ */}
+              <div className="bg-slate-100 border border-slate-200 rounded-xl p-1 grid grid-cols-3 gap-1">
+                {memberMealHistory.chunks.map((chunk) => {
+                  const isActive = chunk.index === historyChunkTab;
+                  return (
+                    <button
+                      key={chunk.index}
+                      type="button"
+                      onClick={() => setHistoryChunkTab(chunk.index)}
+                      className={`min-h-[36px] px-2 py-1.5 rounded-lg text-xs font-semibold font-bn-num transition flex flex-col sm:flex-row items-center justify-center sm:gap-1 cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-700 text-white shadow-xs'
+                          : 'text-slate-700 hover:bg-white/80 hover:text-slate-900'
+                      }`}
+                    >
+                      <span className="whitespace-nowrap">{chunk.label}</span>
+                      {chunk.total > 0 && (
+                        <span
+                          className={`text-[10.5px] font-bold ${
+                            isActive ? 'text-teal-100' : 'text-teal-700'
+                          }`}
+                        >
+                          ({formatMealCount(chunk.total)})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs sm:text-sm border-collapse">
+                    <thead className="bg-slate-100 text-slate-700 border-b border-slate-200">
+                      <tr>
+                        <th className="text-left py-2 px-3 font-semibold text-xs">তারিখ</th>
+                        <th className="text-center py-2 px-2 font-semibold text-xs">সকাল</th>
+                        <th className="text-center py-2 px-2 font-semibold text-xs">দুপুর</th>
+                        <th className="text-center py-2 px-2 font-semibold text-xs">রাত</th>
+                        <th className="text-center py-2 px-2.5 font-semibold text-xs">মোট</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {activeHistoryChunk.rows.map((hRow) => {
+                        const isSelectedDay = hRow.dateKey === date;
+                        const canJump = isDateAllowed(hRow.dateKey);
+                        const fullBn = formatBengaliDate(hRow.dateKey);
+                        const dateShort = fullBn.split(',')[0];
+                        const dayPart = fullBn.split(',')[1]?.trim();
+                        return (
+                          <tr
+                            key={hRow.dateKey}
+                            onClick={() => {
+                              if (canJump) setDate(hRow.dateKey);
+                            }}
+                            className={`${
+                              isSelectedDay
+                                ? 'bg-teal-50/90'
+                                : 'bg-white hover:bg-slate-50/80'
+                            } ${canJump ? 'cursor-pointer' : ''} transition`}
+                          >
+                            <td className="py-1.5 px-3 text-xs font-medium text-slate-800 whitespace-nowrap">
+                              <span
+                                className={`font-bn-num ${
+                                  isSelectedDay
+                                    ? 'font-bold text-teal-800'
+                                    : hRow.total > 0
+                                    ? 'font-semibold text-slate-900'
+                                    : 'font-medium text-slate-600'
+                                }`}
+                              >
+                                {dateShort}
+                              </span>
+                              {dayPart && (
+                                <span className="text-[10.5px] text-slate-400 ml-1 hidden sm:inline">
+                                  ({dayPart})
+                                </span>
+                              )}
+                              {isSelectedDay && (
+                                <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-teal-100 text-teal-900">
+                                  নির্বাচিত
+                                </span>
+                              )}
+                              {hRow.onLeave && hRow.total === 0 && (
+                                <span className="ml-1.5 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">
+                                  ছুটি
+                                </span>
+                              )}
+                            </td>
+                            <td
+                              className={`text-center py-1.5 px-2 font-bn-num ${
+                                hRow.morning !== null
+                                  ? 'font-bold text-slate-900'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {formatMealNum(hRow.morning)}
+                            </td>
+                            <td
+                              className={`text-center py-1.5 px-2 font-bn-num ${
+                                hRow.noon !== null
+                                  ? 'font-bold text-slate-900'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {formatMealNum(hRow.noon)}
+                            </td>
+                            <td
+                              className={`text-center py-1.5 px-2 font-bn-num ${
+                                hRow.night !== null
+                                  ? 'font-bold text-slate-900'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {formatMealNum(hRow.night)}
+                            </td>
+                            <td
+                              className={`text-center py-1.5 px-2.5 font-bn-num font-bold ${
+                                hRow.total > 0 ? 'text-teal-800' : 'text-slate-400'
+                              }`}
+                            >
+                              {hRow.total > 0 ? formatMealCount(hRow.total) : '-'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                    <tfoot className="text-xs sm:text-sm font-bold">
+                      <tr className="bg-slate-50 border-t border-slate-200 text-slate-800">
+                        <td className="py-1.5 px-3 text-xs font-semibold">
+                          {activeHistoryChunk.shortLabel} তারিখের মোট
+                        </td>
+                        <td className="text-center py-1.5 px-2 font-bn-num">
+                          {formatMealCount(activeHistoryChunk.morning)}
+                        </td>
+                        <td className="text-center py-1.5 px-2 font-bn-num">
+                          {formatMealCount(activeHistoryChunk.noon)}
+                        </td>
+                        <td className="text-center py-1.5 px-2 font-bn-num">
+                          {formatMealCount(activeHistoryChunk.night)}
+                        </td>
+                        <td className="text-center py-1.5 px-2.5 font-bn-num text-teal-800">
+                          {formatMealCount(activeHistoryChunk.total)}
+                        </td>
+                      </tr>
+                      <tr className="bg-teal-50/70 border-t border-slate-300 text-slate-900">
+                        <td className="py-2 px-3 text-xs">
+                          মাসের সর্বমোট ({toBnDigits(memberMealHistory.eatenDays)} দিন)
+                        </td>
+                        <td className="text-center py-2 px-2 font-bn-num">
+                          {formatMealCount(memberMealHistory.totalMorning)}
+                        </td>
+                        <td className="text-center py-2 px-2 font-bn-num">
+                          {formatMealCount(memberMealHistory.totalNoon)}
+                        </td>
+                        <td className="text-center py-2 px-2 font-bn-num">
+                          {formatMealCount(memberMealHistory.totalNight)}
+                        </td>
+                        <td className="text-center py-2 px-2.5 font-bn-num text-teal-900">
+                          {formatMealCount(memberMealHistory.grandTotal)}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+            </section>
+
+            {/* LIVE ALL-BORDERS DAILY / UPDATE REPORT + PNG DOWNLOAD & WHATSAPP SHARE */}
+            <section className="space-y-3.5">
+              <div className="px-1">
+                <h3 className="text-base font-bold text-slate-900">
+                  সকল বর্ডারের দৈনিক ও আপডেট মিল রিপোর্ট
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {formatBengaliDate(date)} · এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
+                  {toBnDigits(dailySummary.activeMemberCount)} জন
+                  {hasUpdates ? ` · আপডেট: ${toBnDigits(dayLogs.length)}টি` : ''}
+                </p>
               </div>
 
               {/* Shareable Report Card (Explicit inline hex/rgb styles for html2canvas safety) */}

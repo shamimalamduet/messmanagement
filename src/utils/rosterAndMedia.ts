@@ -1,5 +1,12 @@
 import { BazaarRosterConfig, MealLeave, Member, PaymentInfo } from '../types';
 import { formatBengaliMonth, formatTaka, toBnDigits } from './dateAndFormat';
+import {
+  formatAlignedKeyValueBlock,
+  formatAlignedTextTable,
+  normalizeCellText,
+  stripMemberSerial,
+  wrapCodeBlock,
+} from './textTable';
 
 /** Checks if a member has an active leave covering `dateStr` (YYYY-MM-DD) */
 export function getActiveLeaveForMember(
@@ -173,7 +180,7 @@ export function getBazaarDutyMember(
   };
 }
 
-/** Builds a clean Bengali WhatsApp text schedule for a month's bazaar duty roster */
+/** Builds a fixed-width column-aligned Bengali WhatsApp schedule for a month's bazaar duty roster */
 export function buildMonthlyRosterWhatsAppText(params: {
   messName: string;
   monthKey: string;
@@ -186,39 +193,51 @@ export function buildMonthlyRosterWhatsAppText(params: {
   const m = Number(mStr);
   const daysInMonth = new Date(y, m, 0).getDate();
   const bnDays = ['রবি', 'সোম', 'মঙ্গল', 'বুধ', 'বৃহঃ', 'শুক্র', 'শনি'];
-  const shortName = (n: string) => n.replace(/^[০-৯0-9]+\.\s*/, '').trim() || n;
 
   const lines: string[] = [
     `📅 *${params.messName} — বাজার ডিউটি রোস্টার*`,
     `মাস: *${formatBengaliMonth(params.monthKey)}*`,
-    `━━━━━━━━━━━━━━━━━━`,
   ];
 
-  let count = 0;
+  const rows: string[][] = [];
+  let hasAlternateActing = false;
   for (let d = 1; d <= daysInMonth; d++) {
     const dateStr = `${yStr}-${mStr}-${String(d).padStart(2, '0')}`;
     const duty = getBazaarDutyMember(dateStr, params.members, params.roster, params.mealLeaves);
     if (!duty.isScheduled || !duty.primaryMember) continue;
-    count++;
     const dayName = bnDays[new Date(y, m - 1, d).getDay()];
-    const pName = shortName(duty.primaryMember.name);
-    const aName = duty.alternateMember ? shortName(duty.alternateMember.name) : '—';
+    const dateCol = `${toBnDigits(String(d).padStart(2, '0'))} (${dayName})`;
+    const pName = stripMemberSerial(duty.primaryMember.name);
+    const aName = duty.alternateMember ? stripMemberSerial(duty.alternateMember.name) : '-';
     if (duty.isAlternateActing && duty.alternateMember) {
-      lines.push(
-        `• ${toBnDigits(d)} (${dayName}): *${aName}* _(অলটারনেট — ${pName} মেসে নেই)_`
-      );
+      hasAlternateActing = true;
+      rows.push([dateCol, `${aName}*`, `${pName} (ছুটি)`]);
     } else {
-      lines.push(`• ${toBnDigits(d)} (${dayName}): *${pName}* (বিকল্প: ${aName})`);
+      rows.push([dateCol, pName, aName]);
     }
   }
 
-  if (count === 0) {
+  if (rows.length === 0) {
     lines.push('এই মাসে কোনো বাজার তারিখ নির্ধারিত নেই।');
+  } else {
+    const tableLines = formatAlignedTextTable({
+      headers: ['তারিখ', 'দায়িত্বে', 'বিকল্প'],
+      rows,
+      footerRow: ['মোট দিন', `${toBnDigits(rows.length)} দিন`, ''],
+      columns: [
+        { align: 'left', minWidth: 9 },
+        { align: 'left', minWidth: 11, maxWidth: 16, equalGroup: 'person' },
+        { align: 'left', minWidth: 11, maxWidth: 16, equalGroup: 'person' },
+      ],
+      colGap: 2,
+    });
+    lines.push(...wrapCodeBlock(tableLines));
   }
 
+  if (hasAlternateActing) {
+    lines.push('_(*) মূল বাজারকারী মেসে না থাকায় বিকল্প সদস্য দায়িত্বে আছেন।_');
+  }
   lines.push(
-    `━━━━━━━━━━━━━━━━━━`,
-    `মোট বাজারের দিন: *${toBnDigits(count)} দিন*`,
     `_বিঃদ্রঃ মূল বাজারকারী মেসে না থাকলে স্বয়ংক্রিয়ভাবে বিকল্প (অলটারনেট) সদস্যের দায়িত্ব হবে।_`
   );
   return lines.join('\n');
@@ -313,27 +332,43 @@ export function buildMemberDueReminderText(params: {
   openingBalance?: number;
   paymentInfo?: PaymentInfo;
 }): string {
+  const rows: Array<[string, string]> = [
+    ['মোট খরচ (মিল + বিল)', formatTaka(Math.round(params.totalPayable))],
+    ['চলতি জমা/বাজার', formatTaka(Math.round(params.totalCredit))],
+  ];
+  if (params.openingBalance && Math.abs(params.openingBalance) >= 1) {
+    rows.push([
+      'পূর্বের মাসের জের',
+      `${params.openingBalance > 0 ? '+' : '-'}${formatTaka(
+        Math.round(Math.abs(params.openingBalance))
+      )}`,
+    ]);
+  }
+
   const lines: string[] = [
     `আসসালামু আলাইকুম ${params.memberName},`,
     `*${params.messName}* — *${formatBengaliMonth(params.monthKey)}* মাসের মেস হিসাব:`,
-    ``,
-    `• মোট খরচ (মিল + বিল): ${formatTaka(Math.round(params.totalPayable))}`,
-    `• চলতি মাসের জমা/বাজার: ${formatTaka(Math.round(params.totalCredit))}`,
+    ...wrapCodeBlock(
+      formatAlignedTextTable({
+        headers: ['বিবরণ', 'টাকা'],
+        rows,
+        footerRow: ['বর্তমান বকেয়া (দিবে)', formatTaka(Math.round(Math.abs(params.dueAmount)))],
+        columns: [
+          { align: 'left', minWidth: 18 },
+          { align: 'right', minWidth: 8 },
+        ],
+        colGap: 2,
+      })
+    ),
   ];
-  if (params.openingBalance && Math.abs(params.openingBalance) >= 1) {
-    lines.push(
-      `• পূর্বের মাসের জের: ${params.openingBalance > 0 ? '+' : '-'}${formatTaka(
-        Math.round(Math.abs(params.openingBalance))
-      )}`
-    );
-  }
-  lines.push(
-    `• *বর্তমান বকেয়া (দিবে): ${formatTaka(Math.round(Math.abs(params.dueAmount)))}*`
-  );
 
-  const payLines = formatPaymentInfoLines(params.paymentInfo);
-  if (payLines.length > 0) {
-    lines.push('', '*টাকা পাঠানোর মাধ্যম:*', ...payLines);
+  const payPairs = collectPaymentInfoPairs(params.paymentInfo);
+  if (payPairs.length > 0) {
+    lines.push(
+      '',
+      '💳 *টাকা পাঠানোর মাধ্যম:*',
+      ...wrapCodeBlock(formatAlignedKeyValueBlock(payPairs, { style: 'colon', minLabelWidth: 6 }))
+    );
   }
 
   lines.push('', 'অনুগ্রহ করে সুবিধামতো সময়ে বকেয়া পরিশোধ করে জানাবেন। ধন্যবাদ! 🙏');
@@ -348,33 +383,49 @@ export function buildBulkDueReminderText(params: {
   paymentInfo?: PaymentInfo;
 }): string {
   const totalDue = params.dueMembers.reduce((s, m) => s + Math.abs(m.dueAmount), 0);
+  const rows = params.dueMembers.map((m, i) => [
+    `${toBnDigits(i + 1)}.`,
+    normalizeCellText(stripMemberSerial(m.name)),
+    formatTaka(Math.round(Math.abs(m.dueAmount))),
+  ]);
+
   const lines: string[] = [
     `📢 *${params.messName} — বকেয়া পরিশোধ রিমাইন্ডার*`,
     `📅 মাস: *${formatBengaliMonth(params.monthKey)}*`,
-    `━━━━━━━━━━━━━━━━━━`,
-    ...params.dueMembers.map(
-      (m, i) =>
-        `${toBnDigits(i + 1)}. ${m.name} — *${formatTaka(Math.round(Math.abs(m.dueAmount)))}*`
+    ...wrapCodeBlock(
+      formatAlignedTextTable({
+        headers: ['ক্রম', 'মেম্বারের নাম', 'বকেয়া'],
+        rows,
+        footerRow: ['', 'মোট বকেয়া', formatTaka(Math.round(totalDue))],
+        columns: [
+          { align: 'right', minWidth: 3 },
+          { align: 'left', minWidth: 15, maxWidth: 22 },
+          { align: 'right', minWidth: 8 },
+        ],
+        colGap: 2,
+      })
     ),
-    `━━━━━━━━━━━━━━━━━━`,
-    `💰 মোট বকেয়া: *${formatTaka(Math.round(totalDue))}*`,
   ];
 
-  const payLines = formatPaymentInfoLines(params.paymentInfo);
-  if (payLines.length > 0) {
-    lines.push('', '💳 *টাকা পাঠানোর নম্বর:*', ...payLines);
+  const payPairs = collectPaymentInfoPairs(params.paymentInfo);
+  if (payPairs.length > 0) {
+    lines.push(
+      '',
+      '💳 *টাকা পাঠানোর নম্বর:*',
+      ...wrapCodeBlock(formatAlignedKeyValueBlock(payPairs, { style: 'colon', minLabelWidth: 6 }))
+    );
   }
 
   lines.push('', 'পরিশোধ করার পর ম্যানেজারকে জানালে “পরিশোধিত” হিসেবে আপডেট করা হবে। ধন্যবাদ!');
   return lines.join('\n');
 }
 
-function formatPaymentInfoLines(paymentInfo?: PaymentInfo): string[] {
+function collectPaymentInfoPairs(paymentInfo?: PaymentInfo): Array<[string, string]> {
   if (!paymentInfo) return [];
-  const out: string[] = [];
-  if (paymentInfo.bkash?.trim()) out.push(`• bKash: ${paymentInfo.bkash.trim()}`);
-  if (paymentInfo.nagad?.trim()) out.push(`• Nagad: ${paymentInfo.nagad.trim()}`);
-  if (paymentInfo.rocket?.trim()) out.push(`• Rocket: ${paymentInfo.rocket.trim()}`);
-  if (paymentInfo.note?.trim()) out.push(`• নোট: ${paymentInfo.note.trim()}`);
+  const out: Array<[string, string]> = [];
+  if (paymentInfo.bkash?.trim()) out.push(['bKash', paymentInfo.bkash.trim()]);
+  if (paymentInfo.nagad?.trim()) out.push(['Nagad', paymentInfo.nagad.trim()]);
+  if (paymentInfo.rocket?.trim()) out.push(['Rocket', paymentInfo.rocket.trim()]);
+  if (paymentInfo.note?.trim()) out.push(['নোট', paymentInfo.note.trim()]);
   return out;
 }

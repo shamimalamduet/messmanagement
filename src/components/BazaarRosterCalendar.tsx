@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -339,6 +339,20 @@ export const BazaarRosterCalendar: React.FC<BazaarRosterCalendarProps> = ({
     });
   };
 
+  const [fontsReadyTick, setFontsReadyTick] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (active) setFontsReadyTick((t) => t + 1);
+      });
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const waText = useMemo(
     () =>
       buildMonthlyRosterWhatsAppText({
@@ -348,7 +362,7 @@ export const BazaarRosterCalendar: React.FC<BazaarRosterCalendarProps> = ({
         roster: { ...roster, enabled: true },
         mealLeaves,
       }),
-    [settings.messName, viewMonthKey, members, roster, mealLeaves]
+    [settings.messName, viewMonthKey, members, roster, mealLeaves, fontsReadyTick]
   );
 
   const handleCopySchedule = async () => {

@@ -28,6 +28,18 @@
     letter-spacing: 0.02em;
   }
 
+  .font-report-mono {
+    font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+      'Liberation Mono', 'Courier New', 'Noto Sans Bengali', 'Hind Siliguri', monospace;
+    font-variant-numeric: tabular-nums;
+    font-variant-ligatures: none;
+  }
+
+  .font-report-email {
+    font-family: Arial, Helvetica, Roboto, 'Noto Sans Bengali', 'Hind Siliguri', sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }

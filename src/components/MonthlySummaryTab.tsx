@@ -47,6 +47,7 @@ import {
 import {
   buildMemberLedgerWhatsAppText,
   buildWhatsAppShareUrl,
+  CapturedReportPng,
   captureMemberLedgerPng,
   exportMonthlyCsv,
   exportMonthlyExcel,
@@ -58,6 +59,12 @@ import {
   buildMemberDueReminderText,
   normalizeBdWhatsAppNumber,
 } from '../utils/rosterAndMedia';
+import {
+  formatAlignedKeyValueBlock,
+  formatAlignedTextTable,
+  normalizeCellText,
+  wrapCodeBlock,
+} from '../utils/textTable';
 
 interface MonthlySummaryTabProps {
   activeMonth: MonthData;
@@ -174,6 +181,23 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>('ACTIVE');
   const [viewMode, setViewMode] = useState<ViewMode>('pdf_sheet');
   const [capturingPage, setCapturingPage] = useState<null | 1 | 2>(null);
+  const [sharingPageWa, setSharingPageWa] = useState<null | 1 | 2 | 'both'>(null);
+  const [pageWaFallbacks, setPageWaFallbacks] = useState<
+    Partial<
+      Record<
+        1 | 2 | 'both',
+        {
+          whatsappUrl: string;
+          directManagerWaUrl: string | null;
+          files: CapturedReportPng[];
+          canNativeShare: boolean;
+          title: string;
+          caption: string;
+          copiedToClipboard: boolean;
+        }
+      >
+    >
+  >({});
   const [exportingPdf, setExportingPdf] = useState<boolean>(false);
   const [downloadingLedgerPng, setDownloadingLedgerPng] = useState<boolean>(false);
   const [sharingLedgerWa, setSharingLedgerWa] = useState<boolean>(false);
@@ -287,7 +311,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   };
 
   const isViewingArchive = selectedMonthKey !== 'ACTIVE' && Boolean(archives[selectedMonthKey]);
-  const isExportingCapture = exportingPdf || capturingPage !== null;
+  const isExportingCapture = exportingPdf || capturingPage !== null || sharingPageWa !== null;
   const targetMonthData: MonthData = isViewingArchive
     ? archives[selectedMonthKey]
     : activeMonth;
@@ -615,39 +639,111 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     setEditingOpeningMemberId(null);
   };
 
-  const handleDownloadSheetPng = async (pageNum: 1 | 2) => {
+  const captureSheetPagePng = async (pageNum: 1 | 2): Promise<CapturedReportPng> => {
     const targetEl = pageNum === 1 ? page1Ref.current : page2Ref.current;
-    if (!targetEl) return;
+    if (!targetEl) {
+      throw new Error(`পাতা ${toBnDigits(pageNum)} পাওয়া যায়নি।`);
+    }
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      await document.fonts.ready.catch(() => {});
+    }
+    const captureWidth = Math.max(targetEl.scrollWidth, targetEl.offsetWidth, 960);
+    const canvas = await html2canvas(targetEl, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      width: captureWidth,
+      windowWidth: Math.max(captureWidth + 40, window.innerWidth),
+      scrollX: 0,
+      onclone: (clonedDoc) => {
+        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+          const text = styleEl.textContent || '';
+          if (/oklch|oklab|color-mix|@property/i.test(text)) {
+            styleEl.remove();
+          }
+        });
+        clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
+          const href = linkEl.getAttribute('href') || '';
+          if (!href.includes('fonts.googleapis.com')) {
+            linkEl.remove();
+          }
+        });
+      },
+    });
+    const dataUrl = canvas.toDataURL('image/png', 1.0);
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => {
+          if (b) {
+            resolve(b);
+            return;
+          }
+          try {
+            const byteString = atob(dataUrl.split(',')[1] || '');
+            const ab = new ArrayBuffer(byteString.length);
+            const ia = new Uint8Array(ab);
+            for (let i = 0; i < byteString.length; i += 1) {
+              ia[i] = byteString.charCodeAt(i);
+            }
+            resolve(new Blob([ab], { type: 'image/png' }));
+          } catch (err) {
+            reject(err);
+          }
+        },
+        'image/png',
+        1.0
+      );
+    });
+    return {
+      blob,
+      dataUrl,
+      fileName: `monthly-report-${calc.monthKey}-page${pageNum}.png`,
+    };
+  };
+
+  const invokeNativeShareFiles = async (
+    files: CapturedReportPng[],
+    title: string,
+    caption: string
+  ): Promise<'shared' | 'aborted' | 'unsupported'> => {
+    const pngFiles = files.map((f) => new File([f.blob], f.fileName, { type: 'image/png' }));
+    const nav = navigator as Navigator & {
+      canShare?: (data?: ShareData) => boolean;
+    };
+    if (typeof nav.share !== 'function' || !nav.canShare?.({ files: pngFiles })) {
+      return 'unsupported';
+    }
+    try {
+      await nav.share({ files: pngFiles, title, text: caption });
+      return 'shared';
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return 'aborted';
+      }
+      return 'unsupported';
+    }
+  };
+
+  const canBrowserNativeShareFiles = (files: CapturedReportPng[]): boolean => {
+    try {
+      const pngFiles = files.map((f) => new File([f.blob], f.fileName, { type: 'image/png' }));
+      const nav = navigator as Navigator & {
+        canShare?: (data?: ShareData) => boolean;
+      };
+      return typeof nav.share === 'function' && Boolean(nav.canShare?.({ files: pngFiles }));
+    } catch {
+      return false;
+    }
+  };
+
+  const handleDownloadSheetPng = async (pageNum: 1 | 2) => {
+    if (!(pageNum === 1 ? page1Ref.current : page2Ref.current)) return;
     setCapturingPage(pageNum);
     try {
       await new Promise((r) => window.setTimeout(r, 90));
-      const canvas = await html2canvas(targetEl, {
-        scale: 2,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        onclone: (clonedDoc) => {
-          clonedDoc.querySelectorAll('style').forEach((styleEl) => {
-            const text = styleEl.textContent || '';
-            if (/oklch|oklab|color-mix|@property/i.test(text)) {
-              styleEl.remove();
-            }
-          });
-          clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
-            const href = linkEl.getAttribute('href') || '';
-            if (!href.includes('fonts.googleapis.com')) {
-              linkEl.remove();
-            }
-          });
-        },
-      });
-      const url = canvas.toDataURL('image/png', 1.0);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `monthly-report-${calc.monthKey}-page${pageNum}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      const captured = await captureSheetPagePng(pageNum);
+      triggerPngDownload(captured.dataUrl, captured.fileName);
       onToast(`🖼️ মাসিক রিপোর্ট পাতা ${toBnDigits(pageNum)} (PNG) ডাউনলোড হয়েছে!`, 'success');
     } catch (err) {
       console.error('Failed to capture monthly page PNG:', err);
@@ -655,6 +751,296 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     } finally {
       setCapturingPage(null);
     }
+  };
+
+  const handleShareSheetPageWhatsApp = async (pageNum: 1 | 2) => {
+    if (!(pageNum === 1 ? page1Ref.current : page2Ref.current)) return;
+    setSharingPageWa(pageNum);
+    setPageWaFallbacks((prev) => {
+      const next = { ...prev };
+      delete next[pageNum];
+      return next;
+    });
+    try {
+      await new Promise((r) => window.setTimeout(r, 90));
+      const captured = await captureSheetPagePng(pageNum);
+      const monthLabel = formatBengaliMonth(calc.monthKey);
+      const title =
+        pageNum === 1
+          ? `পাতা ১: মাসিক দৈনিক মিল শিট (${monthLabel})`
+          : `পাতা ২: বাজার হিসাব, মোট খরচ ও দেনা পাওনার হিসাব (${monthLabel})`;
+      const caption =
+        pageNum === 1
+          ? `📋 পাতা ১: মাসিক দৈনিক মিল শিট — ${monthLabel} (${settings.messName})`
+          : `📊 পাতা ২: বাজার হিসাব, মোট খরচ ও দেনা পাওনা — ${monthLabel} (${settings.messName})`;
+      const whatsappText =
+        pageNum === 1
+          ? [
+              `📋 *পাতা ১: মাসিক দৈনিক মিল শিট (${monthLabel})*`,
+              `🏠 ${settings.messName}`,
+              ...wrapCodeBlock(
+                formatAlignedTextTable({
+                  headers: ['মেম্বারের নাম', 'মোট মিল'],
+                  rows: calc.rows.map((r) => [
+                    normalizeCellText(r.member.name),
+                    formatMealCount(r.totalMeals),
+                  ]),
+                  footerRow: ['সর্বমোট মিল', formatMealCount(calc.grandMeals)],
+                  columns: [
+                    { align: 'left', minWidth: 16, maxWidth: 24 },
+                    { align: 'right', minWidth: 7 },
+                  ],
+                  colGap: 2,
+                })
+              ),
+              `(সংযুক্ত PNG ছবি দেখুন)`,
+            ].join('\n')
+          : [
+              `📊 *পাতা ২: বাজার হিসাব, মোট খরচ ও দেনা পাওনার হিসাব (${monthLabel})*`,
+              `🏠 ${settings.messName}`,
+              ...wrapCodeBlock(
+                formatAlignedKeyValueBlock(
+                  [
+                    ['মোট বাজার', formatTaka(Math.round(calc.totalBazaarCost))],
+                    ['মিল রেট', `৳${toBnDigits(calc.mealRate.toFixed(2))}`],
+                    ['ফিক্সড বিল', formatTaka(Math.round(calc.totalFixedExpenses))],
+                    ['সর্বমোট খরচ', formatTaka(Math.round(calc.grandTotalCost))],
+                    ['সর্বমোট জমা', formatTaka(Math.round(calc.grandTotalCredit))],
+                  ],
+                  { style: 'columns', minLabelWidth: 13 }
+                )
+              ),
+              ...wrapCodeBlock(
+                formatAlignedTextTable({
+                  headers: ['মেম্বারের নাম', 'খরচ', 'জমা', 'জের'],
+                  rows: calc.rows.map((r) => {
+                    const b = Math.round(r.balance);
+                    const bText =
+                      b > 0 ? `+${formatTaka(b)}` : b < 0 ? `-${formatTaka(Math.abs(b))}` : '৳০';
+                    return [
+                      normalizeCellText(r.member.name),
+                      formatTaka(Math.round(r.totalPayable)),
+                      formatTaka(Math.round(r.totalCredit)),
+                      bText,
+                    ];
+                  }),
+                  footerRow: [
+                    'সর্বমোট',
+                    formatTaka(Math.round(calc.grandTotalCost)),
+                    formatTaka(Math.round(calc.grandTotalCredit)),
+                    (() => {
+                      const net = Math.round(calc.grandTotalCredit - calc.grandTotalCost);
+                      return net > 0
+                        ? `+${formatTaka(net)}`
+                        : net < 0
+                        ? `-${formatTaka(Math.abs(net))}`
+                        : '৳০';
+                    })(),
+                  ],
+                  columns: [
+                    { align: 'left', minWidth: 12, maxWidth: 18 },
+                    { align: 'right', minWidth: 6, equalGroup: 'amt' },
+                    { align: 'right', minWidth: 6, equalGroup: 'amt' },
+                    { align: 'right', minWidth: 7 },
+                  ],
+                  colGap: 2,
+                })
+              ),
+              `_(+ পাবে / - দিবে) · সংযুক্ত PNG ছবি দেখুন_`,
+            ].join('\n');
+
+      const outcome = await sharePngDirectlyToWhatsApp({
+        captured,
+        title,
+        shareCaption: caption,
+        whatsappText,
+        managerWhatsApp: settings.managerWhatsApp,
+      });
+
+      if (outcome.status === 'shared_native') {
+        onToast(
+          `📲 পাতা ${toBnDigits(pageNum)} (PNG) WhatsApp-এ শেয়ার সম্পন্ন হয়েছে!`,
+          'success'
+        );
+      } else if (outcome.status === 'fallback_downloaded') {
+        setPageWaFallbacks((prev) => ({
+          ...prev,
+          [pageNum]: {
+            whatsappUrl: outcome.whatsappUrl,
+            directManagerWaUrl: outcome.directManagerWaUrl,
+            files: [captured],
+            canNativeShare: canBrowserNativeShareFiles([captured]),
+            title,
+            caption,
+            copiedToClipboard: outcome.copiedToClipboard,
+          },
+        }));
+        onToast(
+          outcome.copiedToClipboard
+            ? `🖼️ পাতা ${toBnDigits(pageNum)} PNG কপি ও ডাউনলোড হয়েছে! WhatsApp খুলে Paste (Ctrl+V) করুন।`
+            : `🖼️ পাতা ${toBnDigits(pageNum)} PNG ডাউনলোড হয়েছে! WhatsApp খুলে ছবিটি অ্যাটাচ করুন।`,
+          'success'
+        );
+      }
+    } catch (err) {
+      console.error(`Failed to share monthly page ${pageNum} PNG to WhatsApp:`, err);
+      onToast(
+        `পাতা ${toBnDigits(pageNum)} PNG WhatsApp-এ শেয়ার করতে সমস্যা হয়েছে।`,
+        'error'
+      );
+    } finally {
+      setSharingPageWa(null);
+    }
+  };
+
+  const handleShareBothPagesWhatsApp = async () => {
+    if (!page1Ref.current || !page2Ref.current) return;
+    setSharingPageWa('both');
+    setPageWaFallbacks((prev) => {
+      const next = { ...prev };
+      delete next.both;
+      return next;
+    });
+    try {
+      await new Promise((r) => window.setTimeout(r, 90));
+      const p1 = await captureSheetPagePng(1);
+      const p2 = await captureSheetPagePng(2);
+      const monthLabel = formatBengaliMonth(calc.monthKey);
+      const title = `মাসিক রিপোর্ট (পাতা ১ ও ২) — ${monthLabel}`;
+      const caption = `📊 মাসিক রিপোর্ট (পাতা ১ ও ২) — ${monthLabel} (${settings.messName})`;
+      const whatsappText = [
+        `📊 *মাসিক হিসাব রিপোর্ট (${monthLabel})*`,
+        `🏠 ${settings.messName}`,
+        `• পাতা ১: মাসিক দৈনিক মিল শিট`,
+        `• পাতা ২: বাজার হিসাব, মোট খরচ ও দেনা-পাওনা`,
+        ...wrapCodeBlock(
+          formatAlignedKeyValueBlock(
+            [
+              ['মোট সদস্য', `${toBnDigits(calc.rows.length)} জন`],
+              ['মোট মিল', formatMealCount(calc.grandMeals)],
+              ['মিল রেট', `৳${toBnDigits(calc.mealRate.toFixed(2))}`],
+              ['মোট বাজার', formatTaka(Math.round(calc.totalBazaarCost))],
+              ['ফিক্সড বিল', formatTaka(Math.round(calc.totalFixedExpenses))],
+              ['সর্বমোট খরচ', formatTaka(Math.round(calc.grandTotalCost))],
+              ['সর্বমোট জমা', formatTaka(Math.round(calc.grandTotalCredit))],
+            ],
+            { style: 'columns', minLabelWidth: 13 }
+          )
+        ),
+        `(সংযুক্ত ২টি PNG ছবি দেখুন)`,
+      ].join('\n');
+
+      const nativeRes = await invokeNativeShareFiles([p1, p2], title, caption);
+      if (nativeRes === 'shared') {
+        onToast('📲 পাতা ১ ও ২ (PNG) WhatsApp-এ শেয়ার সম্পন্ন হয়েছে!', 'success');
+        return;
+      }
+      if (nativeRes === 'aborted') return;
+
+      triggerPngDownload(p1.dataUrl, p1.fileName);
+      window.setTimeout(() => triggerPngDownload(p2.dataUrl, p2.fileName), 180);
+
+      const whatsappUrl = buildWhatsAppShareUrl(whatsappText);
+      const cleanMgr = (settings.managerWhatsApp || '').trim();
+      const directManagerWaUrl = cleanMgr
+        ? buildWhatsAppShareUrl(whatsappText, cleanMgr)
+        : null;
+
+      setPageWaFallbacks((prev) => ({
+        ...prev,
+        both: {
+          whatsappUrl,
+          directManagerWaUrl,
+          files: [p1, p2],
+          canNativeShare: canBrowserNativeShareFiles([p1, p2]),
+          title,
+          caption,
+          copiedToClipboard: false,
+        },
+      }));
+      onToast(
+        '🖼️ পাতা ১ ও পাতা ২ (২টি PNG) ডাউনলোড হয়েছে! WhatsApp খুলে ছবি দুটি অ্যাটাচ করে পাঠান।',
+        'success'
+      );
+    } catch (err) {
+      console.error('Failed to share both monthly PNG pages to WhatsApp:', err);
+      onToast('২ পাতার PNG WhatsApp-এ শেয়ার করতে সমস্যা হয়েছে।', 'error');
+    } finally {
+      setSharingPageWa(null);
+    }
+  };
+
+  const dismissPageWaFallback = (key: 1 | 2 | 'both') => {
+    setPageWaFallbacks((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  const renderSheetWaFallbackBanner = (key: 1 | 2 | 'both', label: string) => {
+    const fb = pageWaFallbacks[key];
+    if (!fb) return null;
+    return (
+      <div
+        className={`no-print ${
+          key === 'both' ? '' : 'mb-4'
+        } p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2`}
+      >
+        <span className="text-xs text-emerald-900 font-medium leading-relaxed">
+          🖼️ {label}{' '}
+          {fb.copiedToClipboard
+            ? 'কপি ও ডাউনলোড হয়েছে। WhatsApp খুলে Paste (Ctrl+V) বা ছবি অ্যাটাচ করুন:'
+            : 'ডাউনলোড হয়েছে। WhatsApp খুলে ছবি অ্যাটাচ করে পাঠান:'}
+        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {fb.canNativeShare && (
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await invokeNativeShareFiles(fb.files, fb.title, fb.caption);
+                if (res === 'shared') {
+                  onToast('📲 WhatsApp-এ PNG শেয়ার সম্পন্ন হয়েছে!', 'success');
+                  dismissPageWaFallback(key);
+                }
+              }}
+              className="min-h-[34px] px-3 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              📲 সরাসরি শেয়ার (PNG)
+            </button>
+          )}
+          <a
+            href={fb.directManagerWaUrl || fb.whatsappUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="min-h-[34px] px-3 py-1 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+          >
+            <MessageCircle className="w-3.5 h-3.5" />
+            {settings.managerWhatsApp.trim()
+              ? `ম্যানেজার WhatsApp (${settings.managerWhatsApp})`
+              : 'WhatsApp খুলুন'}
+          </a>
+          {fb.directManagerWaUrl && (
+            <a
+              href={fb.whatsappUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[34px] px-3 py-1 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+            >
+              গ্রুপে/অন্যান্যতে পাঠান
+            </a>
+          )}
+          <button
+            type="button"
+            onClick={() => dismissPageWaFallback(key)}
+            aria-label="বন্ধ করুন"
+            className="p-1.5 rounded-lg text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    );
   };
 
   const handleDownloadMemberLedgerPng = async () => {
@@ -839,49 +1225,66 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
       {/* ================================================================= */}
       {viewMode === 'pdf_sheet' && (
         <div className="space-y-6">
-          {/* Official PDF Sheet Export Action Toolbar (Excel, CSV, PDF Download/Print) */}
-          <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div>
-              <div className="text-sm sm:text-base font-bold text-slate-900">
-                অফিসিয়াল শিট এক্সপোর্ট ও প্রিন্ট — {formatBengaliMonth(calc.monthKey)}
+          {/* Official PDF Sheet Export Action Toolbar (Excel, CSV, PDF Download/Print, WhatsApp 2-Page PNG) */}
+          <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div>
+                <div className="text-sm sm:text-base font-bold text-slate-900">
+                  অফিসিয়াল শিট এক্সপোর্ট ও প্রিন্ট — {formatBengaliMonth(calc.monthKey)}
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  মাসিক হিসাবের ২ পাতার শিট Excel, CSV, PDF অথবা WhatsApp-এ সরাসরি PNG আকারে পাঠান
+                </p>
               </div>
-              <p className="text-xs text-slate-600 mt-0.5">
-                মাসিক হিসাবের ২ পাতার শিট Excel, CSV অথবা PDF আকারে ডাউনলোড ও প্রিন্ট করুন
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleExcelExport}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
-              >
-                <FileSpreadsheet className="w-4 h-4" />
-                Excel
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleExcelExport}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  Excel
+                </button>
 
-              <button
-                type="button"
-                onClick={handleCsvExport}
-                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
-              >
-                <Download className="w-4 h-4" />
-                CSV
-              </button>
+                <button
+                  type="button"
+                  onClick={handleCsvExport}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                >
+                  <Download className="w-4 h-4" />
+                  CSV
+                </button>
 
-              <button
-                type="button"
-                onClick={handlePrintPdf}
-                disabled={exportingPdf}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
-              >
-                {exportingPdf ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Printer className="w-4 h-4" />
-                )}
-                {exportingPdf ? 'PDF তৈরি হচ্ছে...' : 'PDF ডাউনলোড / প্রিন্ট'}
-              </button>
+                <button
+                  type="button"
+                  onClick={handlePrintPdf}
+                  disabled={exportingPdf || capturingPage !== null || sharingPageWa !== null}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                >
+                  {exportingPdf ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Printer className="w-4 h-4" />
+                  )}
+                  {exportingPdf ? 'PDF তৈরি হচ্ছে...' : 'PDF ডাউনলোড / প্রিন্ট'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleShareBothPagesWhatsApp()}
+                  disabled={exportingPdf || capturingPage !== null || sharingPageWa !== null}
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                >
+                  {sharingPageWa === 'both' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <MessageCircle className="w-4 h-4" />
+                  )}
+                  {sharingPageWa === 'both' ? 'PNG তৈরি হচ্ছে...' : 'WhatsApp (২ পাতা PNG)'}
+                </button>
+              </div>
             </div>
+            {renderSheetWaFallbackBanner('both', 'পাতা ১ ও পাতা ২ (২টি PNG)')}
           </div>
 
           {/* Executive Financial KPI Row (Top of Official PDF Sheet Tab) */}
@@ -962,9 +1365,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => handleDownloadSheetPng(1)}
-                  disabled={capturingPage !== null}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                  onClick={() => void handleDownloadSheetPng(1)}
+                  disabled={capturingPage !== null || sharingPageWa !== null}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {capturingPage === 1 ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -973,8 +1376,22 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   )}
                   পাতা ১ PNG ডাউনলোড
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareSheetPageWhatsApp(1)}
+                  disabled={capturingPage !== null || sharingPageWa !== null}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                >
+                  {sharingPageWa === 1 ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <MessageCircle className="w-3.5 h-3.5" />
+                  )}
+                  {sharingPageWa === 1 ? 'তৈরি হচ্ছে...' : 'WhatsApp-এ PNG পাঠান'}
+                </button>
               </div>
             </div>
+            {renderSheetWaFallbackBanner(1, 'পাতা ১ (মাসিক দৈনিক মিল শিট) PNG')}
 
             <div className="overflow-x-auto">
               <div
@@ -1228,9 +1645,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleDownloadSheetPng(2)}
-                  disabled={capturingPage !== null}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                  onClick={() => void handleDownloadSheetPng(2)}
+                  disabled={capturingPage !== null || sharingPageWa !== null}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 disabled:opacity-60 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {capturingPage === 2 ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1239,8 +1656,22 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   )}
                   পাতা ২ PNG ডাউনলোড
                 </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShareSheetPageWhatsApp(2)}
+                  disabled={capturingPage !== null || sharingPageWa !== null}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                >
+                  {sharingPageWa === 2 ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <MessageCircle className="w-3.5 h-3.5" />
+                  )}
+                  {sharingPageWa === 2 ? 'তৈরি হচ্ছে...' : 'WhatsApp-এ PNG পাঠান'}
+                </button>
               </div>
             </div>
+            {renderSheetWaFallbackBanner(2, 'পাতা ২ (বাজার, মোট খরচ ও দেনা-পাওনা) PNG')}
 
             <div className="overflow-x-auto">
               <div

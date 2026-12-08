@@ -44,16 +44,19 @@ import {
   formatBengaliMonth,
   formatMealCount,
   formatTaka,
+  formatTime12Bn,
   getDhakaDateString,
   getDhakaMonthKey,
   getNextMonthKey,
   toBnDigits,
 } from '../utils/dateAndFormat';
 import {
+  buildWhatsAppShareUrl,
   copyTextToClipboard,
   exportMonthlyExcel,
   getBorderPortalUrl,
 } from '../utils/exports';
+import { formatAlignedKeyValueBlock, wrapCodeBlock } from '../utils/textTable';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsTabProps {
@@ -222,9 +225,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const borderPortalUrl = useMemo(() => getBorderPortalUrl(), []);
 
   const borderWhatsAppShareUrl = useMemo(() => {
-    const msg = `🍽️ ${settings.messName} — দৈনিক মিল ও বাজার এন্ট্রি লিংক:\n${borderPortalUrl}\n\nসকাল ১০:০০ টার মধ্যে আপনার মিল ও বাজার এন্ট্রি দিন।`;
-    return `https://api.whatsapp.com/send?text=${encodeURIComponent(msg)}`;
-  }, [borderPortalUrl, settings.messName]);
+    const cutoffs = Array.isArray(settings.cutoffTimes) ? settings.cutoffTimes : [];
+    const infoPairs: Array<[string, string]> = [
+      ['মেস', settings.messName],
+      ['সকাল শেষ সময়', formatTime12Bn(cutoffs[0] || settings.morningDeadline || '08:30')],
+      ['দুপুর শেষ সময়', formatTime12Bn(cutoffs[1] || settings.morningDeadline || '10:00')],
+      ['রাত শেষ সময়', formatTime12Bn(cutoffs[2] || '17:00')],
+    ];
+    const msg = [
+      `🍽️ *দৈনিক মিল ও বাজার এন্ট্রি লিংক*`,
+      ...wrapCodeBlock(formatAlignedKeyValueBlock(infoPairs, { style: 'colon', minLabelWidth: 12 })),
+      `🔗 এন্ট্রি লিংক:`,
+      borderPortalUrl,
+    ].join('\n');
+    return buildWhatsAppShareUrl(msg);
+  }, [borderPortalUrl, settings.messName, settings.cutoffTimes, settings.morningDeadline]);
 
   const handleCopyBorderLink = async () => {
     const ok = await copyTextToClipboard(borderPortalUrl);
