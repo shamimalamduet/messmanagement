@@ -213,7 +213,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
   const [depSearch, setDepSearch] = useState('');
   const [depMemberFilter, setDepMemberFilter] = useState('ALL');
-  const [depSourceFilter, setDepSourceFilter] = useState<'ALL' | 'advance' | 'bazaar' | 'gas'>('ALL');
 
   // Edit modals state
   const [editingBazaar, setEditingBazaar] = useState<{
@@ -539,14 +538,16 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     [activeMonth.deposits]
   );
 
+  // Pure deposits only (separate from bazaar/gas pocket credits)
+  const pureDeposits: DepositEntry[] = useMemo(
+    () => sortedDeposits.filter((dep) => dep.source !== 'bazaar'),
+    [sortedDeposits]
+  );
+
   const filteredDeposits = useMemo(() => {
     const q = depSearch.trim().toLowerCase();
-    return sortedDeposits.filter((dep) => {
-      const isGasDep = isGasLinkedDeposit(dep, gasLinkedDepositIds);
+    return pureDeposits.filter((dep) => {
       if (depMemberFilter !== 'ALL' && dep.memberId !== depMemberFilter) return false;
-      if (depSourceFilter === 'gas' && !isGasDep) return false;
-      if (depSourceFilter === 'bazaar' && (dep.source !== 'bazaar' || isGasDep)) return false;
-      if (depSourceFilter === 'advance' && dep.source === 'bazaar') return false;
       if (!q) return true;
       const mName = (memberNameMap.get(dep.memberId) || '').toLowerCase();
       const note = (dep.note || '').toLowerCase();
@@ -554,17 +555,9 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
       const amtStr = `${dep.amount} ${toBnDigits(dep.amount)}`;
       return mName.includes(q) || note.includes(q) || dt.includes(q) || amtStr.includes(q);
     });
-  }, [
-    sortedDeposits,
-    depSearch,
-    depMemberFilter,
-    depSourceFilter,
-    memberNameMap,
-    gasLinkedDepositIds,
-  ]);
+  }, [pureDeposits, depSearch, depMemberFilter, memberNameMap]);
 
-  const isDepFiltered =
-    depSearch.trim() !== '' || depMemberFilter !== 'ALL' || depSourceFilter !== 'ALL';
+  const isDepFiltered = depSearch.trim() !== '' || depMemberFilter !== 'ALL';
   const filteredDepTotal = useMemo(
     () => filteredDeposits.reduce((sum, d) => sum + (Number(d.amount) || 0), 0),
     [filteredDeposits]
@@ -582,13 +575,14 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
   const buildDepositPayload = () => ({
     monthKey: activeMonth.monthKey,
-    entries: sortedDeposits,
+    entries: pureDeposits,
     memberNameMap,
-    totalDeposits: monthlyCalc.grandTotalDeposits,
+    totalDeposits: monthlyCalc.grandTotalAdvanceDeposit,
     totalAdvanceDeposit: monthlyCalc.grandTotalAdvanceDeposit,
-    totalBazaarCredit: monthlyCalc.grandTotalBazaarCredit,
-    totalGasCredit: monthlyCalc.grandTotalGasCredit,
+    totalBazaarCredit: 0,
+    totalGasCredit: 0,
     messName: settings.messName,
+    onlyPureDeposits: true,
   });
 
   const handleDownloadBazaarPng = async () => {
@@ -667,9 +661,9 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
       const waText = buildDepositListWhatsAppText(payload);
       const outcome = await sharePngDirectlyToWhatsApp({
         captured,
-        title: `চলতি মাসের জমা তালিকা — ${formatBengaliMonth(activeMonth.monthKey)}`,
-        shareCaption: `💰 চলতি মাসের জমা তালিকা (${formatBengaliMonth(activeMonth.monthKey)}) — মোট ${formatTaka(
-          Math.round(monthlyCalc.grandTotalDeposits)
+        title: `চলতি মাসের শুধু জমা তালিকা — ${formatBengaliMonth(activeMonth.monthKey)}`,
+        shareCaption: `💰 চলতি মাসের শুধু জমা তালিকা (${formatBengaliMonth(activeMonth.monthKey)}) — মোট ${formatTaka(
+          Math.round(monthlyCalc.grandTotalAdvanceDeposit)
         )}`,
         whatsappText: waText,
         managerWhatsApp: settings.managerWhatsApp,
@@ -701,11 +695,11 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* Top Overview Strip including Live Manager Cashbox / Advance Fund */}
+      {/* Top Overview Strip: Bazaar Cost (separate), Cash Deposit (separate), Total Deposit & Cost, Meal Rate */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <div className="text-xs font-semibold text-slate-600">
-            মোট বাজার ({formatBengaliMonth(activeMonth.monthKey)})
+            বাজার খরচ ({formatBengaliMonth(activeMonth.monthKey)})
           </div>
           <div className="mt-1 text-2xl font-bold text-slate-900 font-mono-num">
             {formatTaka(monthlyCalc.totalBazaarCost)}
@@ -721,57 +715,72 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-semibold text-slate-600">শুধু জমা (নগদ/এডভান্স)</span>
+            <Banknote className="w-4 h-4 text-emerald-700 shrink-0" />
+          </div>
+          <div className="mt-1 text-2xl font-bold text-emerald-700 font-mono-num">
+            {formatTaka(monthlyCalc.grandTotalAdvanceDeposit)}
+          </div>
+          <div className="text-[11px] text-slate-600 mt-1 tabular-nums leading-snug">
+            হাতে ক্যাশ:{' '}
+            <strong
+              className={
+                monthlyCalc.cashInHandBeforeFixed >= 0 ? 'text-sky-800' : 'text-rose-700'
+              }
+            >
+              {monthlyCalc.cashInHandBeforeFixed < 0 ? '-' : ''}
+              {formatTaka(Math.abs(monthlyCalc.cashInHandBeforeFixed))}
+            </strong>
+            {advanceSpentTotal > 0 && (
+              <> · এডভান্স খরচ: {formatTaka(advanceSpentTotal)}</>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-slate-50/90 border border-slate-200 rounded-2xl p-4">
+          <div className="flex items-center justify-between gap-1">
+            <span className="text-xs font-bold text-slate-800">মোট জমা ও খরচ</span>
+            <span
+              className={`text-[11px] font-bold font-mono-num ${
+                monthlyCalc.messNetBalance >= 0 ? 'text-emerald-700' : 'text-rose-700'
+              }`}
+            >
+              {monthlyCalc.messNetBalance >= 0 ? '+' : '-'}
+              {formatTaka(Math.abs(Math.round(monthlyCalc.messNetBalance)))}
+            </span>
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 divide-x divide-slate-200 gap-2">
+            <div className="min-w-0">
+              <div className="text-[10.5px] font-medium text-slate-500">মোট জমা</div>
+              <div className="text-lg font-bold text-emerald-800 font-mono-num truncate">
+                {formatTaka(monthlyCalc.grandTotalCredit)}
+              </div>
+            </div>
+            <div className="pl-2.5 min-w-0">
+              <div className="text-[10.5px] font-medium text-slate-500">মোট খরচ</div>
+              <div className="text-lg font-bold text-slate-900 font-mono-num truncate">
+                {formatTaka(monthlyCalc.grandTotalCost)}
+              </div>
+            </div>
+          </div>
+          <div className="text-[11px] text-slate-600 mt-1 tabular-nums truncate">
+            জমা (নগদ+বাজার) · খরচ (বাজার+বিল)
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <div className="text-xs font-semibold text-slate-600">চলতি মিল রেট (শুধু বাজার ÷ মিল)</div>
           <div className="mt-1 text-2xl font-bold text-teal-700 font-mono-num">
             {monthlyCalc.grandMeals > 0
               ? `৳${toBnDigits(monthlyCalc.mealRate.toFixed(2))}`
               : '৳০'}
           </div>
-          <div className="text-xs text-slate-600 mt-1 tabular-nums">
-            মোট মিল: {formatMealCount(monthlyCalc.grandMeals)} (গ্যাস/বিল আলাদা)
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-slate-600">মোট জমা (নগদ + বাজার বাবদ)</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-700 font-mono-num">
-            {formatTaka(monthlyCalc.grandTotalCredit)}
-          </div>
-          <div className="text-xs text-slate-600 mt-1 tabular-nums">
-            এডভান্স: {formatTaka(monthlyCalc.grandTotalAdvanceDeposit)} · বাজার:{' '}
-            {formatTaka(monthlyCalc.grandTotalBazaarCredit)}
-            {monthlyCalc.grandTotalGasCredit > 0 && (
-              <span className="text-amber-700 font-semibold">
-                {' '}· গ্যাস: {formatTaka(monthlyCalc.grandTotalGasCredit)}
-              </span>
-            )}
-          </div>
-        </div>
-
-        <div
-          className={`rounded-2xl p-4 border ${
-            monthlyCalc.cashInHandBeforeFixed >= 0
-              ? 'bg-sky-50/70 border-sky-200'
-              : 'bg-rose-50/70 border-rose-200'
-          }`}
-        >
-          <div className="flex items-center justify-between gap-1">
-            <span className="text-xs font-bold text-slate-700">ম্যানেজারের হাতে ক্যাশ</span>
-            <Banknote className="w-4 h-4 text-sky-700 shrink-0" />
-          </div>
-          <div
-            className={`mt-1 text-2xl font-bold font-mono-num ${
-              monthlyCalc.cashInHandBeforeFixed >= 0 ? 'text-sky-900' : 'text-rose-700'
-            }`}
-          >
-            {monthlyCalc.cashInHandBeforeFixed < 0 ? '-' : ''}
-            {formatTaka(Math.abs(monthlyCalc.cashInHandBeforeFixed))}
-          </div>
-          <div className="text-[11px] text-slate-600 mt-1 tabular-nums leading-snug">
-            এডভান্স থেকে খরচ: {formatTaka(advanceSpentTotal)}
+          <div className="text-xs text-slate-600 mt-1 tabular-nums leading-snug">
+            মোট মিল: {formatMealCount(monthlyCalc.grandMeals)}
             {monthlyCalc.totalFixedExpenses > 0 && (
               <>
-                {' '}· সব বিল বাদে:{' '}
+                {' '}· বিল বাদে ক্যাশ:{' '}
                 <strong
                   className={
                     monthlyCalc.cashInHandAfterFixed >= 0 ? 'text-emerald-700' : 'text-rose-700'
@@ -899,7 +908,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           }`}
         >
           <Wallet className="w-4 h-4 shrink-0" />
-          <span>এডভান্স ও জমা</span>
+          <span>শুধু জমা</span>
         </button>
         <button
           type="button"
@@ -1562,23 +1571,23 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
             <div className="p-5 border-b border-slate-100 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h3 className="text-lg font-bold text-slate-900">চলতি মাসের জমা তালিকা</h3>
+                  <h3 className="text-lg font-bold text-slate-900">চলতি মাসের শুধু জমা তালিকা</h3>
                   <p className="text-xs text-slate-600 mt-0.5">
-                    মোট {toBnDigits(sortedDeposits.length)} টি জমা রেকর্ড
+                    মোট {toBnDigits(pureDeposits.length)} টি নগদ / এডভান্স জমা
                   </p>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-slate-600">সর্বমোট জমা</div>
+                  <div className="text-xs text-slate-600">শুধু জমা (নগদ/এডভান্স)</div>
                   <div className="text-lg font-bold text-emerald-700 font-mono-num">
-                    {formatTaka(monthlyCalc.grandTotalDeposits)}
+                    {formatTaka(monthlyCalc.grandTotalAdvanceDeposit)}
                   </div>
                 </div>
               </div>
 
               {/* Search & Filter Row */}
-              {sortedDeposits.length > 0 && (
+              {pureDeposits.length > 0 && (
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
-                  <div className="sm:col-span-5 relative">
+                  <div className="sm:col-span-7 relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
@@ -1588,7 +1597,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                       className="w-full min-h-[36px] pl-8 pr-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                   </div>
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-5">
                     <select
                       value={depMemberFilter}
                       onChange={(e) => setDepMemberFilter(e.target.value)}
@@ -1600,22 +1609,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                           {m.name}
                         </option>
                       ))}
-                    </select>
-                  </div>
-                  <div className="sm:col-span-3">
-                    <select
-                      value={depSourceFilter}
-                      onChange={(e) =>
-                        setDepSourceFilter(
-                          e.target.value as 'ALL' | 'advance' | 'bazaar' | 'gas'
-                        )
-                      }
-                      className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
-                    >
-                      <option value="ALL">সব উৎস</option>
-                      <option value="advance">এডভান্স/নগদ</option>
-                      <option value="bazaar">বাজার বাবদ</option>
-                      <option value="gas">গ্যাস বাবদ</option>
                     </select>
                   </div>
                 </div>
@@ -1632,7 +1625,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                     onClick={() => {
                       setDepSearch('');
                       setDepMemberFilter('ALL');
-                      setDepSourceFilter('ALL');
                     }}
                     className="font-semibold underline cursor-pointer"
                   >
@@ -1705,8 +1697,8 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
             {filteredDeposits.length === 0 ? (
               <div className="p-10 text-center text-sm text-slate-600">
-                {sortedDeposits.length === 0
-                  ? 'এখনো কোনো টাকা জমা এন্ট্রি হয়নি।'
+                {pureDeposits.length === 0
+                  ? 'এখনো কোনো নগদ বা এডভান্স জমা এন্ট্রি হয়নি।'
                   : 'আপনার সার্চ বা ফিল্টারের সাথে মিল পাওয়া যায়নি।'}
               </div>
             ) : (
@@ -1731,20 +1723,10 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                           {memberNameMap.get(dep.memberId) || dep.memberId}
                         </td>
                         <td className="py-3 px-3 text-xs text-slate-700">
-                          <div>{dep.note || 'জমা'}</div>
-                          {isGasLinkedDeposit(dep, gasLinkedDepositIds) ? (
-                            <span className="text-[11px] text-amber-800 font-semibold">
-                              🔥 গ্যাস সিলিন্ডার বাবদ জমা
-                            </span>
-                          ) : dep.source === 'bazaar' ? (
-                            <span className="text-[11px] text-teal-700 font-semibold">
-                              বাজার বাবদ স্বয়ংক্রিয় জমা
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-sky-700 font-semibold">
-                              এডভান্স / নগদ ক্যাশ
-                            </span>
-                          )}
+                          <div>{dep.note || 'নগদ জমা'}</div>
+                          <span className="text-[11px] text-sky-700 font-semibold">
+                            এডভান্স / নগদ জমা
+                          </span>
                         </td>
                         <td className="py-3 px-3 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
                           {formatTaka(dep.amount)}

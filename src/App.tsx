@@ -2431,6 +2431,7 @@ export default function App() {
           updateLogsByDate={state.activeMonth.updateLogsByDate}
           bazaarEntries={state.activeMonth.bazaarEntries}
           deposits={state.activeMonth.deposits}
+          activeMonth={state.activeMonth}
           mealLeaves={state.mealLeaves}
           advanceCashAvailable={activeAdvanceCashAvailable}
           settings={state.settings}

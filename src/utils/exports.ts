@@ -1484,6 +1484,7 @@ export interface DepositListPngPayload {
   totalBazaarCredit: number;
   totalGasCredit?: number;
   messName: string;
+  onlyPureDeposits?: boolean;
 }
 
 export function buildDepositListWhatsAppText(payload: DepositListPngPayload): string {
@@ -1496,27 +1497,45 @@ export function buildDepositListWhatsAppText(payload: DepositListPngPayload): st
     totalBazaarCredit,
     totalGasCredit = 0,
     messName,
+    onlyPureDeposits = false,
   } = payload;
+  const isPureOnly =
+    onlyPureDeposits || (Math.round(totalBazaarCredit) === 0 && Math.round(totalGasCredit) === 0);
   const lines: string[] = [];
-  lines.push(`💰 *চলতি মাসের জমা তালিকা — ${messName}*`);
+  lines.push(
+    isPureOnly
+      ? `💰 *চলতি মাসের শুধু জমা তালিকা — ${messName}*`
+      : `💰 *চলতি মাসের জমা তালিকা — ${messName}*`
+  );
   lines.push(`📅 মাস: ${formatBengaliMonth(monthKey)}`);
 
-  const summaryPairs: Array<[string, string]> = [
-    ['এডভান্স/নগদ', formatTaka(Math.round(totalAdvanceDeposit))],
-    ['বাজার জমা', formatTaka(Math.round(totalBazaarCredit))],
-  ];
-  if (totalGasCredit > 0) {
-    summaryPairs.push(['গ্যাস জমা', formatTaka(Math.round(totalGasCredit))]);
+  if (isPureOnly) {
+    lines.push(
+      ...wrapCodeBlock(
+        formatAlignedKeyValueBlock(
+          [['মোট জমা (নগদ/এডভান্স)', formatTaka(Math.round(totalDeposits))]],
+          { style: 'columns', minLabelWidth: 20 }
+        )
+      )
+    );
+  } else {
+    const summaryPairs: Array<[string, string]> = [
+      ['এডভান্স/নগদ', formatTaka(Math.round(totalAdvanceDeposit))],
+      ['বাজার জমা', formatTaka(Math.round(totalBazaarCredit))],
+    ];
+    if (totalGasCredit > 0) {
+      summaryPairs.push(['গ্যাস জমা', formatTaka(Math.round(totalGasCredit))]);
+    }
+    lines.push(
+      ...wrapCodeBlock(
+        formatAlignedKeyValueBlock(summaryPairs, {
+          style: 'columns',
+          minLabelWidth: 12,
+          footer: ['সর্বমোট জমা', formatTaka(Math.round(totalDeposits))],
+        })
+      )
+    );
   }
-  lines.push(
-    ...wrapCodeBlock(
-      formatAlignedKeyValueBlock(summaryPairs, {
-        style: 'columns',
-        minLabelWidth: 12,
-        footer: ['সর্বমোট জমা', formatTaka(Math.round(totalDeposits))],
-      })
-    )
-  );
   lines.push('');
 
   if (entries.length === 0) {
@@ -1554,7 +1573,10 @@ function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLD
     totalBazaarCredit,
     totalGasCredit = 0,
     messName,
+    onlyPureDeposits = false,
   } = payload;
+  const isPureOnly =
+    onlyPureDeposits || (Math.round(totalBazaarCredit) === 0 && Math.round(totalGasCredit) === 0);
   const clock = getDhakaClockDisplay();
 
   const byMember = new Map<string, { name: string; total: number; count: number }>();
@@ -1637,21 +1659,19 @@ function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLD
       `
       : '';
 
-  wrapper.innerHTML = `
-    <div style="background-color:#047857;color:#ffffff;padding:20px 18px 16px 18px;">
-      <div style="font-size:22px;font-weight:700;line-height:1.35;">💰 চলতি মাসের জমা তালিকা</div>
-      <div style="font-size:14.5px;font-weight:600;color:#d1fae5;margin-top:3px;">${escapeHtmlText(
-        messName
-      )}</div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.28);display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:600;">
-        <span>📅 ${escapeHtmlText(formatBengaliMonth(monthKey))}</span>
-        <span style="background-color:rgba(255,255,255,0.2);padding:3px 10px;border-radius:8px;">
-          মোট ${escapeHtmlText(toBnDigits(entries.length))} টি জমা
-        </span>
+  const topSummaryCardsHtml = isPureOnly
+    ? `
+      <div style="margin-bottom:14px;background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:12px 14px;display:flex;justify-content:space-between;align-items:center;">
+        <div>
+          <div style="font-size:13px;font-weight:700;color:#065f46;">শুধু জমা (নগদ / এডভান্স)</div>
+          <div style="font-size:11.5px;color:#047857;margin-top:2px;">বাজার খরচ বাদে আলাদা জমা</div>
+        </div>
+        <div style="font-size:23px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;">
+          ${escapeHtmlText(formatTaka(Math.round(totalDeposits)))}
+        </div>
       </div>
-    </div>
-
-    <div style="padding:16px;background-color:#ffffff;display:flex;flex-direction:column;flex:1 1 auto;">
+    `
+    : `
       <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:14px;">
         <div style="background-color:#ecfdf5;border:1px solid #a7f3d0;border-radius:12px;padding:10px;text-align:center;">
           <div style="font-size:13px;font-weight:700;color:#065f46;">সর্বমোট জমা</div>
@@ -1674,6 +1694,26 @@ function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLD
           </div>
         </div>
       </div>
+    `;
+
+  wrapper.innerHTML = `
+    <div style="background-color:#047857;color:#ffffff;padding:20px 18px 16px 18px;">
+      <div style="font-size:22px;font-weight:700;line-height:1.35;">${
+        isPureOnly ? '💰 চলতি মাসের শুধু জমা তালিকা' : '💰 চলতি মাসের জমা তালিকা'
+      }</div>
+      <div style="font-size:14.5px;font-weight:600;color:#d1fae5;margin-top:3px;">${escapeHtmlText(
+        messName
+      )}</div>
+      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.28);display:flex;justify-content:space-between;align-items:center;font-size:14px;font-weight:600;">
+        <span>📅 ${escapeHtmlText(formatBengaliMonth(monthKey))}</span>
+        <span style="background-color:rgba(255,255,255,0.2);padding:3px 10px;border-radius:8px;">
+          মোট ${escapeHtmlText(toBnDigits(entries.length))} টি জমা
+        </span>
+      </div>
+    </div>
+
+    <div style="padding:16px;background-color:#ffffff;display:flex;flex-direction:column;flex:1 1 auto;">
+      ${topSummaryCardsHtml}
 
       <div style="border:1px solid #cbd5e1;border-radius:12px;overflow:hidden;">
         <table style="width:100%;border-collapse:collapse;">
@@ -1689,7 +1729,9 @@ function createDepositListPortraitElement(payload: DepositListPngPayload): HTMLD
           </tbody>
           <tfoot>
             <tr style="background-color:#f1f5f9;border-top:2px solid #94a3b8;font-weight:700;color:#0f172a;">
-              <td colspan="2" style="padding:11px 10px;font-size:14.5px;">সর্বমোট জমা</td>
+              <td colspan="2" style="padding:11px 10px;font-size:14.5px;">${
+                isPureOnly ? 'মোট শুধু জমা' : 'সর্বমোট জমা'
+              }</td>
               <td style="padding:11px 10px;text-align:right;font-size:15.5px;color:#047857;font-variant-numeric:tabular-nums;">
                 ${escapeHtmlText(formatTaka(Math.round(totalDeposits)))}
               </td>
