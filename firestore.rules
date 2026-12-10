@@ -79,7 +79,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
-          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
+          'reminderTimes', 'reminderSound', 'reminderTitle', 'reminderMessage', 'autoPngOnScheduledReport',
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
@@ -94,6 +94,8 @@ service cloud.firestore {
         data.reminderEnabled is bool &&
         isValidStringList(data.reminderTimes, 6) &&
         data.reminderSound is bool &&
+        (!('reminderTitle' in data) || (data.reminderTitle is string && data.reminderTitle.size() <= 120)) &&
+        (!('reminderMessage' in data) || (data.reminderMessage is string && data.reminderMessage.size() <= 300)) &&
         data.autoPngOnScheduledReport is bool &&
         (!('warnFutureDateEntry' in data) || data.warnFutureDateEntry is bool) &&
         (!('borderPortalDateMode' in data) || data.borderPortalDateMode in ['today_tomorrow', 'today_only', 'any']) &&
@@ -377,7 +379,7 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
-          'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
+          'reminderTimes', 'reminderSound', 'reminderTitle', 'reminderMessage', 'autoPngOnScheduledReport',
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',

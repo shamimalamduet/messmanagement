@@ -95,6 +95,41 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Ensure /border (without trailing slash) redirects to /border/ in dev & preview
+      // so browsers always load border/index.html + /border-manifest.webmanifest.
+      {
+        name: 'border-trailing-slash-redirect',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const rawUrl = req.url || '';
+            const qIndex = rawUrl.indexOf('?');
+            const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+            const query = qIndex >= 0 ? rawUrl.slice(qIndex) : '';
+            if (pathname === '/border') {
+              res.statusCode = 302;
+              res.setHeader('Location', `/border/${query}`);
+              res.end();
+              return;
+            }
+            next();
+          });
+        },
+        configurePreviewServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const rawUrl = req.url || '';
+            const qIndex = rawUrl.indexOf('?');
+            const pathname = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+            const query = qIndex >= 0 ? rawUrl.slice(qIndex) : '';
+            if (pathname === '/border') {
+              res.statusCode = 302;
+              res.setHeader('Location', `/border/${query}`);
+              res.end();
+              return;
+            }
+            next();
+          });
+        },
+      },
       // Keep /border/index.html bound strictly to /border-manifest.webmanifest so
       // Manager App (/) and Border Entry Portal (/border/) remain two separate PWAs / APKs.
       {

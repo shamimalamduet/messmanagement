@@ -128,6 +128,16 @@ export async function ensureMessWorkspaceInitialized(
       reminderEnabled: Boolean(localSeedState.settings.reminderEnabled),
       reminderTimes: sanitizeStringList(localSeedState.settings.reminderTimes, 6),
       reminderSound: Boolean(localSeedState.settings.reminderSound),
+      reminderTitle: clipStr(
+        localSeedState.settings.reminderTitle,
+        120,
+        '⏰ ম্যানেজার মিল রিমাইন্ডার'
+      ),
+      reminderMessage: clipStr(
+        localSeedState.settings.reminderMessage,
+        300,
+        'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।'
+      ),
       autoPngOnScheduledReport: Boolean(localSeedState.settings.autoPngOnScheduledReport),
       portalReminderEnabled:
         localSeedState.settings.portalReminderEnabled !== undefined
@@ -680,6 +690,14 @@ export function subscribeToMessData(
               ? d.reminderTimes
               : fallback.settings.reminderTimes,
             reminderSound: Boolean(d.reminderSound),
+            reminderTitle:
+              typeof d.reminderTitle === 'string' && d.reminderTitle.trim().length > 0
+                ? String(d.reminderTitle)
+                : fallback.settings.reminderTitle,
+            reminderMessage:
+              typeof d.reminderMessage === 'string' && d.reminderMessage.trim().length > 0
+                ? String(d.reminderMessage)
+                : fallback.settings.reminderMessage,
             autoPngOnScheduledReport: Boolean(d.autoPngOnScheduledReport),
             warnFutureDateEntry:
               d.warnFutureDateEntry !== undefined ? Boolean(d.warnFutureDateEntry) : true,
@@ -1840,6 +1858,16 @@ function buildWorkspaceDocPayload(
     reminderEnabled: Boolean(settings.reminderEnabled),
     reminderTimes: sanitizeStringList(settings.reminderTimes, 6),
     reminderSound: Boolean(settings.reminderSound),
+    reminderTitle: clipStr(
+      settings.reminderTitle,
+      120,
+      '⏰ ম্যানেজার মিল রিমাইন্ডার'
+    ),
+    reminderMessage: clipStr(
+      settings.reminderMessage,
+      300,
+      'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।'
+    ),
     autoPngOnScheduledReport: Boolean(settings.autoPngOnScheduledReport),
     warnFutureDateEntry:
       settings.warnFutureDateEntry !== undefined ? Boolean(settings.warnFutureDateEntry) : true,

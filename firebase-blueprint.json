@@ -42,6 +42,14 @@
         "reminderSound": {
           "type": "boolean"
         },
+        "reminderTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reminderMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
         "autoPngOnScheduledReport": {
           "type": "boolean"
         },

@@ -35,13 +35,20 @@
       ]
     }
   ],
-  "rewrites": [
+  "redirects": [
     {
       "source": "/border",
+      "destination": "/border/",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/border/",
       "destination": "/border/index.html"
     },
     {
-      "source": "/border/",
+      "source": "/border/(.*)",
       "destination": "/border/index.html"
     },
     {

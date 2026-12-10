@@ -209,6 +209,45 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   onDeleteMealLeave,
 }) => {
   const reportCardRef = useRef<HTMLDivElement>(null);
+  const [cameFromManager] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('from') === 'manager') {
+        return true;
+      }
+      return window.sessionStorage.getItem('messkhata_portal_from_manager') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('from') === 'manager') {
+        window.sessionStorage.setItem('messkhata_portal_from_manager', '1');
+        window.history.replaceState({}, '', '/border/');
+      }
+    } catch {
+      // Ignore history/storage errors
+    }
+  }, []);
+
+  const showManagerBackBtn = Boolean(isPreviewFromManager || cameFromManager);
+  const handleExitToManager = () => {
+    try {
+      window.sessionStorage.removeItem('messkhata_portal_from_manager');
+    } catch {
+      // Ignore storage errors
+    }
+    if (isPreviewFromManager && onExitPreview) {
+      onExitPreview();
+    } else if (typeof window !== 'undefined') {
+      window.location.assign('/');
+    }
+  };
 
   const activeMembers = useMemo(
     () => [...members].filter((m) => m.enabled).sort((a, b) => a.order - b.order),
@@ -1531,13 +1570,13 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             <PWAInstallButton
               compact
               isPortal
-              showFallbackAlways={!isPreviewFromManager}
+              showFallbackAlways
               onToast={onToast}
             />
-            {isPreviewFromManager && onExitPreview ? (
+            {showManagerBackBtn ? (
               <button
                 type="button"
-                onClick={onExitPreview}
+                onClick={handleExitToManager}
                 className="min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
               >
                 ম্যানেজার প্যানেল

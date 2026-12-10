@@ -128,6 +128,8 @@ export function createInitialState(): AppState {
       reminderEnabled: true,
       reminderTimes: ['09:30', '09:50'],
       reminderSound: true,
+      reminderTitle: '⏰ ম্যানেজার মিল রিমাইন্ডার',
+      reminderMessage: 'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।',
       autoPngOnScheduledReport: true,
       warnFutureDateEntry: true,
       borderPortalDateMode: 'today_tomorrow',
@@ -266,6 +268,16 @@ export function loadAppState(): AppState {
           Array.isArray(parsed.settings?.reminderTimes)
             ? parsed.settings.reminderTimes
             : fallback.settings.reminderTimes,
+        reminderTitle:
+          typeof parsed.settings?.reminderTitle === 'string' &&
+          parsed.settings.reminderTitle.trim().length > 0
+            ? parsed.settings.reminderTitle
+            : fallback.settings.reminderTitle,
+        reminderMessage:
+          typeof parsed.settings?.reminderMessage === 'string' &&
+          parsed.settings.reminderMessage.trim().length > 0
+            ? parsed.settings.reminderMessage
+            : fallback.settings.reminderMessage,
         warnFutureDateEntry:
           parsed.settings?.warnFutureDateEntry !== undefined
             ? Boolean(parsed.settings.warnFutureDateEntry)

@@ -134,6 +134,10 @@ export interface AppSettings {
   reminderEnabled: boolean;
   reminderTimes: string[]; // e.g. ["09:30", "09:50"]
   reminderSound: boolean;
+  /** Custom title for Manager automatic scheduled notifications */
+  reminderTitle?: string;
+  /** Custom message for Manager automatic scheduled notifications */
+  reminderMessage?: string;
   /** Auto-download PNG report when a scheduled report time triggers */
   autoPngOnScheduledReport?: boolean;
   /** Warn and require confirmation before saving meals on a future date */

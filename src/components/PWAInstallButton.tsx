@@ -23,8 +23,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   }
 
   const appLabel = isPortal ? 'বর্ডার পোর্টাল অ্যাপ' : 'মেসখাতা ম্যানেজার অ্যাপ';
+  const isOnPortalRoute =
+    typeof window !== 'undefined' &&
+    window.location.pathname.toLowerCase().startsWith('/border');
 
   const handleInstallClick = async () => {
+    if (isPortal && !isOnPortalRoute) {
+      if (typeof window !== 'undefined') {
+        window.location.assign('/border/');
+      }
+      return;
+    }
     if (isInstallable) {
       const ok = await install();
       if (ok && onToast) {
