@@ -70,9 +70,16 @@
           "type": "array",
           "description": "Up to 6 HH:mm scheduled times for Border Portal notifications"
         },
+        "portalReminderTitle": {
+          "type": "string",
+          "maxLength": 120
+        },
         "portalReminderMessage": {
           "type": "string",
           "maxLength": 300
+        },
+        "portalReminderSound": {
+          "type": "boolean"
         },
         "ownerId": {
           "type": "string",

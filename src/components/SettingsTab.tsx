@@ -35,6 +35,7 @@ import {
   Upload,
   UserPlus,
   Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
@@ -62,8 +63,10 @@ import {
 import {
   buildWhatsAppShareUrl,
   copyTextToClipboard,
+  ensureNotificationAudioUnlocked,
   exportMonthlyExcel,
   getBorderPortalUrl,
+  playReminderChime,
 } from '../utils/exports';
 import { formatAlignedKeyValueBlock, wrapCodeBlock } from '../utils/textTable';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -108,6 +111,10 @@ interface SettingsTabProps {
     message: string;
     playSound?: boolean;
   }) => Promise<boolean> | boolean;
+  onUpdatePortalPush?: (
+    pushId: string,
+    payload: { title: string; message: string; playSound: boolean }
+  ) => Promise<boolean> | boolean;
   onDeletePortalPush?: (pushId: string) => void;
   onPreviewBorderPortal: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -148,6 +155,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onImportFullState,
   onTriggerTestReminder,
   onSendPortalPush,
+  onUpdatePortalPush,
   onDeletePortalPush,
   onPreviewBorderPortal,
   onToast,
@@ -196,8 +204,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       : ['09:00']
   );
   const [newPortalTime, setNewPortalTime] = useState<string>('09:00');
+  const [portalReminderTitle, setPortalReminderTitle] = useState<string>(
+    settings.portalReminderTitle || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার'
+  );
   const [portalReminderMessage, setPortalReminderMessage] = useState<string>(
     settings.portalReminderMessage || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
+  );
+  const [portalReminderSound, setPortalReminderSound] = useState<boolean>(
+    settings.portalReminderSound !== false
   );
   const [pushTitle, setPushTitle] = useState<string>('📢 ম্যানেজার নোটিফিকেশন');
   const [pushMessage, setPushMessage] = useState<string>(
@@ -205,6 +219,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   );
   const [pushSound, setPushSound] = useState<boolean>(true);
   const [pushSending, setPushSending] = useState<boolean>(false);
+  const [editingPushId, setEditingPushId] = useState<string | null>(null);
+  const [editPushTitle, setEditPushTitle] = useState<string>('');
+  const [editPushMessage, setEditPushMessage] = useState<string>('');
+  const [editPushSound, setEditPushSound] = useState<boolean>(true);
+  const [editPushSaving, setEditPushSaving] = useState<boolean>(false);
 
   // Keep draft inputs aligned when cloud settings sync
   useEffect(() => {
@@ -234,9 +253,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         ? settings.portalReminderTimes
         : ['09:00']
     );
+    setPortalReminderTitle(
+      settings.portalReminderTitle || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার'
+    );
     setPortalReminderMessage(
       settings.portalReminderMessage || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
     );
+    setPortalReminderSound(settings.portalReminderSound !== false);
   }, [settings, activeMonth.monthKey]);
 
   // Recurring monthly default expense template add/edit state
@@ -436,8 +459,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       portalReminderEnabled,
       portalReminderTimes:
         portalReminderTimes.length > 0 ? portalReminderTimes.slice(0, 6) : ['09:00'],
+      portalReminderTitle:
+        portalReminderTitle.trim() || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার',
       portalReminderMessage:
         portalReminderMessage.trim() || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
+      portalReminderSound,
     });
   };
 
@@ -451,8 +477,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       portalReminderEnabled,
       portalReminderTimes:
         portalReminderTimes.length > 0 ? portalReminderTimes.slice(0, 6) : ['09:00'],
+      portalReminderTitle:
+        portalReminderTitle.trim() || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার',
       portalReminderMessage:
         portalReminderMessage.trim() || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
+      portalReminderSound,
     });
   };
 
@@ -478,6 +507,30 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       });
     } finally {
       setPushSending(false);
+    }
+  };
+
+  const handleStartEditPush = (p: PortalPushNotification) => {
+    setEditingPushId(p.id);
+    setEditPushTitle(p.title);
+    setEditPushMessage(p.message);
+    setEditPushSound(p.playSound !== false);
+  };
+
+  const handleSaveEditPush = async (pushId: string) => {
+    if (!onUpdatePortalPush || !editPushMessage.trim() || editPushSaving) return;
+    setEditPushSaving(true);
+    try {
+      const ok = await onUpdatePortalPush(pushId, {
+        title: editPushTitle.trim() || '📢 ম্যানেজার নোটিফিকেশন',
+        message: editPushMessage.trim(),
+        playSound: editPushSound,
+      });
+      if (ok !== false) {
+        setEditingPushId(null);
+      }
+    } finally {
+      setEditPushSaving(false);
     }
   };
 
@@ -807,16 +860,36 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={pushSound}
-                      onChange={(e) => setPushSound(e.target.checked)}
-                      className="h-4 w-4 rounded border-slate-300 text-sky-700"
-                    />
-                    <Volume2 className="w-4 h-4 text-slate-500" />
-                    <span>পোর্টালে অ্যালার্ট শব্দ বাজান</span>
-                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPushSound((v) => !v)}
+                      className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+                        pushSound
+                          ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                          : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {pushSound ? (
+                        <Volume2 className="w-4 h-4 text-emerald-700" />
+                      ) : (
+                        <VolumeX className="w-4 h-4 text-slate-500" />
+                      )}
+                      <span>{pushSound ? 'সাউন্ড: অন' : 'সাউন্ড: অফ'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        ensureNotificationAudioUnlocked();
+                        playReminderChime();
+                      }}
+                      title="সাউন্ড টেস্ট করুন"
+                      className="min-h-[38px] px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 transition"
+                    >
+                      <BellRing className="w-3.5 h-3.5 text-sky-700" />
+                      <span>টেস্ট</span>
+                    </button>
+                  </div>
 
                   <button
                     type="submit"
@@ -831,34 +904,159 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
               {portalPushes.length > 0 && (
                 <div className="pt-3 border-t border-slate-100 space-y-2">
-                  <div className="text-xs font-semibold text-slate-600">
-                    সাম্প্রতিক পাঠানো পুশ ({toBnDigits(portalPushes.slice(0, 4).length)})
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-600">
+                    <span>
+                      সাম্প্রতিক পাঠানো পুশ ({toBnDigits(portalPushes.slice(0, 6).length)})
+                    </span>
+                    <span className="text-[11px] font-normal text-slate-400">
+                      এডিট বা সাউন্ড অন/অফ করুন
+                    </span>
                   </div>
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto">
-                    {portalPushes.slice(0, 4).map((p) => (
-                      <div
-                        key={p.id}
-                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-bold text-slate-900 truncate">{p.title}</div>
-                          <div className="text-slate-600 line-clamp-2 mt-0.5">{p.message}</div>
-                          <div className="text-[11px] text-slate-400 mt-1">
-                            {formatBengaliDate(p.date).split(',')[0]} · {formatTime12Bn(p.time)}
+                  <div className="space-y-2 max-h-72 overflow-y-auto">
+                    {portalPushes.slice(0, 6).map((p) => {
+                      const isEditing = editingPushId === p.id;
+                      const isSoundOn = p.playSound !== false;
+                      if (isEditing) {
+                        return (
+                          <div
+                            key={p.id}
+                            className="p-3 rounded-xl bg-sky-50/70 border border-sky-200 space-y-2 text-xs"
+                          >
+                            <input
+                              type="text"
+                              value={editPushTitle}
+                              onChange={(e) => setEditPushTitle(e.target.value)}
+                              maxLength={120}
+                              placeholder="নোটিফিকেশন শিরোনাম"
+                              className="w-full min-h-[36px] px-2.5 rounded-lg border border-sky-200 bg-white font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                            />
+                            <textarea
+                              rows={2}
+                              value={editPushMessage}
+                              onChange={(e) => setEditPushMessage(e.target.value)}
+                              maxLength={500}
+                              placeholder="নোটিফিকেশন মেসেজ..."
+                              className="w-full px-2.5 py-1.5 rounded-lg border border-sky-200 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30 resize-none"
+                            />
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditPushSound((v) => !v)}
+                                className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1 ${
+                                  editPushSound
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : 'bg-slate-100 border-slate-300 text-slate-600'
+                                }`}
+                              >
+                                {editPushSound ? (
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                ) : (
+                                  <VolumeX className="w-3.5 h-3.5" />
+                                )}
+                                {editPushSound ? 'সাউন্ড: অন' : 'সাউন্ড: অফ'}
+                              </button>
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingPushId(null)}
+                                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 font-semibold"
+                                >
+                                  বাতিল
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={editPushSaving || !editPushMessage.trim()}
+                                  onClick={() => void handleSaveEditPush(p.id)}
+                                  className="min-h-[32px] px-3 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white font-semibold inline-flex items-center gap-1"
+                                >
+                                  <Save className="w-3.5 h-3.5" />
+                                  {editPushSaving ? 'সেভ হচ্ছে...' : 'সেভ'}
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div
+                          key={p.id}
+                          className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-bold text-slate-900 truncate">{p.title}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold inline-flex items-center gap-0.5 ${
+                                  isSoundOn
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : 'bg-slate-200 text-slate-600'
+                                }`}
+                              >
+                                {isSoundOn ? (
+                                  <Volume2 className="w-2.5 h-2.5" />
+                                ) : (
+                                  <VolumeX className="w-2.5 h-2.5" />
+                                )}
+                                {isSoundOn ? 'সাউন্ড অন' : 'সাইলেন্ট'}
+                              </span>
+                            </div>
+                            <div className="text-slate-600 line-clamp-2 mt-0.5">{p.message}</div>
+                            <div className="text-[11px] text-slate-400 mt-1">
+                              {formatBengaliDate(p.date).split(',')[0]} · {formatTime12Bn(p.time)}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {onUpdatePortalPush && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void onUpdatePortalPush(p.id, {
+                                      title: p.title,
+                                      message: p.message,
+                                      playSound: !isSoundOn,
+                                    })
+                                  }
+                                  title={isSoundOn ? 'সাউন্ড অফ করুন' : 'সাউন্ড অন করুন'}
+                                  aria-label={isSoundOn ? 'সাউন্ড অফ করুন' : 'সাউন্ড অন করুন'}
+                                  className={`p-1.5 rounded-lg transition ${
+                                    isSoundOn
+                                      ? 'text-emerald-700 bg-emerald-50 hover:bg-emerald-100'
+                                      : 'text-slate-400 bg-white hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {isSoundOn ? (
+                                    <Volume2 className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <VolumeX className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartEditPush(p)}
+                                  title="মেসেজ এডিট করুন"
+                                  aria-label="মেসেজ এডিট করুন"
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-sky-700 hover:bg-sky-50"
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                              </>
+                            )}
+                            {onDeletePortalPush && (
+                              <button
+                                type="button"
+                                onClick={() => onDeletePortalPush(p.id)}
+                                aria-label="মুছুন"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </div>
-                        {onDeletePortalPush && (
-                          <button
-                            type="button"
-                            onClick={() => onDeletePortalPush(p.id)}
-                            aria-label="মুছুন"
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1068,10 +1266,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               <div>
                 <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <Clock className="w-5 h-5 text-sky-700" />
-                  পোর্টাল অ্যাপে নোটিফিকেশনের সময় নির্ধারণ
+                  পোর্টাল অ্যাপে নোটিফিকেশনের সময়, মেসেজ ও সাউন্ড
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  কখন বর্ডার এন্ট্রি পোর্টাল অ্যাপ থেকে স্বয়ংক্রিয়ভাবে নোটিফিকেশন যাবে তা এখান থেকে সেট করুন (ডিফল্ট: সকাল ০৯:০০)
+                  কখন পোর্টাল অ্যাপ থেকে নোটিফিকেশন যাবে, কী মেসেজ দেখাবে এবং সাউন্ড বাজবে কিনা তা এখান থেকে লিখুন ও এডিট করুন
                 </p>
               </div>
               <button
@@ -1153,17 +1351,73 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </button>
               </div>
 
+              {/* Scheduled Notification Sound ON/OFF + Test */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-sky-50/60 border border-sky-100">
+                <div className="flex items-center gap-2 min-w-0">
+                  {portalReminderSound ? (
+                    <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">
+                      পোর্টাল নোটিফিকেশন সাউন্ড: {portalReminderSound ? 'অন' : 'অফ (সাইলেন্ট)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      নির্ধারিত সময়ে নোটিফিকেশনের সাথে রিং সাউন্ড বাজবে কিনা
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ensureNotificationAudioUnlocked();
+                      playReminderChime();
+                    }}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-sky-200 bg-white hover:bg-sky-50 text-xs font-semibold text-sky-800 inline-flex items-center gap-1"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    সাউন্ড টেস্ট
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPortalReminderSound((v) => !v)}
+                    aria-label="পোর্টাল সাউন্ড অন/অফ"
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                      portalReminderSound ? 'bg-emerald-600 justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  নির্ধারিত সময়ের নোটিফিকেশন বার্তা
+                  নোটিফিকেশন শিরোনাম (Title)
                 </label>
                 <input
                   type="text"
+                  maxLength={120}
+                  value={portalReminderTitle}
+                  onChange={(e) => setPortalReminderTitle(e.target.value)}
+                  placeholder="⏰ সকালের মিল এন্ট্রি রিমাইন্ডার"
+                  className="w-full min-h-[40px] px-3.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  নির্ধারিত সময়ের নোটিফিকেশন মেসেজ
+                </label>
+                <textarea
+                  rows={2}
                   maxLength={300}
                   value={portalReminderMessage}
                   onChange={(e) => setPortalReminderMessage(e.target.value)}
                   placeholder="সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।"
-                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30 resize-none"
                 />
               </div>
 
@@ -1174,7 +1428,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   className="min-h-[38px] px-4 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
                 >
                   <Save className="w-3.5 h-3.5" />
-                  পোর্টাল সময়সূচি সেভ করুন
+                  পোর্টাল মেসেজ ও সময় সেভ করুন
                 </button>
               </div>
             </div>

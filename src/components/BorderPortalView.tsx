@@ -25,6 +25,8 @@ import {
   ShoppingBasket,
   Trash2,
   UtensilsCrossed,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
 } from 'lucide-react';
@@ -76,6 +78,7 @@ import {
   CapturedReportPng,
   captureReportCardPng,
   copyTextToClipboard,
+  ensureNotificationAudioUnlocked,
   formatUpdateLogSentence,
   playReminderChime,
   showNativeAppNotification,
@@ -153,6 +156,7 @@ function countInclusiveDays(start: string, end: string): number {
 const PORTAL_SEEN_PUSHES_KEY = 'messkhata_portal_seen_pushes_v1';
 const PORTAL_READ_DRAWER_KEY = 'messkhata_portal_drawer_read_v1';
 const PORTAL_SCHED_FIRED_PREFIX = 'messkhata_portal_sched_fired_';
+const PORTAL_SOUND_ENABLED_KEY = 'messkhata_portal_sound_enabled_v1';
 
 function parseHHMMToMinutes(hhmm: string): number | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm || '').trim());
@@ -320,9 +324,50 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const [readDrawerIds, setReadDrawerIds] = useState<string[]>(() =>
     readStoredIdList(PORTAL_READ_DRAWER_KEY)
   );
+  const [portalLocalSound, setPortalLocalSound] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(PORTAL_SOUND_ENABLED_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
   const firedSchedRef = useRef<Set<string>>(new Set());
   const seenPushIdsRef = useRef<Set<string>>(new Set(readStoredIdList(PORTAL_SEEN_PUSHES_KEY)));
   const pushesInitializedRef = useRef<boolean>(false);
+
+  const togglePortalLocalSound = useCallback(() => {
+    setPortalLocalSound((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(PORTAL_SOUND_ENABLED_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage errors
+      }
+      if (next) {
+        ensureNotificationAudioUnlocked();
+        playReminderChime();
+      }
+      if (onToast) {
+        onToast(
+          next
+            ? '🔊 পোর্টাল নোটিফিকেশন সাউন্ড চালু হয়েছে!'
+            : '🔇 পোর্টাল নোটিফিকেশন সাউন্ড বন্ধ (সাইলেন্ট) করা হয়েছে।',
+          'info'
+        );
+      }
+      return next;
+    });
+  }, [onToast]);
+
+  useEffect(() => {
+    const unlock = () => ensureNotificationAudioUnlocked();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   useEffect(() => {
     if (activeMembers.length > 0 && !activeMembers.some((m) => m.id === memberId)) {
@@ -386,11 +431,16 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   };
 
   const handleTestPortalNotification = () => {
+    ensureNotificationAudioUnlocked();
     const nowTime = getDhakaTimeString();
-    const title = `⏰ টেস্ট রিমাইন্ডার — ${settings.messName}`;
+    const baseTitle =
+      settings.portalReminderTitle?.trim() || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার';
+    const title = `${baseTitle} — ${settings.messName}`;
     const msg =
       settings.portalReminderMessage?.trim() ||
       'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।';
+    const shouldPlay = settings.portalReminderSound !== false && portalLocalSound;
+
     setPortalAlertBanner({
       id: `test_${Date.now()}`,
       source: 'schedule',
@@ -398,7 +448,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       message: msg,
       time: nowTime,
     });
-    if (settings.reminderSound !== false) {
+    if (shouldPlay) {
       playReminderChime();
     }
     void showNativeAppNotification({
@@ -406,6 +456,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       body: msg,
       tag: `messkhata_portal_test_${Date.now()}`,
       isPortal: true,
+      silent: !shouldPlay,
     });
   };
 
@@ -452,10 +503,13 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           // Ignore storage errors
         }
 
-        const title = `⏰ মিল এন্ট্রি রিমাইন্ডার (${formatTime12Bn(rTime)})`;
+        const customTitle =
+          settings.portalReminderTitle?.trim() || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার';
+        const title = `${customTitle} (${formatTime12Bn(rTime)})`;
         const msg =
           settings.portalReminderMessage?.trim() ||
           'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।';
+        const shouldPlay = settings.portalReminderSound !== false && portalLocalSound;
 
         setPortalAlertBanner({
           id: `sched_${today}_${rTime}`,
@@ -464,7 +518,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           message: msg,
           time: nowHHMM,
         });
-        if (settings.reminderSound !== false) {
+        if (shouldPlay) {
           playReminderChime();
         }
         void showNativeAppNotification({
@@ -472,6 +526,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           body: msg,
           tag: `messkhata_portal_sched_${today}_${rTime}`,
           isPortal: true,
+          silent: !shouldPlay,
         });
         break;
       }
@@ -482,11 +537,35 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     return () => window.clearInterval(interval);
   }, [
     settings.portalReminderEnabled,
+    settings.portalReminderTitle,
     settings.portalReminderMessage,
-    settings.reminderSound,
+    settings.portalReminderSound,
     settings.messName,
+    portalLocalSound,
     configuredPortalTimes,
   ]);
+
+  // Keep active push banner text updated if edited in Main App
+  useEffect(() => {
+    setPortalAlertBanner((prev) => {
+      if (!prev || prev.source !== 'push') return prev;
+      const updated = portalPushes.find((p) => p.id === prev.id);
+      if (!updated) return prev;
+      if (
+        updated.title === prev.title &&
+        updated.message === prev.message &&
+        (updated.time || prev.time) === prev.time
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        title: updated.title,
+        message: updated.message,
+        time: updated.time || prev.time,
+      };
+    });
+  }, [portalPushes]);
 
   // Real-time Instant Push Listener (Manager App -> Border Portal App)
   useEffect(() => {
@@ -517,6 +596,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
     if (freshToPop.length > 0) {
       const latest = freshToPop[0];
+      const shouldPlay = latest.playSound !== false && portalLocalSound;
       setPortalAlertBanner({
         id: latest.id,
         source: 'push',
@@ -524,7 +604,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         message: latest.message,
         time: latest.time || getDhakaTimeString(),
       });
-      if (latest.playSound && settings.reminderSound !== false) {
+      if (shouldPlay) {
         playReminderChime();
       }
       void showNativeAppNotification({
@@ -532,9 +612,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         body: latest.message,
         tag: `messkhata_portal_push_${latest.id}`,
         isPortal: true,
+        silent: !shouldPlay,
       });
     }
-  }, [portalPushes, settings.messName, settings.reminderSound]);
+  }, [portalPushes, settings.messName, portalLocalSound]);
 
   const todayDhaka = getDhakaDateString();
   const tomorrowDhaka = shiftDateString(todayDhaka, 1);
@@ -1559,9 +1640,39 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       ? 'বন্ধ আছে'
                       : configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')}
                   </strong>
+                  {' · '}
+                  <span
+                    className={
+                      settings.portalReminderSound !== false && portalLocalSound
+                        ? 'text-emerald-700 font-semibold'
+                        : 'text-slate-500 font-semibold'
+                    }
+                  >
+                    {settings.portalReminderSound === false
+                      ? 'ম্যানেজার সাইলেন্ট'
+                      : portalLocalSound
+                      ? 'সাউন্ড অন'
+                      : 'সাউন্ড অফ'}
+                  </span>
                 </span>
               </div>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={togglePortalLocalSound}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg border text-xs font-semibold inline-flex items-center gap-1 transition ${
+                    portalLocalSound
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                      : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {portalLocalSound ? (
+                    <Volume2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  <span>{portalLocalSound ? 'সাউন্ড: অন' : 'সাউন্ড: অফ'}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void handleRequestPortalNotifications()}

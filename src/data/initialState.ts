@@ -146,7 +146,9 @@ export function createInitialState(): AppState {
       },
       portalReminderEnabled: true,
       portalReminderTimes: ['09:00'],
+      portalReminderTitle: '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার',
       portalReminderMessage: 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
+      portalReminderSound: true,
     },
     notifications: [],
     portalPushes: [],
@@ -295,6 +297,15 @@ export function loadAppState(): AppState {
           parsed.settings.portalReminderMessage.trim().length > 0
             ? parsed.settings.portalReminderMessage
             : fallback.settings.portalReminderMessage,
+        portalReminderTitle:
+          typeof parsed.settings?.portalReminderTitle === 'string' &&
+          parsed.settings.portalReminderTitle.trim().length > 0
+            ? parsed.settings.portalReminderTitle
+            : fallback.settings.portalReminderTitle,
+        portalReminderSound:
+          parsed.settings?.portalReminderSound !== undefined
+            ? Boolean(parsed.settings.portalReminderSound)
+            : true,
       },
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       portalPushes: Array.isArray(parsed.portalPushes) ? parsed.portalPushes : [],

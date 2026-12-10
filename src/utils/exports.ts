@@ -427,30 +427,64 @@ export function exportMonthlyCsv(
   URL.revokeObjectURL(url);
 }
 
-/** Plays a pleasant two-tone reminder chime using Web Audio API */
-export function playReminderChime(): void {
+let sharedAudioCtx: AudioContext | null = null;
+
+function getOrCreateAudioCtx(): AudioContext | null {
   try {
     const AudioCtx =
       window.AudioContext ||
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
+    if (!AudioCtx) return null;
+    if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+      sharedAudioCtx = new AudioCtx();
+    }
+    return sharedAudioCtx;
+  } catch {
+    return null;
+  }
+}
 
-    const notes = [587.33, 880]; // D5 -> A5 pleasant bell
+/** Unlocks Web Audio on user interaction so scheduled/push notification sounds play reliably */
+export function ensureNotificationAudioUnlocked(): void {
+  const ctx = getOrCreateAudioCtx();
+  if (!ctx) return;
+  try {
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+  } catch {
+    // Ignore audio unlock errors
+  }
+}
+
+/** Plays a pleasant three-tone reminder chime using Web Audio API */
+export function playReminderChime(): void {
+  try {
+    const ctx = getOrCreateAudioCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx.resume();
+    }
+    const now = ctx.currentTime + 0.02;
+
+    const notes = [587.33, 739.99, 880, 1174.66]; // D5 -> F#5 -> A5 -> D6 chime
     notes.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.18);
-      gain.gain.setValueAtTime(0.001, now + i * 0.18);
-      gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.18 + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.18 + 0.55);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.14);
+      gain.gain.setValueAtTime(0.001, now + i * 0.14);
+      gain.gain.exponentialRampToValueAtTime(0.24, now + i * 0.14 + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.14 + 0.55);
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + i * 0.18);
-      osc.stop(now + i * 0.18 + 0.6);
+      osc.start(now + i * 0.14);
+      osc.stop(now + i * 0.14 + 0.6);
     });
+
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate([160, 70, 160]);
+    }
   } catch {
     // Audio playback may be blocked until user interaction; fail silently
   }
@@ -2546,12 +2580,14 @@ export async function showNativeAppNotification(params: {
   body: string;
   tag?: string;
   isPortal?: boolean;
+  silent?: boolean;
 }): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
 
   const icon = params.isPortal ? '/portal-192x192.png' : '/pwa-192x192.png';
   const badge = params.isPortal ? '/portal-192x192.png' : '/pwa-192x192.png';
+  const isSilent = Boolean(params.silent);
 
   try {
     if ('serviceWorker' in navigator) {
@@ -2562,6 +2598,7 @@ export async function showNativeAppNotification(params: {
           icon,
           badge,
           tag: params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`,
+          silent: isSilent,
         });
         return true;
       }
@@ -2576,6 +2613,7 @@ export async function showNativeAppNotification(params: {
       icon,
       badge,
       tag: params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`,
+      silent: isSilent,
     });
     return true;
   } catch {

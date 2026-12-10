@@ -150,8 +150,12 @@ export interface AppSettings {
   portalReminderEnabled?: boolean;
   /** Scheduled 24h HH:mm times when Border Portal fires daily reminder (default ["09:00"]) */
   portalReminderTimes?: string[];
+  /** Custom daily reminder title shown on Border Portal at scheduled times */
+  portalReminderTitle?: string;
   /** Custom daily reminder message shown on Border Portal at scheduled times */
   portalReminderMessage?: string;
+  /** Whether Border Portal scheduled notifications play chime sound (default true) */
+  portalReminderSound?: boolean;
 }
 
 export interface PortalPushNotification {

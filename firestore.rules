@@ -82,7 +82,7 @@ service cloud.firestore {
           'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
-          'portalReminderEnabled', 'portalReminderTimes', 'portalReminderMessage',
+          'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
           'ownerId', 'updatedAt'
         ]) &&
         data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 80 &&
@@ -102,7 +102,9 @@ service cloud.firestore {
         (!('bazaarRoster' in data) || (data.bazaarRoster is map && data.bazaarRoster.size() <= 10)) &&
         (!('portalReminderEnabled' in data) || data.portalReminderEnabled is bool) &&
         (!('portalReminderTimes' in data) || isValidStringList(data.portalReminderTimes, 6)) &&
+        (!('portalReminderTitle' in data) || (data.portalReminderTitle is string && data.portalReminderTitle.size() <= 120)) &&
         (!('portalReminderMessage' in data) || (data.portalReminderMessage is string && data.portalReminderMessage.size() <= 300)) &&
+        (!('portalReminderSound' in data) || data.portalReminderSound is bool) &&
         isValidId(data.ownerId) &&
         data.updatedAt is timestamp;
     }
@@ -378,7 +380,7 @@ service cloud.firestore {
           'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
-          'portalReminderEnabled', 'portalReminderTimes', 'portalReminderMessage',
+          'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
           'updatedAt'
         ]);
       allow delete: if false;
@@ -685,7 +687,18 @@ service cloud.firestore {
           messExists(messId) &&
           incoming().ownerId == messOwnerId(messId) &&
           isManagerUnlocked(messId);
-        allow update: if false;
+        allow update: if isValidId(messId) &&
+          isValidId(pushId) &&
+          isValidPortalPush(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().submittedByUid == existing().submittedByUid &&
+          incoming().createdAt == existing().createdAt &&
+          messExists(messId) &&
+          isManagerUnlocked(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'message', 'playSound', 'date', 'time'
+          ]);
         allow delete: if isValidId(messId) && isValidId(pushId) && messExists(messId) && isManagerUnlocked(messId);
       }
     }

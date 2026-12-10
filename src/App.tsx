@@ -61,6 +61,7 @@ import {
   updateActiveMonthKeyInCloud,
   updateBazaarInCloud,
   updateDepositInCloud,
+  updatePortalPushInCloud,
   upsertExpenseHeadToCloud,
   upsertExpenseTemplateToCloud,
   upsertMemberToCloud,
@@ -98,6 +99,7 @@ import {
   toBnDigits,
 } from './utils/dateAndFormat';
 import {
+  ensureNotificationAudioUnlocked,
   formatUpdateLogSentence,
   playReminderChime,
   showNativeAppNotification,
@@ -188,6 +190,16 @@ export default function App() {
     return () => {
       window.removeEventListener('popstate', onRouteChange);
       window.removeEventListener('hashchange', onRouteChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    const unlock = () => ensureNotificationAudioUnlocked();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
     };
   }, []);
 
@@ -400,6 +412,7 @@ export default function App() {
         body: message,
         tag: `messkhata_manager_${timeStr}`,
         isPortal: false,
+        silent: !state.settings.reminderSound,
       });
     },
     [pushNotification, state.settings.reminderSound]
@@ -2467,6 +2480,58 @@ export default function App() {
     [guardManagerAction, showToast]
   );
 
+  const handleUpdatePortalPush = useCallback(
+    async (
+      pushId: string,
+      payload: { title: string; message: string; playSound: boolean }
+    ) => {
+      if (!guardManagerAction()) return false;
+      const cleanTitle = payload.title.trim().slice(0, 120) || '📢 ম্যানেজার নোটিফিকেশন';
+      const cleanMessage = payload.message.trim().slice(0, 500);
+      if (!cleanMessage) return false;
+
+      const nextDate = getDhakaDateString();
+      const nextTime = getDhakaTimeString();
+
+      setState((prev) => ({
+        ...prev,
+        portalPushes: (prev.portalPushes || []).map((p) =>
+          p.id === pushId
+            ? {
+                ...p,
+                title: cleanTitle,
+                message: cleanMessage,
+                playSound: payload.playSound,
+                date: nextDate,
+                time: nextTime,
+              }
+            : p
+        ),
+      }));
+
+      if (cloudReadyRef.current) {
+        try {
+          await updatePortalPushInCloud({
+            pushId,
+            title: cleanTitle,
+            message: cleanMessage,
+            playSound: payload.playSound,
+            date: nextDate,
+            time: nextTime,
+          });
+        } catch (err) {
+          console.error('Portal push update failed:', err);
+          showToast('নোটিফিকেশন মেসেজ আপডেট করতে সমস্যা হয়েছে।', 'error');
+          return false;
+        }
+      }
+
+      showToast('✅ নোটিফিকেশন মেসেজ ও সাউন্ড আপডেট হয়েছে!', 'success');
+      return true;
+    },
+    [guardManagerAction, showToast]
+  );
+
   const handleDeletePortalPush = useCallback(
     (pushId: string) => {
       if (!guardManagerAction()) return;
@@ -2845,6 +2910,7 @@ export default function App() {
             }}
             onTriggerTestReminder={handleTriggerTestReminder}
             onSendPortalPush={handleSendPortalPush}
+            onUpdatePortalPush={handleUpdatePortalPush}
             onDeletePortalPush={handleDeletePortalPush}
             onPreviewBorderPortal={() => setIsBorderPreview(true)}
             onToast={showToast}
@@ -2913,6 +2979,8 @@ export default function App() {
           setScrollToReportToken((t) => t + 1);
         }}
         onSendPortalPush={handleSendPortalPush}
+        onUpdatePortalPush={handleUpdatePortalPush}
+        onDeletePortalPush={handleDeletePortalPush}
         onOpenPortalScheduleSettings={() => setActiveTab('settings')}
       />
 

@@ -137,11 +137,20 @@ export async function ensureMessWorkspaceInitialized(
         localSeedState.settings.portalReminderTimes || ['09:00'],
         6
       ),
+      portalReminderTitle: clipStr(
+        localSeedState.settings.portalReminderTitle,
+        120,
+        '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার'
+      ),
       portalReminderMessage: clipStr(
         localSeedState.settings.portalReminderMessage,
         300,
         'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
       ),
+      portalReminderSound:
+        localSeedState.settings.portalReminderSound !== undefined
+          ? Boolean(localSeedState.settings.portalReminderSound)
+          : true,
       ownerId,
       updatedAt: serverTimestamp(),
     });
@@ -721,11 +730,17 @@ export function subscribeToMessData(
               Array.isArray(d.portalReminderTimes) && d.portalReminderTimes.length > 0
                 ? d.portalReminderTimes.map(String)
                 : fallback.settings.portalReminderTimes,
+            portalReminderTitle:
+              typeof d.portalReminderTitle === 'string' && d.portalReminderTitle.trim().length > 0
+                ? String(d.portalReminderTitle)
+                : fallback.settings.portalReminderTitle,
             portalReminderMessage:
               typeof d.portalReminderMessage === 'string' &&
               d.portalReminderMessage.trim().length > 0
                 ? String(d.portalReminderMessage)
                 : fallback.settings.portalReminderMessage,
+            portalReminderSound:
+              d.portalReminderSound !== undefined ? Boolean(d.portalReminderSound) : true,
           };
           emitState();
         }
@@ -1843,11 +1858,18 @@ function buildWorkspaceDocPayload(
         : ['09:00'],
       6
     ),
+    portalReminderTitle: clipStr(
+      settings.portalReminderTitle,
+      120,
+      '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার'
+    ),
     portalReminderMessage: clipStr(
       settings.portalReminderMessage,
       300,
       'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
     ),
+    portalReminderSound:
+      settings.portalReminderSound !== undefined ? Boolean(settings.portalReminderSound) : true,
     ownerId,
     updatedAt: serverTimestamp(),
   };
@@ -2126,6 +2148,29 @@ export async function sendPortalPushToCloud(params: {
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updatePortalPushInCloud(params: {
+  pushId: string;
+  title: string;
+  message: string;
+  playSound: boolean;
+  date: string;
+  time: string;
+}): Promise<void> {
+  const pid = safeDocId(params.pushId);
+  const path = `messes/${MESS_ID}/portalPushes/${pid}`;
+  try {
+    await updateDoc(doc(db, 'messes', MESS_ID, 'portalPushes', pid), {
+      title: clipStr(params.title, 120, '📢 ম্যানেজার নোটিফিকেশন'),
+      message: clipStr(params.message, 500, 'দয়া করে আজকের মিল এন্ট্রি দিন।'),
+      playSound: Boolean(params.playSound),
+      date: clipStr(params.date, 10),
+      time: clipStr(params.time, 20),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
