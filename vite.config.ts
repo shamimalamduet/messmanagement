@@ -21,6 +21,8 @@ export default defineConfig(() => {
           'portal-512x512.png',
           'portal-maskable-512x512.png',
           'border-manifest.webmanifest',
+          'portal-sw.js',
+          'sw-notifications.js',
         ],
         manifest: {
           id: '/',
@@ -58,6 +60,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           navigateFallback: null,
+          importScripts: ['/sw-notifications.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
           runtimeCaching: [
             {
@@ -130,8 +133,8 @@ export default defineConfig(() => {
           });
         },
       },
-      // Keep /border/index.html bound strictly to /border-manifest.webmanifest so
-      // Manager App (/) and Border Entry Portal (/border/) remain two separate PWAs / APKs.
+      // Keep /border/index.html bound strictly to /border-manifest.webmanifest and /portal-sw.js
+      // so Manager App (/) and Border Entry Portal (/border/) remain two completely separate PWAs / APKs.
       {
         name: 'border-portal-manifest-override',
         enforce: 'post',
@@ -142,8 +145,12 @@ export default defineConfig(() => {
             if (!target.includes('/border')) {
               return html;
             }
-            const cleaned = html.replace(
+            let cleaned = html.replace(
               /<link\s+[^>]*href=["']\/manifest\.webmanifest["'][^>]*>\s*/gi,
+              ''
+            );
+            cleaned = cleaned.replace(
+              /<script\s+[^>]*id=["']vite-plugin-pwa:register(?:-dev)?-sw["'][^>]*>[\s\S]*?<\/script>\s*/gi,
               ''
             );
             if (cleaned.includes('/border-manifest.webmanifest')) {

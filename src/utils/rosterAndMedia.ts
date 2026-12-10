@@ -606,21 +606,43 @@ export function buildMonthlyRosterWhatsAppText(params: {
   return lines.join('\n');
 }
 
-function compressReceiptSource(
-  source: HTMLImageElement | HTMLVideoElement,
-  sourceWidth: number,
-  sourceHeight: number
+export interface NormalizedCropRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function normalizeCropRect(rect: NormalizedCropRect): NormalizedCropRect {
+  const minSize = 0.12;
+  const x = clamp01(rect.x);
+  const y = clamp01(rect.y);
+  const w = Math.max(minSize, Math.min(1 - x, rect.w));
+  const h = Math.max(minSize, Math.min(1 - y, rect.h));
+  return { x, y, w, h };
+}
+
+function compressReceiptCanvasRegion(
+  source: HTMLImageElement | HTMLVideoElement | HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number
 ): string {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('ক্যানভাস তৈরি করা যায়নি।');
 
   const maxSideAttempts = [820, 640, 480];
-  const qualityAttempts = [0.68, 0.54, 0.42];
+  const qualityAttempts = [0.7, 0.56, 0.44];
   const MAX_CHARS = 150000;
 
-  const w = Math.max(1, sourceWidth);
-  const h = Math.max(1, sourceHeight);
+  const w = Math.max(1, Math.round(sw));
+  const h = Math.max(1, Math.round(sh));
 
   for (const maxSide of maxSideAttempts) {
     const scale = Math.min(1, maxSide / Math.max(w, h));
@@ -628,7 +650,7 @@ function compressReceiptSource(
     canvas.height = Math.max(1, Math.round(h * scale));
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+    ctx.drawImage(source, sx, sy, w, h, 0, 0, canvas.width, canvas.height);
 
     for (const q of qualityAttempts) {
       const out = canvas.toDataURL('image/jpeg', q);
@@ -641,8 +663,36 @@ function compressReceiptSource(
   throw new Error('ছবিটি অনেক বড় — অনুগ্রহ করে ছোট বা কম রেজোলিউশনের ছবি দিন।');
 }
 
-/** Compresses a receipt/memo image File client-side into a compact JPEG data URL (<= 140KB) */
-export async function compressReceiptImageFile(file: File): Promise<string> {
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('ছবিটি পড়া যায়নি।'));
+    el.src = src;
+  });
+}
+
+function renderSourceToRawDataUrl(
+  source: HTMLImageElement | HTMLVideoElement,
+  sourceWidth: number,
+  sourceHeight: number
+): string {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('ক্যানভাস তৈরি করা যায়নি।');
+  const w = Math.max(1, sourceWidth);
+  const h = Math.max(1, sourceHeight);
+  const scale = Math.min(1, 1400 / Math.max(w, h));
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+
+/** Reads an uploaded or camera-picked image File into a crisp intermediate JPEG data URL ready for cropping */
+export async function readReceiptFileForCrop(file: File): Promise<string> {
   if (!file.type.startsWith('image/')) {
     throw new Error('শুধুমাত্র ছবির ফাইল (JPG, PNG, WebP) আপলোড করা যাবে।');
   }
@@ -652,15 +702,221 @@ export async function compressReceiptImageFile(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('ছবি পড়া যায়নি।'));
     reader.readAsDataURL(file);
   });
+  const img = await loadImageElement(dataUrl);
+  return renderSourceToRawDataUrl(img, img.width || 1, img.height || 1);
+}
 
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('ছবিটি সঠিক নয়।'));
-    el.src = dataUrl;
-  });
+/** Captures the current live video frame into a crisp intermediate JPEG data URL ready for auto-crop */
+export function captureVideoFrameForCrop(video: HTMLVideoElement): string {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) {
+    throw new Error('ক্যামেরা এখনো প্রস্তুত হয়নি। এক মুহূর্ত পর আবার চেষ্টা করুন।');
+  }
+  return renderSourceToRawDataUrl(video, vw, vh);
+}
 
-  return compressReceiptSource(img, img.width || 1, img.height || 1);
+/** Rotates an intermediate receipt image 90 degrees clockwise */
+export async function rotateReceiptImage90(dataUrl: string): Promise<string> {
+  const img = await loadImageElement(dataUrl);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('ক্যানভাস তৈরি করা যায়নি।');
+  canvas.width = Math.max(1, img.height);
+  canvas.height = Math.max(1, img.width);
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  return canvas.toDataURL('image/jpeg', 0.88);
+}
+
+/**
+ * Automatically detects the likely receipt / paper voucher bounding rectangle [0..1]
+ * by comparing outer-border background color/luminance and local printed-text edge energy.
+ */
+export async function detectReceiptCropRect(dataUrl: string): Promise<NormalizedCropRect> {
+  const fallbackRect: NormalizedCropRect = { x: 0.08, y: 0.06, w: 0.84, h: 0.88 };
+  try {
+    const img = await loadImageElement(dataUrl);
+    const maxAnalysis = 220;
+    const scale = Math.min(1, maxAnalysis / Math.max(img.width || 1, img.height || 1));
+    const aw = Math.max(32, Math.round((img.width || 1) * scale));
+    const ah = Math.max(32, Math.round((img.height || 1) * scale));
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return fallbackRect;
+    canvas.width = aw;
+    canvas.height = ah;
+    ctx.drawImage(img, 0, 0, aw, ah);
+    const { data } = ctx.getImageData(0, 0, aw, ah);
+
+    // 1. Estimate background RGB/luminance from outer 6% border ring
+    const ringX = Math.max(2, Math.round(aw * 0.06));
+    const ringY = Math.max(2, Math.round(ah * 0.06));
+    let bgR = 0;
+    let bgG = 0;
+    let bgB = 0;
+    let bgCount = 0;
+
+    const luma = new Float32Array(aw * ah);
+    for (let y = 0; y < ah; y++) {
+      for (let x = 0; x < aw; x++) {
+        const idx = (y * aw + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        luma[y * aw + x] = lum;
+        if (x < ringX || x >= aw - ringX || y < ringY || y >= ah - ringY) {
+          bgR += r;
+          bgG += g;
+          bgB += b;
+          bgCount++;
+        }
+      }
+    }
+
+    if (bgCount === 0) return fallbackRect;
+    bgR /= bgCount;
+    bgG /= bgCount;
+    bgB /= bgCount;
+    const bgLum = 0.299 * bgR + 0.587 * bgG + 0.114 * bgB;
+
+    // 2. Score every pixel by foreground contrast + local text/edge gradient
+    const rowScores = new Float32Array(ah);
+    const colScores = new Float32Array(aw);
+
+    for (let y = 1; y < ah - 1; y++) {
+      for (let x = 1; x < aw - 1; x++) {
+        const p = y * aw + x;
+        const idx = p * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const lum = luma[p];
+
+        const grad =
+          Math.abs(lum - luma[p - 1]) +
+          Math.abs(lum - luma[p + 1]) +
+          Math.abs(lum - luma[p - aw]) +
+          Math.abs(lum - luma[p + aw]);
+
+        const bgDist =
+          (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB)) / 3;
+
+        // Reward paper brightness vs darker background, color separation, and ink/line edges
+        const paperBoost = lum > bgLum + 18 ? (lum - bgLum) * 0.75 : 0;
+        const maxCh = Math.max(r, g, b);
+        const minCh = Math.min(r, g, b);
+        const lowSatPaper = maxCh > 155 && maxCh - minCh < 48 ? 14 : 0;
+
+        const score =
+          (bgDist > 18 ? bgDist : 0) +
+          (grad > 28 ? grad * 0.65 : 0) +
+          paperBoost +
+          lowSatPaper;
+
+        rowScores[y] += score / aw;
+        colScores[x] += score / ah;
+      }
+    }
+
+    const findSpan = (scores: Float32Array): [number, number] | null => {
+      const len = scores.length;
+      if (len < 10) return null;
+      // Smooth with 3-tap window
+      const smoothed = new Float32Array(len);
+      for (let i = 0; i < len; i++) {
+        const prev = scores[Math.max(0, i - 1)];
+        const curr = scores[i];
+        const next = scores[Math.min(len - 1, i + 1)];
+        smoothed[i] = (prev + curr * 2 + next) / 4;
+      }
+      const sorted = Array.from(smoothed).sort((a, b) => a - b);
+      const lowNoise = sorted[Math.floor(len * 0.12)] || 0;
+      const peak = sorted[Math.floor(len * 0.9)] || 0;
+      const range = peak - lowNoise;
+      if (range < 5) return null;
+
+      const thresh = lowNoise + range * 0.24;
+      let start = -1;
+      let end = -1;
+      for (let i = 1; i < len - 1; i++) {
+        if (smoothed[i] >= thresh) {
+          start = i;
+          break;
+        }
+      }
+      for (let i = len - 2; i >= 1; i--) {
+        if (smoothed[i] >= thresh) {
+          end = i;
+          break;
+        }
+      }
+      if (start < 0 || end <= start) return null;
+      return [start / len, end / len];
+    };
+
+    const ySpan = findSpan(rowScores);
+    const xSpan = findSpan(colScores);
+    if (!xSpan || !ySpan) return fallbackRect;
+
+    const padX = 0.028;
+    const padY = 0.028;
+    let x1 = clamp01(xSpan[0] - padX);
+    let x2 = clamp01(xSpan[1] + padX);
+    let y1 = clamp01(ySpan[0] - padY);
+    let y2 = clamp01(ySpan[1] + padY);
+
+    let w = x2 - x1;
+    let h = y2 - y1;
+
+    // Guard against implausibly tiny crop or no-op full frame
+    if (w < 0.22 || h < 0.22) {
+      return fallbackRect;
+    }
+    if (w > 0.96 && h > 0.96) {
+      // Gently trim tiny outer viewfinder border so user still gets a clean crop box they can tweak
+      x1 = 0.04;
+      y1 = 0.04;
+      w = 0.92;
+      h = 0.92;
+    }
+
+    return normalizeCropRect({ x: x1, y: y1, w, h });
+  } catch {
+    return fallbackRect;
+  }
+}
+
+/** Crops the selected rectangle from a data URL and compresses into a compact JPEG (<= 150KB) */
+export async function cropAndCompressReceiptDataUrl(
+  dataUrl: string,
+  cropRect: NormalizedCropRect
+): Promise<string> {
+  const img = await loadImageElement(dataUrl);
+  const iw = img.width || 1;
+  const ih = img.height || 1;
+  const norm = normalizeCropRect(cropRect);
+  const sx = Math.max(0, Math.round(norm.x * iw));
+  const sy = Math.max(0, Math.round(norm.y * ih));
+  const sw = Math.max(16, Math.round(norm.w * iw));
+  const sh = Math.max(16, Math.round(norm.h * ih));
+  return compressReceiptCanvasRegion(
+    img,
+    sx,
+    sy,
+    Math.min(iw - sx, sw),
+    Math.min(ih - sy, sh)
+  );
+}
+
+/** Compresses a receipt/memo image File client-side into a compact JPEG data URL (<= 140KB) */
+export async function compressReceiptImageFile(file: File): Promise<string> {
+  const raw = await readReceiptFileForCrop(file);
+  const img = await loadImageElement(raw);
+  return compressReceiptCanvasRegion(img, 0, 0, img.width || 1, img.height || 1);
 }
 
 /** Captures and compresses the current frame from a live camera HTMLVideoElement into a compact JPEG data URL (<= 140KB) */
@@ -670,7 +926,7 @@ export function compressReceiptVideoFrame(video: HTMLVideoElement): string {
   if (!vw || !vh) {
     throw new Error('ক্যামেরা এখনো প্রস্তুত হয়নি। এক মুহূর্ত পর আবার চেষ্টা করুন।');
   }
-  return compressReceiptSource(video, vw, vh);
+  return compressReceiptCanvasRegion(video, 0, 0, vw, vh);
 }
 
 /** Normalizes a Bangladeshi phone number for wa.me links */

@@ -33,5 +33,19 @@
   <body class="bg-[#F6F8FB] text-slate-900 antialiased selection:bg-sky-100 selection:text-sky-900">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker
+            .register('/portal-sw.js', { scope: '/border/' })
+            .then(function (reg) {
+              if (reg && 'periodicSync' in reg && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+                reg.periodicSync.register('messkhata-portal-reminder', { minInterval: 15 * 60 * 1000 }).catch(function () {});
+              }
+            })
+            .catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>

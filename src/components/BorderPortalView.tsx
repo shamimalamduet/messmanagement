@@ -88,6 +88,7 @@ import {
   formatAlignedTextTable,
   wrapCodeBlock,
 } from '../utils/textTable';
+import { PORTAL_FIREBASE_TARGETS } from '../firebase';
 
 interface BorderPortalViewProps {
   members: Member[];
@@ -370,6 +371,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       return true;
     }
   });
+  const [dismissedPermissionPrompt, setDismissedPermissionPrompt] = useState<boolean>(false);
   const firedSchedRef = useRef<Set<string>>(new Set());
   const seenPushIdsRef = useRef<Set<string>>(new Set(readStoredIdList(PORTAL_SEEN_PUSHES_KEY)));
   const pushesInitializedRef = useRef<boolean>(false);
@@ -443,7 +445,77 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     [portalPushes, readDrawerIds]
   );
 
+  const postMessageToPortalSW = useCallback(async (payload: Record<string, unknown>) => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+    try {
+      let reg = await navigator.serviceWorker.getRegistration('/border/');
+      if (
+        !reg &&
+        typeof document !== 'undefined' &&
+        document.documentElement?.dataset?.portalMode === 'border'
+      ) {
+        reg = await navigator.serviceWorker.register('/portal-sw.js', { scope: '/border/' });
+      }
+      const targetWorker = reg?.active || reg?.waiting || reg?.installing;
+      if (targetWorker) {
+        targetWorker.postMessage(payload);
+      }
+      return reg || null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const syncConfigToPortalSW = useCallback(
+    async (triggerCheck = false) => {
+      const reg = await postMessageToPortalSW({
+        type: 'SYNC_PORTAL_CONFIG',
+        config: {
+          messName: settings.messName,
+          portalReminderEnabled: settings.portalReminderEnabled !== false,
+          portalReminderTimes: configuredPortalTimes,
+          portalReminderTitle:
+            settings.portalReminderTitle?.trim() || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার',
+          portalReminderMessage:
+            settings.portalReminderMessage?.trim() ||
+            'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
+          portalReminderSound: settings.portalReminderSound !== false,
+          portalLocalSound,
+          projectId: PORTAL_FIREBASE_TARGETS.projectId,
+          databaseId: PORTAL_FIREBASE_TARGETS.databaseId,
+          apiKey: PORTAL_FIREBASE_TARGETS.apiKey,
+        },
+        markSchedKeys: Array.from(firedSchedRef.current).map((k) =>
+          k.replace(PORTAL_SCHED_FIRED_PREFIX, '')
+        ),
+        markPushIds: Array.from(seenPushIdsRef.current),
+      });
+      if (triggerCheck && reg) {
+        const target = reg.active || reg.waiting;
+        if (target) {
+          target.postMessage({ type: 'CHECK_PORTAL_NOTIFICATIONS_NOW' });
+        }
+      }
+      return reg;
+    },
+    [
+      postMessageToPortalSW,
+      settings.messName,
+      settings.portalReminderEnabled,
+      settings.portalReminderTitle,
+      settings.portalReminderMessage,
+      settings.portalReminderSound,
+      configuredPortalTimes,
+      portalLocalSound,
+    ]
+  );
+
+  useEffect(() => {
+    void syncConfigToPortalSW(false);
+  }, [syncConfigToPortalSW]);
+
   const handleRequestPortalNotifications = async () => {
+    ensureNotificationAudioUnlocked();
     if (typeof window === 'undefined' || !('Notification' in window)) {
       if (onToast) {
         onToast('এই ব্রাউজারে নেটিভ নোটিফিকেশন সাপোর্ট করে না; ইন-অ্যাপ অ্যালার্ট কাজ করবে।', 'info');
@@ -454,13 +526,32 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       const perm = await Notification.requestPermission();
       setNotifPermission(perm);
       if (perm === 'granted') {
+        setDismissedPermissionPrompt(true);
+        const reg = await syncConfigToPortalSW(true);
+        if (reg && 'periodicSync' in reg) {
+          try {
+            const pSync = (reg as ServiceWorkerRegistration & {
+              periodicSync?: {
+                register: (tag: string, options?: { minInterval: number }) => Promise<void>;
+              };
+            }).periodicSync;
+            if (pSync) {
+              await pSync.register('messkhata-portal-reminder', {
+                minInterval: 15 * 60 * 1000,
+              });
+            }
+          } catch {
+            // Periodic Background Sync is optional across browsers
+          }
+        }
+        playReminderChime();
         void showNativeAppNotification({
-          title: `🔔 ${settings.messName} পোর্টাল নোটিফিকেশন চালু`,
-          body: 'এখন থেকে নির্ধারিত সময় ও ম্যানেজারের জরুরি বার্তা নোটিফিকেশন হিসেবে পাবেন।',
+          title: `🔔 ${settings.messName} ভাসমান নোটিফিকেশন চালু`,
+          body: 'এখন থেকে নির্ধারিত সময় ও ম্যানেজারের মেসেজ স্ক্রিনের উপরে ভেসে উঠবে।',
           tag: 'messkhata_portal_enabled',
           isPortal: true,
         });
-        if (onToast) onToast('🔔 পোর্টাল নোটিফিকেশন চালু হয়েছে!', 'success');
+        if (onToast) onToast('🔔 ভাসমান পোর্টাল নোটিফিকেশন চালু হয়েছে!', 'success');
       } else if (onToast) {
         onToast('নোটিফিকেশন অনুমতি দেওয়া হয়নি; ইন-অ্যাপ অ্যালার্ট চালু থাকবে।', 'info');
       }
@@ -541,6 +632,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         } catch {
           // Ignore storage errors
         }
+        void postMessageToPortalSW({ type: 'MARK_PORTAL_FIRED', schedKey: `${today}_${rTime}` });
 
         const customTitle =
           settings.portalReminderTitle?.trim() || '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার';
@@ -571,9 +663,22 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       }
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkPortalSchedule();
+        void postMessageToPortalSW({ type: 'CHECK_PORTAL_NOTIFICATIONS_NOW' });
+      }
+    };
+
     checkPortalSchedule();
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
     const interval = window.setInterval(checkPortalSchedule, 15000);
-    return () => window.clearInterval(interval);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.clearInterval(interval);
+    };
   }, [
     settings.portalReminderEnabled,
     settings.portalReminderTitle,
@@ -582,6 +687,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     settings.messName,
     portalLocalSound,
     configuredPortalTimes,
+    postMessageToPortalSW,
   ]);
 
   // Keep active push banner text updated if edited in Main App
@@ -635,6 +741,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
     if (freshToPop.length > 0) {
       const latest = freshToPop[0];
+      void postMessageToPortalSW({ type: 'MARK_PORTAL_FIRED', pushId: latest.id });
       const shouldPlay = latest.playSound !== false && portalLocalSound;
       setPortalAlertBanner({
         id: latest.id,
@@ -654,7 +761,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         silent: !shouldPlay,
       });
     }
-  }, [portalPushes, settings.messName, portalLocalSound]);
+  }, [portalPushes, settings.messName, portalLocalSound, postMessageToPortalSW]);
 
   const todayDhaka = getDhakaDateString();
   const tomorrowDhaka = shiftDateString(todayDhaka, 1);
@@ -1598,6 +1705,42 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
       {/* Main Centered Fresh Interface */}
       <main className="flex-1 w-full max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-5 space-y-3.5 sm:space-y-4">
+        {/* Floating / Background Notification One-Tap Permission Banner */}
+        {notifPermission === 'default' && !dismissedPermissionPrompt && (
+          <section className="rounded-2xl border border-sky-200 bg-sky-50/90 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-sky-100 text-sky-700 shrink-0">
+                <BellRing className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-slate-900">
+                  অ্যাপ খোলা না থাকলেও ভাসমান নোটিফিকেশন পান
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-relaxed">
+                  সকাল {configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')} ও ম্যানেজারের জরুরি মেসেজ স্ক্রিনের উপরে ভাসতে অনুমতি চালু করুন।
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              <button
+                type="button"
+                onClick={() => void handleRequestPortalNotifications()}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold whitespace-nowrap transition"
+              >
+                ভাসমান নোটিফিকেশন চালু করুন
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedPermissionPrompt(true)}
+                aria-label="বন্ধ করুন"
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-sky-100 hover:text-slate-700 transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </section>
+        )}
+
         {/* Live Alert Banner (Scheduled 09:00 or Instant Manager Push) */}
         {portalAlertBanner && (
           <section

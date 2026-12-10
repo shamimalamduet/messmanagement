@@ -2588,18 +2588,30 @@ export async function showNativeAppNotification(params: {
   const icon = params.isPortal ? '/portal-192x192.png' : '/pwa-192x192.png';
   const badge = params.isPortal ? '/portal-192x192.png' : '/pwa-192x192.png';
   const isSilent = Boolean(params.silent);
+  const tag = params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`;
+  const targetUrl = params.isPortal ? '/border/' : '/';
 
   try {
     if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
+      const reg =
+        (params.isPortal
+          ? await navigator.serviceWorker.getRegistration('/border/')
+          : undefined) ||
+        (await navigator.serviceWorker.getRegistration()) ||
+        (await navigator.serviceWorker.ready.catch(() => undefined));
       if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(params.title, {
+        const options = {
           body: params.body,
           icon,
           badge,
-          tag: params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`,
+          tag,
+          renotify: true,
+          requireInteraction: true,
           silent: isSilent,
-        });
+          vibrate: isSilent ? undefined : [260, 100, 260],
+          data: { url: targetUrl },
+        } as NotificationOptions;
+        await reg.showNotification(params.title, options);
         return true;
       }
     }
@@ -2608,13 +2620,22 @@ export async function showNativeAppNotification(params: {
   }
 
   try {
-    new Notification(params.title, {
+    const n = new Notification(params.title, {
       body: params.body,
       icon,
       badge,
-      tag: params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`,
+      tag,
       silent: isSilent,
+      requireInteraction: true,
     });
+    n.onclick = () => {
+      try {
+        window.focus();
+      } catch {
+        // Ignore focus errors
+      }
+      n.close();
+    };
     return true;
   } catch {
     return false;

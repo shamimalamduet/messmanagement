@@ -130,8 +130,27 @@ const NAV_ITEMS: {
   { id: 'settings', desktopLabel: 'সেটিংস', mobileLabel: 'সেটিংস', icon: Settings },
 ];
 
+const MANAGER_SCHED_FIRED_PREFIX = 'messkhata_manager_sched_fired_';
+
+function parseManagerHHMMToMinutes(hhmm: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (Number.isNaN(h) || Number.isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
 function checkIsBorderUrl(): boolean {
   if (typeof window === 'undefined') return false;
+  if (
+    typeof document !== 'undefined' &&
+    document.documentElement?.dataset?.portalMode === 'border'
+  ) {
+    return true;
+  }
   const params = new URLSearchParams(window.location.search);
   const hash = window.location.hash.toLowerCase();
   const path = window.location.pathname.toLowerCase();
@@ -422,42 +441,94 @@ export default function App() {
   useEffect(() => {
     if (isBorderUrlMode || isBorderPreview || !state.settings.reminderEnabled) return;
 
+    const wasFiredToday = (storageKey: string): boolean => {
+      if (firedRemindersRef.current.has(storageKey)) return true;
+      try {
+        return window.localStorage.getItem(storageKey) === '1';
+      } catch {
+        return false;
+      }
+    };
+
+    const markFiredToday = (storageKey: string) => {
+      firedRemindersRef.current.add(storageKey);
+      try {
+        window.localStorage.setItem(storageKey, '1');
+      } catch {
+        // Ignore storage errors
+      }
+    };
+
     const checkSchedule = () => {
       const today = getDhakaDateString();
       const nowHHMM = getDhakaTimeString();
+      const nowMins = parseManagerHHMMToMinutes(nowHHMM);
+      if (nowMins === null) return;
+
+      const customTitle =
+        state.settings.reminderTitle?.trim() || '⏰ ম্যানেজার মিল রিমাইন্ডার';
+      const customMessage =
+        state.settings.reminderMessage?.trim() ||
+        `সকাল ${formatTime12Bn(state.settings.morningDeadline)} এর মধ্যে আজকের মিল এন্ট্রি নিশ্চিত করুন।`;
 
       for (const rTime of state.settings.reminderTimes) {
-        const key = `rem_${today}_${rTime}`;
-        if (nowHHMM === rTime && !firedRemindersRef.current.has(key)) {
-          firedRemindersRef.current.add(key);
+        const schedMins = parseManagerHHMMToMinutes(rTime);
+        if (schedMins === null) continue;
+        const diff = nowMins - schedMins;
+        if (diff < 0 || diff > 30) continue;
+
+        const key = `${MANAGER_SCHED_FIRED_PREFIX}rem_${today}_${rTime}`;
+        if (!wasFiredToday(key)) {
+          markFiredToday(key);
           fireReminderAlarm(
-            '⏰ মিল এন্ট্রি রিমাইন্ডার',
-            `সকাল ${formatTime12Bn(state.settings.morningDeadline)} এর মধ্যে আজকের মিল এন্ট্রি নিশ্চিত করুন।`,
+            `${customTitle} (${formatTime12Bn(rTime)})`,
+            customMessage,
             nowHHMM
           );
+          break;
         }
       }
 
       for (const sTime of state.settings.scheduledReportTimes) {
-        const key = `rep_${today}_${sTime}`;
-        if (nowHHMM === sTime && !firedRemindersRef.current.has(key)) {
-          firedRemindersRef.current.add(key);
+        const schedMins = parseManagerHHMMToMinutes(sTime);
+        if (schedMins === null) continue;
+        const diff = nowMins - schedMins;
+        if (diff < 0 || diff > 30) continue;
+
+        const key = `${MANAGER_SCHED_FIRED_PREFIX}rep_${today}_${sTime}`;
+        if (!wasFiredToday(key)) {
+          markFiredToday(key);
           fireReminderAlarm(
             '📊 দৈনিক রিপোর্ট শেয়ারের সময়',
             `এখন ${formatTime12Bn(sTime)} — দৈনিক মিল রিপোর্ট PNG আকারে WhatsApp ও ইমেইলে শেয়ার করুন।`,
             nowHHMM
           );
+          break;
         }
       }
     };
 
-    const interval = window.setInterval(checkSchedule, 20000);
-    return () => window.clearInterval(interval);
+    checkSchedule();
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkSchedule();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', checkSchedule);
+    const interval = window.setInterval(checkSchedule, 15000);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', checkSchedule);
+      window.clearInterval(interval);
+    };
   }, [
     isBorderUrlMode,
     isBorderPreview,
     state.settings.reminderEnabled,
     state.settings.reminderTimes,
+    state.settings.reminderTitle,
+    state.settings.reminderMessage,
     state.settings.scheduledReportTimes,
     state.settings.morningDeadline,
     fireReminderAlarm,
@@ -2431,12 +2502,18 @@ export default function App() {
   );
 
   const handleTriggerTestReminder = useCallback(() => {
-    fireReminderAlarm(
-      '⏰ টেস্ট মিল রিমাইন্ডার অ্যালার্ম',
-      `সকাল ${formatTime12Bn(state.settings.morningDeadline)} এর মধ্যে সকল বর্ডার তাদের আজকের মিল এন্ট্রি দিন।`,
-      getDhakaTimeString()
-    );
-  }, [fireReminderAlarm, state.settings.morningDeadline]);
+    const customTitle =
+      state.settings.reminderTitle?.trim() || '⏰ ম্যানেজার মিল রিমাইন্ডার';
+    const customMessage =
+      state.settings.reminderMessage?.trim() ||
+      `সকাল ${formatTime12Bn(state.settings.morningDeadline)} এর মধ্যে সকল বর্ডার তাদের আজকের মিল এন্ট্রি দিন।`;
+    fireReminderAlarm(customTitle, customMessage, getDhakaTimeString());
+  }, [
+    fireReminderAlarm,
+    state.settings.morningDeadline,
+    state.settings.reminderTitle,
+    state.settings.reminderMessage,
+  ]);
 
   const handleSendPortalPush = useCallback(
     async (payload: { title: string; message: string; playSound?: boolean }) => {

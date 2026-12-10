@@ -3,13 +3,24 @@ import {
   AlertTriangle,
   Camera,
   Check,
+  Crop,
   Loader2,
+  Maximize2,
   RefreshCw,
   RotateCcw,
+  RotateCw,
+  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
-import { compressReceiptImageFile, compressReceiptVideoFrame } from '../utils/rosterAndMedia';
+import {
+  captureVideoFrameForCrop,
+  cropAndCompressReceiptDataUrl,
+  detectReceiptCropRect,
+  NormalizedCropRect,
+  readReceiptFileForCrop,
+  rotateReceiptImage90,
+} from '../utils/rosterAndMedia';
 
 interface ReceiptPhotoPickerProps {
   label?: string;
@@ -20,6 +31,30 @@ interface ReceiptPhotoPickerProps {
   onPreview?: (dataUrl: string) => void;
   compact?: boolean;
 }
+
+type DragHandle =
+  | 'move'
+  | 'nw'
+  | 'ne'
+  | 'sw'
+  | 'se'
+  | 'n'
+  | 's'
+  | 'e'
+  | 'w';
+
+interface DragSession {
+  handle: DragHandle;
+  startX: number;
+  startY: number;
+  originRect: NormalizedCropRect;
+  boxWidth: number;
+  boxHeight: number;
+}
+
+const DEFAULT_CROP: NormalizedCropRect = { x: 0.08, y: 0.06, w: 0.84, h: 0.88 };
+const FULL_CROP: NormalizedCropRect = { x: 0, y: 0, w: 1, h: 1 };
+const MIN_CROP_SIZE = 0.14;
 
 export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
   label = 'রশিদ / মেমোর ছবি (ঐচ্ছিক)',
@@ -34,13 +69,19 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
   const nativeCameraInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const cropStageRef = useRef<HTMLDivElement>(null);
+  const dragSessionRef = useRef<DragSession | null>(null);
 
   const [compressing, setCompressing] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
-  const [capturedPreview, setCapturedPreview] = useState<string | null>(null);
+  const [capturedRaw, setCapturedRaw] = useState<string | null>(null);
+  const [captureSourceKind, setCaptureSourceKind] = useState<'camera' | 'file'>('camera');
+  const [cropRect, setCropRect] = useState<NormalizedCropRect>(DEFAULT_CROP);
+  const [detectingCrop, setDetectingCrop] = useState(false);
+  const [applyingCrop, setApplyingCrop] = useState(false);
   const [internalPreviewOpen, setInternalPreviewOpen] = useState(false);
 
   const stopCameraStream = useCallback(() => {
@@ -70,7 +111,9 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
 
       if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
         setCameraLoading(false);
-        setCameraError('এই ব্রাউজারে সরাসরি ক্যামেরা সমর্থিত নয়। নিচের বাটন থেকে ডিভাইস ক্যামেরা খুলুন।');
+        setCameraError(
+          'এই ব্রাউজারে সরাসরি ক্যামেরা সমর্থিত নয়। নিচের বাটন থেকে ডিভাইস ক্যামেরা খুলুন।'
+        );
         return;
       }
 
@@ -86,7 +129,6 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
             audio: false,
           });
         } catch {
-          // Fallback to any available video device if preferred facingMode fails
           stream = await navigator.mediaDevices.getUserMedia({
             video: true,
             audio: false,
@@ -109,7 +151,9 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
         } else if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
           setCameraError('এই ডিভাইসে কোনো ক্যামেরা পাওয়া যায়নি। নিচ থেকে ছবি আপলোড করুন।');
         } else {
-          setCameraError('ক্যামেরা চালু করা যায়নি। নিচের বাটন দিয়ে ডিভাইস ক্যামেরা বা ছবি বেছে নিন।');
+          setCameraError(
+            'ক্যামেরা চালু করা যায়নি। নিচের বাটন দিয়ে ডিভাইস ক্যামেরা বা ছবি বেছে নিন।'
+          );
         }
       } finally {
         setCameraLoading(false);
@@ -119,7 +163,7 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
   );
 
   useEffect(() => {
-    if (cameraOpen && !capturedPreview) {
+    if (cameraOpen && !capturedRaw) {
       void startCameraStream(facingMode);
     } else {
       stopCameraStream();
@@ -127,25 +171,43 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
     return () => {
       stopCameraStream();
     };
-  }, [cameraOpen, capturedPreview, facingMode, startCameraStream, stopCameraStream]);
+  }, [cameraOpen, capturedRaw, facingMode, startCameraStream, stopCameraStream]);
 
   const closeCameraModal = useCallback(() => {
     stopCameraStream();
-    setCapturedPreview(null);
+    dragSessionRef.current = null;
+    setCapturedRaw(null);
     setCameraError(null);
     setCameraOpen(false);
   }, [stopCameraStream]);
+
+  const openAutoCropForImage = useCallback(
+    async (rawDataUrl: string, sourceKind: 'camera' | 'file') => {
+      stopCameraStream();
+      setCaptureSourceKind(sourceKind);
+      setCapturedRaw(rawDataUrl);
+      setCropRect(DEFAULT_CROP);
+      setCameraError(null);
+      setCameraOpen(true);
+      setDetectingCrop(true);
+      try {
+        const detected = await detectReceiptCropRect(rawDataUrl);
+        setCropRect(detected);
+      } finally {
+        setDetectingCrop(false);
+      }
+    },
+    [stopCameraStream]
+  );
 
   const handleFilePicked = async (file: File | undefined, inputEl: HTMLInputElement | null) => {
     if (!file) return;
     setBusy(true);
     try {
-      const compressed = await compressReceiptImageFile(file);
-      onChange(compressed);
-      onNotify?.('🧾 রশিদের ছবি সংযুক্ত হয়েছে!', 'success');
-      if (cameraOpen) closeCameraModal();
+      const rawDataUrl = await readReceiptFileForCrop(file);
+      await openAutoCropForImage(rawDataUrl, 'file');
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : 'রশিদের ছবি আপলোড করা যায়নি।', 'error');
+      onNotify?.(err instanceof Error ? err.message : 'রশিদের ছবি খোলা যায়নি।', 'error');
     } finally {
       setBusy(false);
       if (inputEl) inputEl.value = '';
@@ -157,27 +219,147 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
       nativeCameraInputRef.current?.click();
       return;
     }
-    setCapturedPreview(null);
+    setCapturedRaw(null);
     setCameraError(null);
+    setCaptureSourceKind('camera');
     setCameraOpen(true);
   };
 
   const handleCaptureSnapshot = () => {
     if (!videoRef.current) return;
     try {
-      const compressed = compressReceiptVideoFrame(videoRef.current);
-      stopCameraStream();
-      setCapturedPreview(compressed);
+      const raw = captureVideoFrameForCrop(videoRef.current);
+      void openAutoCropForImage(raw, 'camera');
     } catch (err) {
       onNotify?.(err instanceof Error ? err.message : 'ছবি তোলা যায়নি।', 'error');
     }
   };
 
-  const handleUseCaptured = () => {
-    if (!capturedPreview) return;
-    onChange(capturedPreview);
-    onNotify?.('📸 ক্যামেরায় তোলা রশিদের ছবি সংযুক্ত হয়েছে!', 'success');
-    closeCameraModal();
+  const handleReRunAutoCrop = async () => {
+    if (!capturedRaw || detectingCrop) return;
+    setDetectingCrop(true);
+    try {
+      const detected = await detectReceiptCropRect(capturedRaw);
+      setCropRect(detected);
+    } finally {
+      setDetectingCrop(false);
+    }
+  };
+
+  const handleRotateCaptured = async () => {
+    if (!capturedRaw || detectingCrop || applyingCrop) return;
+    setDetectingCrop(true);
+    try {
+      const rotated = await rotateReceiptImage90(capturedRaw);
+      setCapturedRaw(rotated);
+      const detected = await detectReceiptCropRect(rotated);
+      setCropRect(detected);
+    } catch {
+      onNotify?.('ছবি ঘোরানো যায়নি।', 'error');
+    } finally {
+      setDetectingCrop(false);
+    }
+  };
+
+  const handleUseCaptured = async () => {
+    if (!capturedRaw || applyingCrop) return;
+    setApplyingCrop(true);
+    setBusy(true);
+    try {
+      const croppedDataUrl = await cropAndCompressReceiptDataUrl(capturedRaw, cropRect);
+      onChange(croppedDataUrl);
+      onNotify?.('✂️ ক্রপ করা রশিদের ছবি সংযুক্ত হয়েছে!', 'success');
+      closeCameraModal();
+    } catch (err) {
+      onNotify?.(
+        err instanceof Error ? err.message : 'ক্রপ করা ছবি সেভ করা যায়নি।',
+        'error'
+      );
+    } finally {
+      setApplyingCrop(false);
+      setBusy(false);
+    }
+  };
+
+  const handleRetake = () => {
+    if (captureSourceKind === 'file') {
+      closeCameraModal();
+      uploadInputRef.current?.click();
+      return;
+    }
+    setCapturedRaw(null);
+  };
+
+  const startCropDrag = (handle: DragHandle, e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const stageEl = cropStageRef.current;
+    if (!stageEl) return;
+    const rect = stageEl.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+
+    dragSessionRef.current = {
+      handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      originRect: { ...cropRect },
+      boxWidth: rect.width,
+      boxHeight: rect.height,
+    };
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const session = dragSessionRef.current;
+      if (!session) return;
+
+      const dx = (moveEvent.clientX - session.startX) / session.boxWidth;
+      const dy = (moveEvent.clientY - session.startY) / session.boxHeight;
+      const orig = session.originRect;
+      const origRight = orig.x + orig.w;
+      const origBottom = orig.y + orig.h;
+
+      if (session.handle === 'move') {
+        const nextX = Math.max(0, Math.min(1 - orig.w, orig.x + dx));
+        const nextY = Math.max(0, Math.min(1 - orig.h, orig.y + dy));
+        setCropRect({ x: nextX, y: nextY, w: orig.w, h: orig.h });
+        return;
+      }
+
+      let left = orig.x;
+      let top = orig.y;
+      let right = origRight;
+      let bottom = origBottom;
+
+      if (session.handle.includes('w')) {
+        left = Math.max(0, Math.min(origRight - MIN_CROP_SIZE, orig.x + dx));
+      }
+      if (session.handle.includes('e')) {
+        right = Math.min(1, Math.max(orig.x + MIN_CROP_SIZE, origRight + dx));
+      }
+      if (session.handle.includes('n')) {
+        top = Math.max(0, Math.min(origBottom - MIN_CROP_SIZE, orig.y + dy));
+      }
+      if (session.handle.includes('s')) {
+        bottom = Math.min(1, Math.max(orig.y + MIN_CROP_SIZE, origBottom + dy));
+      }
+
+      setCropRect({
+        x: left,
+        y: top,
+        w: Math.max(MIN_CROP_SIZE, right - left),
+        h: Math.max(MIN_CROP_SIZE, bottom - top),
+      });
+    };
+
+    const handlePointerUp = () => {
+      dragSessionRef.current = null;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
   };
 
   const handleClear = () => {
@@ -191,6 +373,8 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
     if (onPreview) onPreview(value);
     else setInternalPreviewOpen(true);
   };
+
+  const cropAreaPct = Math.round(cropRect.w * cropRect.h * 100);
 
   return (
     <div>
@@ -288,7 +472,7 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
             ) : (
               <Upload className="w-3.5 h-3.5 text-slate-600 shrink-0" />
             )}
-            <span className="truncate">{compressing ? 'কমপ্রেস হচ্ছে...' : 'ছবি আপলোড'}</span>
+            <span className="truncate">{compressing ? 'প্রস্তুত হচ্ছে...' : 'ছবি আপলোড'}</span>
           </button>
 
           <button
@@ -305,23 +489,31 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
         </div>
       )}
 
-      {/* Live Camera Capture Modal */}
+      {/* Live Camera Capture & Smart Auto-Crop Modal */}
       {cameraOpen && (
         <div
-          className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+          className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="রশিদের ছবি তুলুন"
+          aria-label="রশিদের ছবি তুলুন ও ক্রপ করুন"
         >
           <div className="w-full max-w-md bg-slate-900 border border-slate-700 rounded-2xl overflow-hidden shadow-2xl text-white">
             {/* Modal Header */}
             <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-slate-800">
               <div className="flex items-center gap-2 min-w-0">
-                <Camera className="w-4 h-4 text-teal-400 shrink-0" />
-                <span className="text-sm font-semibold truncate">রশিদ / মেমোর ছবি তুলুন</span>
+                {capturedRaw ? (
+                  <Crop className="w-4 h-4 text-teal-400 shrink-0" />
+                ) : (
+                  <Camera className="w-4 h-4 text-teal-400 shrink-0" />
+                )}
+                <span className="text-sm font-semibold truncate">
+                  {capturedRaw
+                    ? 'অটো ক্রপ — ভাউচারের অংশ নির্বাচন'
+                    : 'রশিদ / মেমোর ছবি তুলুন'}
+                </span>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                {!capturedPreview && !cameraError && (
+                {!capturedRaw && !cameraError && (
                   <button
                     type="button"
                     onClick={() =>
@@ -344,14 +536,148 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
               </div>
             </div>
 
-            {/* Viewfinder / Captured Preview / Error */}
-            <div className="relative bg-black aspect-[3/4] max-h-[62vh] w-full flex items-center justify-center overflow-hidden">
-              {capturedPreview ? (
-                <img
-                  src={capturedPreview}
-                  alt="তোলা রশিদের প্রিভিউ"
-                  className="w-full h-full object-contain bg-black"
-                />
+            {/* Viewfinder / Auto-Crop Canvas Stage / Error */}
+            <div className="relative bg-black aspect-[3/4] max-h-[60vh] w-full flex items-center justify-center overflow-hidden select-none">
+              {capturedRaw ? (
+                <div className="w-full h-full flex items-center justify-center p-2 sm:p-3">
+                  <div
+                    ref={cropStageRef}
+                    className="relative inline-flex items-center justify-center max-w-full max-h-full touch-none"
+                  >
+                    <img
+                      src={capturedRaw}
+                      alt="রশিদ ক্রপ প্রিভিউ"
+                      draggable={false}
+                      className="max-w-full max-h-[54vh] w-auto h-auto block rounded-md pointer-events-none select-none"
+                    />
+
+                    {/* Dimmed outside overlays (top, bottom, left, right) */}
+                    <div
+                      className="pointer-events-none absolute left-0 right-0 top-0 bg-slate-950/65"
+                      style={{ height: `${cropRect.y * 100}%` }}
+                    />
+                    <div
+                      className="pointer-events-none absolute left-0 right-0 bottom-0 bg-slate-950/65"
+                      style={{ height: `${Math.max(0, (1 - cropRect.y - cropRect.h) * 100)}%` }}
+                    />
+                    <div
+                      className="pointer-events-none absolute left-0 bg-slate-950/65"
+                      style={{
+                        top: `${cropRect.y * 100}%`,
+                        height: `${cropRect.h * 100}%`,
+                        width: `${cropRect.x * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute right-0 bg-slate-950/65"
+                      style={{
+                        top: `${cropRect.y * 100}%`,
+                        height: `${cropRect.h * 100}%`,
+                        width: `${Math.max(0, (1 - cropRect.x - cropRect.w) * 100)}%`,
+                      }}
+                    />
+
+                    {/* Interactive Selection Rectangle & Corner/Edge Drag Handles */}
+                    <div
+                      onPointerDown={(e) => startCropDrag('move', e)}
+                      className="absolute border-2 border-teal-400 cursor-move shadow-[0_0_0_1px_rgba(0,0,0,0.45)] touch-none"
+                      style={{
+                        left: `${cropRect.x * 100}%`,
+                        top: `${cropRect.y * 100}%`,
+                        width: `${cropRect.w * 100}%`,
+                        height: `${cropRect.h * 100}%`,
+                      }}
+                    >
+                      {/* Rule-of-thirds inner grid lines */}
+                      <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3">
+                        <div className="border-r border-b border-white/25" />
+                        <div className="border-r border-b border-white/25" />
+                        <div className="border-b border-white/25" />
+                        <div className="border-r border-b border-white/25" />
+                        <div className="border-r border-b border-white/25" />
+                        <div className="border-b border-white/25" />
+                        <div className="border-r border-white/25" />
+                        <div className="border-r border-white/25" />
+                        <div />
+                      </div>
+
+                      {/* 4 Corner Handles (large touch targets) */}
+                      <button
+                        type="button"
+                        aria-label="উপর-বাম কর্নার"
+                        onPointerDown={(e) => startCropDrag('nw', e)}
+                        className="absolute -top-3 -left-3 w-7 h-7 flex items-center justify-center cursor-nwse-resize touch-none"
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full bg-teal-400 border-2 border-white shadow" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="উপর-ডান কর্নার"
+                        onPointerDown={(e) => startCropDrag('ne', e)}
+                        className="absolute -top-3 -right-3 w-7 h-7 flex items-center justify-center cursor-nesw-resize touch-none"
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full bg-teal-400 border-2 border-white shadow" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="নিচ-বাম কর্নার"
+                        onPointerDown={(e) => startCropDrag('sw', e)}
+                        className="absolute -bottom-3 -left-3 w-7 h-7 flex items-center justify-center cursor-nesw-resize touch-none"
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full bg-teal-400 border-2 border-white shadow" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="নিচ-ডান কর্নার"
+                        onPointerDown={(e) => startCropDrag('se', e)}
+                        className="absolute -bottom-3 -right-3 w-7 h-7 flex items-center justify-center cursor-nwse-resize touch-none"
+                      >
+                        <span className="w-3.5 h-3.5 rounded-full bg-teal-400 border-2 border-white shadow" />
+                      </button>
+
+                      {/* 4 Edge Midpoint Handles */}
+                      <button
+                        type="button"
+                        aria-label="উপরের ধার"
+                        onPointerDown={(e) => startCropDrag('n', e)}
+                        className="absolute -top-2 left-1/2 -translate-x-1/2 w-10 h-4 flex items-center justify-center cursor-ns-resize touch-none"
+                      >
+                        <span className="w-6 h-1.5 rounded-full bg-teal-300 border border-white/80" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="নিচের ধার"
+                        onPointerDown={(e) => startCropDrag('s', e)}
+                        className="absolute -bottom-2 left-1/2 -translate-x-1/2 w-10 h-4 flex items-center justify-center cursor-ns-resize touch-none"
+                      >
+                        <span className="w-6 h-1.5 rounded-full bg-teal-300 border border-white/80" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="বামের ধার"
+                        onPointerDown={(e) => startCropDrag('w', e)}
+                        className="absolute top-1/2 -left-2 -translate-y-1/2 w-4 h-10 flex items-center justify-center cursor-ew-resize touch-none"
+                      >
+                        <span className="w-1.5 h-6 rounded-full bg-teal-300 border border-white/80" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="ডানের ধার"
+                        onPointerDown={(e) => startCropDrag('e', e)}
+                        className="absolute top-1/2 -right-2 -translate-y-1/2 w-4 h-10 flex items-center justify-center cursor-ew-resize touch-none"
+                      >
+                        <span className="w-1.5 h-6 rounded-full bg-teal-300 border border-white/80" />
+                      </button>
+                    </div>
+
+                    {detectingCrop && (
+                      <div className="absolute inset-0 bg-slate-950/65 flex flex-col items-center justify-center gap-2 text-xs text-teal-200 rounded-md">
+                        <Loader2 className="w-5 h-5 animate-spin text-teal-400" />
+                        <span>ভাউচারের অংশ অটো শনাক্ত হচ্ছে...</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               ) : cameraError ? (
                 <div className="p-6 text-center space-y-3 max-w-xs">
                   <div className="w-11 h-11 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
@@ -404,26 +730,71 @@ export const ReceiptPhotoPicker: React.FC<ReceiptPhotoPickerProps> = ({
             </div>
 
             {/* Modal Footer Controls */}
-            <div className="px-4 py-3.5 bg-slate-900 border-t border-slate-800 space-y-2.5">
-              {capturedPreview ? (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setCapturedPreview(null)}
-                    className="min-h-[42px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    আবার তুলুন
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleUseCaptured}
-                    className="min-h-[42px] px-4 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
-                  >
-                    <Check className="w-4 h-4" />
-                    ছবি সংযুক্ত করুন
-                  </button>
-                </div>
+            <div className="px-4 py-3 bg-slate-900 border-t border-slate-800 space-y-2.5">
+              {capturedRaw ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300">
+                    <span className="truncate">
+                      অটো সিলেকশন ({cropAreaPct}%) — কোণা ধরে ছোট-বড় করতে পারবেন
+                    </span>
+                  </div>
+
+                  {/* Quick Crop Tool Row */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={detectingCrop || applyingCrop}
+                      onClick={() => void handleReRunAutoCrop()}
+                      className="min-h-[34px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-teal-300 inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                      অটো ক্রপ
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detectingCrop || applyingCrop}
+                      onClick={() => setCropRect(FULL_CROP)}
+                      className="min-h-[34px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+                      পূর্ণ ছবি
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detectingCrop || applyingCrop}
+                      onClick={() => void handleRotateCaptured()}
+                      className="min-h-[34px] px-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center justify-center gap-1 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCw className="w-3.5 h-3.5 shrink-0" />
+                      ঘোরান ৯০°
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      disabled={applyingCrop}
+                      onClick={handleRetake}
+                      className="min-h-[42px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <RotateCcw className="w-4 h-4 shrink-0" />
+                      {captureSourceKind === 'camera' ? 'আবার তুলুন' : 'অন্য ছবি'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={detectingCrop || applyingCrop}
+                      onClick={() => void handleUseCaptured()}
+                      className="min-h-[42px] px-3 rounded-xl bg-teal-600 hover:bg-teal-500 disabled:opacity-50 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      {applyingCrop ? (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      ) : (
+                        <Check className="w-4 h-4 shrink-0" />
+                      )}
+                      ক্রপ ও সংযুক্ত
+                    </button>
+                  </div>
+                </>
               ) : !cameraError ? (
                 <>
                   <button

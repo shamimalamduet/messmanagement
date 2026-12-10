@@ -157,7 +157,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onSendPortalPush,
   onUpdatePortalPush,
   onDeletePortalPush,
-  onPreviewBorderPortal,
   onToast,
 }) => {
   // Local settings form draft
@@ -169,7 +168,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [scheduledStr, setScheduledStr] = useState(settings.scheduledReportTimes.join(', '));
   const [emailOnLateUpdate, setEmailOnLateUpdate] = useState(settings.emailOnLateUpdate);
   const [reminderEnabled, setReminderEnabled] = useState(settings.reminderEnabled);
-  const [reminderStr, setReminderStr] = useState(settings.reminderTimes.join(', '));
+  const [reminderTimesList, setReminderTimesList] = useState<string[]>(
+    settings.reminderTimes && settings.reminderTimes.length > 0
+      ? settings.reminderTimes
+      : ['09:30', '09:50']
+  );
+  const [newManagerTime, setNewManagerTime] = useState<string>('09:30');
+  const [reminderTitle, setReminderTitle] = useState<string>(
+    settings.reminderTitle || '⏰ ম্যানেজার মিল রিমাইন্ডার'
+  );
+  const [reminderMessage, setReminderMessage] = useState<string>(
+    settings.reminderMessage || 'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।'
+  );
   const [reminderSound, setReminderSound] = useState(settings.reminderSound);
   const [warnFutureDateEntry, setWarnFutureDateEntry] = useState(
     settings.warnFutureDateEntry !== false
@@ -235,7 +245,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setScheduledStr(settings.scheduledReportTimes.join(', '));
     setEmailOnLateUpdate(settings.emailOnLateUpdate);
     setReminderEnabled(settings.reminderEnabled);
-    setReminderStr(settings.reminderTimes.join(', '));
+    setReminderTimesList(
+      settings.reminderTimes && settings.reminderTimes.length > 0
+        ? settings.reminderTimes
+        : ['09:30', '09:50']
+    );
+    setReminderTitle(settings.reminderTitle || '⏰ ম্যানেজার মিল রিমাইন্ডার');
+    setReminderMessage(
+      settings.reminderMessage || 'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।'
+    );
     setReminderSound(settings.reminderSound);
     setWarnFutureDateEntry(settings.warnFutureDateEntry !== false);
     setBorderPortalDateMode(settings.borderPortalDateMode || 'today_tomorrow');
@@ -435,7 +453,11 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       emailOnLateUpdate,
       scheduledReportTimes: parseTimesList(scheduledStr, ['09:30', '10:00', '17:00']),
       reminderEnabled,
-      reminderTimes: parseTimesList(reminderStr, ['09:30', '09:50']),
+      reminderTimes:
+        reminderTimesList.length > 0 ? reminderTimesList.slice(0, 6) : ['09:30', '09:50'],
+      reminderTitle: reminderTitle.trim() || '⏰ ম্যানেজার মিল রিমাইন্ডার',
+      reminderMessage:
+        reminderMessage.trim() || 'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।',
       reminderSound,
       autoPngOnScheduledReport: false,
       warnFutureDateEntry,
@@ -464,6 +486,33 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       portalReminderMessage:
         portalReminderMessage.trim() || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
       portalReminderSound,
+    });
+  };
+
+  const handleAddManagerTime = () => {
+    if (!/^\d{1,2}:\d{2}$/.test(newManagerTime)) return;
+    const [h, m] = newManagerTime.split(':');
+    const norm = `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+    setReminderTimesList((prev) => {
+      if (prev.includes(norm)) return prev;
+      return [...prev, norm].sort().slice(0, 6);
+    });
+  };
+
+  const handleSaveManagerReminderOnly = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
+    onUpdateSettings({
+      ...settings,
+      reminderEnabled,
+      reminderTimes:
+        reminderTimesList.length > 0 ? reminderTimesList.slice(0, 6) : ['09:30', '09:50'],
+      reminderTitle: reminderTitle.trim() || '⏰ ম্যানেজার মিল রিমাইন্ডার',
+      reminderMessage:
+        reminderMessage.trim() || 'আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।',
+      reminderSound,
     });
   };
 
@@ -633,14 +682,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               এই লিংকে প্রবেশ করলে অন্য কোনো মেনু থাকবে না — বর্ডাররা কেবল পরিষ্কার ফর্মে তাদের দৈনিক মিল ও বাজার এন্ট্রি দিতে পারবেন।
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onPreviewBorderPortal}
+          <a
+            href="/border/?from=manager"
             className="min-h-[40px] px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition"
           >
             <ExternalLink className="w-3.5 h-3.5" />
             বর্ডার ইন্টারফেস দেখুন
-          </button>
+          </a>
         </div>
 
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
@@ -1182,22 +1230,22 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </label>
           </section>
 
-          {/* Card 2: Automatic Reminder & Alarm */}
-          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
+          {/* Card 2: Automatic Reminder & Alarm for Manager App */}
+          <section className="bg-white border border-teal-200 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
               <div>
                 <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
                   <BellRing className="w-5 h-5 text-teal-700" />
-                  অটোমেটিক রিমাইন্ডার ও অ্যালার্ম
+                  ম্যানেজার নোটিফিকেশন অটো টাইম ও অ্যালার্ম
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  সকাল ১০:০০ টার আগে সবাইকে মিল এন্ট্রি মনে করিয়ে দেওয়ার অ্যালার্ম
+                  ম্যানেজার অ্যাপে প্রতিদিন নির্ধারিত অটো টাইমে অ্যালার্ম, ভাসমান নোটিফিকেশন ও মেসেজ সেট করুন
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setReminderEnabled((prev) => !prev)}
-                aria-label="রিমাইন্ডার টগল"
+                aria-label="ম্যানেজার অটো নোটিফিকেশন টগল"
                 className={`w-12 h-7 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
                   reminderEnabled ? 'bg-teal-600 justify-end' : 'bg-slate-300 justify-start'
                 }`}
@@ -1206,58 +1254,176 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               </button>
             </div>
 
-            <div>
-              <label className="block text-sm font-semibold text-slate-800 mb-1.5">
-                রিমাইন্ডার অ্যালার্মের সময় (২৪ ঘণ্টা, কমা দিয়ে একাধিক)
-              </label>
-              <input
-                type="text"
-                placeholder="09:30, 09:50"
-                value={reminderStr}
-                onChange={(e) => setReminderStr(e.target.value)}
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
-              />
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {reminderTimesList.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-xs font-bold text-teal-900"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-teal-700" />
+                    <span>{formatTime12Bn(t)}</span>
+                    <span className="text-[10px] font-mono-num text-teal-700">({t})</span>
+                    {reminderTimesList.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReminderTimesList((prev) => prev.filter((item) => item !== t))
+                        }
+                        aria-label="সময় সরান"
+                        className="ml-0.5 text-teal-600 hover:text-rose-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="time"
+                  value={newManagerTime}
+                  onChange={(e) => setNewManagerTime(e.target.value)}
+                  aria-label="নতুন ম্যানেজার নোটিফিকেশনের অটো টাইম"
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddManagerTime}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-900 inline-flex items-center gap-1 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> অটো টাইম যোগ করুন
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setReminderTimesList(['09:30', '09:50'])}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  ডিফল্ট: ০৯:৩০ ও ০৯:৫০
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReminderTimesList(['09:00', '10:00'])}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  ০৯:০০ ও ১০:০০
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReminderTimesList(['09:30', '13:30', '20:30'])}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  ০৯:৩০, ০১:৩০ ও রাত ০৮:৩০
+                </button>
+              </div>
+
+              {/* Manager Sound ON/OFF + Test */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 p-3 rounded-xl bg-teal-50/60 border border-teal-100">
+                <div className="flex items-center gap-2 min-w-0">
+                  {reminderSound ? (
+                    <Volume2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-slate-900">
+                      ম্যানেজার অ্যালার্ম সাউন্ড: {reminderSound ? 'অন' : 'অফ (সাইলেন্ট)'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      অটো টাইমে নোটিফিকেশনের সাথে রিং সাউন্ড বাজবে কিনা
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      ensureNotificationAudioUnlocked();
+                      playReminderChime();
+                    }}
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg border border-teal-200 bg-white hover:bg-teal-50 text-xs font-semibold text-teal-800 inline-flex items-center gap-1"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    সাউন্ড টেস্ট
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setReminderSound((v) => !v)}
+                    aria-label="ম্যানেজার সাউন্ড অন/অফ"
+                    className={`w-11 h-6 rounded-full p-0.5 transition-colors flex items-center ${
+                      reminderSound ? 'bg-emerald-600 justify-end' : 'bg-slate-300 justify-start'
+                    }`}
+                  >
+                    <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  ম্যানেজার নোটিফিকেশন শিরোনাম (Title)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={reminderTitle}
+                  onChange={(e) => setReminderTitle(e.target.value)}
+                  placeholder="⏰ ম্যানেজার মিল রিমাইন্ডার"
+                  className="w-full min-h-[40px] px-3.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  ম্যানেজার অটো নোটিফিকেশন মেসেজ
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={reminderMessage}
+                  onChange={(e) => setReminderMessage(e.target.value)}
+                  placeholder="আজকের মিল এন্ট্রি ও দৈনিক হিসাব যাচাই করার সময় হয়েছে।"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 resize-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={handleRequestBrowserNotifications}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    {notifPermission === 'granted'
+                      ? 'ব্রাউজার নোটিফিকেশন চালু আছে ✓'
+                      : 'ব্রাউজার নোটিফিকেশন চালু করুন'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onTriggerTestReminder}
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 inline-flex items-center gap-1.5 transition"
+                  >
+                    <BellRing className="w-3.5 h-3.5" />
+                    টেস্ট অ্যালার্ম বাজান
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSaveManagerReminderOnly}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  ম্যানেজার নোটিফিকেশন সেভ করুন
+                </button>
+              </div>
             </div>
-
-            <label className="flex items-center gap-2.5 text-sm text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={reminderSound}
-                onChange={(e) => setReminderSound(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-              />
-              <Volume2 className="w-4 h-4 text-slate-500" />
-              <span>রিমাইন্ডার অ্যালার্মে শব্দ (Chime Sound) বাজান</span>
-            </label>
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleRequestBrowserNotifications}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center gap-1.5 transition"
-              >
-                <Bell className="w-3.5 h-3.5" />
-                {notifPermission === 'granted'
-                  ? 'ব্রাউজার নোটিফিকেশন চালু আছে ✓'
-                  : 'ব্রাউজার নোটিফিকেশন চালু করুন'}
-              </button>
-
-              <button
-                type="button"
-                onClick={onTriggerTestReminder}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 inline-flex items-center gap-1.5 transition"
-              >
-                <BellRing className="w-3.5 h-3.5" />
-                টেস্ট অ্যালার্ম বাজান
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={onTriggerTestReminder}
-              className="hidden"
-              aria-hidden="true"
-            />
           </section>
 
           {/* Card 2A: Border Portal Scheduled Notification Control (configured from Main App) */}

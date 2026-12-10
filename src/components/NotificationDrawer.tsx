@@ -287,29 +287,54 @@ export const NotificationDrawer: React.FC<NotificationDrawerProps> = ({
           </form>
         )}
 
-        {/* Portal Schedule Status Strip */}
+        {/* Schedule Status Strip (Manager Auto-Time & Portal Reminder) */}
         <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 text-[11px] text-slate-600">
-          <span className="inline-flex items-center gap-1.5 truncate">
-            <Clock className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-            <span>
-              পোর্টাল রিমাইন্ডার:{' '}
-              <strong className="text-slate-900">
-                {settings.portalReminderEnabled === false
-                  ? 'বন্ধ'
-                  : portalTimes.map((t) => formatTime12Bn(t)).join(', ')}
-              </strong>
-              {' · '}
-              <span
-                className={
-                  settings.portalReminderSound !== false
-                    ? 'text-emerald-700 font-semibold'
-                    : 'text-slate-500 font-semibold'
-                }
-              >
-                {settings.portalReminderSound !== false ? 'সাউন্ড অন' : 'সাইলেন্ট'}
+          <div className="min-w-0 space-y-0.5">
+            <div className="inline-flex items-center gap-1.5 truncate max-w-full">
+              <BellRing className="w-3.5 h-3.5 text-teal-700 shrink-0" />
+              <span className="truncate">
+                ম্যানেজার অটো:{' '}
+                <strong className="text-slate-900">
+                  {settings.reminderEnabled === false
+                    ? 'বন্ধ'
+                    : (settings.reminderTimes?.length ? settings.reminderTimes : ['09:30', '09:50'])
+                        .map((t) => formatTime12Bn(t))
+                        .join(', ')}
+                </strong>
+                {' · '}
+                <span
+                  className={
+                    settings.reminderSound !== false
+                      ? 'text-emerald-700 font-semibold'
+                      : 'text-slate-500 font-semibold'
+                  }
+                >
+                  {settings.reminderSound !== false ? 'সাউন্ড অন' : 'সাইলেন্ট'}
+                </span>
               </span>
-            </span>
-          </span>
+            </div>
+            <div className="inline-flex items-center gap-1.5 truncate max-w-full">
+              <Clock className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+              <span className="truncate">
+                পোর্টাল রিমাইন্ডার:{' '}
+                <strong className="text-slate-900">
+                  {settings.portalReminderEnabled === false
+                    ? 'বন্ধ'
+                    : portalTimes.map((t) => formatTime12Bn(t)).join(', ')}
+                </strong>
+                {' · '}
+                <span
+                  className={
+                    settings.portalReminderSound !== false
+                      ? 'text-emerald-700 font-semibold'
+                      : 'text-slate-500 font-semibold'
+                  }
+                >
+                  {settings.portalReminderSound !== false ? 'সাউন্ড অন' : 'সাইলেন্ট'}
+                </span>
+              </span>
+            </div>
+          </div>
           {onOpenPortalScheduleSettings && (
             <button
               type="button"

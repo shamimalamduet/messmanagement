@@ -12,6 +12,11 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const MESS_ID = 'main-mess';
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'shamimalam.doict@gmail.com';
+export const PORTAL_FIREBASE_TARGETS = {
+  projectId: firebaseConfig.projectId,
+  databaseId: firebaseConfig.firestoreDatabaseId || '(default)',
+  apiKey: firebaseConfig.apiKey,
+};
 
 export enum OperationType {
   CREATE = 'create',
