@@ -63,6 +63,17 @@
           "type": "object",
           "description": "Rotating daily bazaar duty roster configuration"
         },
+        "portalReminderEnabled": {
+          "type": "boolean"
+        },
+        "portalReminderTimes": {
+          "type": "array",
+          "description": "Up to 6 HH:mm scheduled times for Border Portal notifications"
+        },
+        "portalReminderMessage": {
+          "type": "string",
+          "maxLength": 300
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -783,6 +794,23 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["messId", "ownerId", "memberId", "startDate", "endDate", "reason", "submittedByUid", "createdAt"]
+    },
+    "PortalPushRecord": {
+      "title": "PortalPushRecord",
+      "description": "Live push notification broadcast from Main Manager app to Border Entry Portal apps.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "time": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "playSound": { "type": "boolean" },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerId", "title", "message", "date", "time", "playSound", "submittedByUid", "createdAt"]
     }
   },
   "firestore": {
@@ -841,6 +869,10 @@
     "/messes/{messId}/mealLeaves/{leaveId}": {
       "schema": { "$ref": "#/entities/MealLeaveRecord" },
       "description": "Scheduled multi-day meal-off leave ranges for borders."
+    },
+    "/messes/{messId}/portalPushes/{pushId}": {
+      "schema": { "$ref": "#/entities/PortalPushRecord" },
+      "description": "Instant push notifications broadcast from Main Manager app to Border Entry Portal apps."
     }
   }
 }

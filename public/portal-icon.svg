@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="pbg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#075985" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#pbg)" />
+  <!-- Quick entry card -->
+  <rect x="116" y="102" width="280" height="308" rx="30" fill="#ffffff" />
+  <!-- Top sky accent tab -->
+  <path d="M146 102 H366 A30 30 0 0 1 396 132 V168 H116 V132 A30 30 0 0 1 146 102 Z" fill="#e0f2fe" />
+  <!-- Portal user dot & quick bars -->
+  <circle cx="164" cy="135" r="11" fill="#0284c7" />
+  <rect x="190" y="127" width="144" height="16" rx="8" fill="#0369a1" opacity="0.35" />
+  <!-- Plus / Quick meal entry circle -->
+  <circle cx="256" cy="248" r="54" fill="#0284c7" />
+  <rect x="247" y="220" width="18" height="56" rx="9" fill="#ffffff" />
+  <rect x="228" y="239" width="56" height="18" rx="9" fill="#ffffff" />
+  <!-- Check bar at bottom -->
+  <rect x="158" y="342" width="124" height="16" rx="8" fill="#cbd5e1" />
+  <circle cx="332" cy="350" r="20" fill="#16a34a" />
+  <path d="M322 350 L329 357 L343 343" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</svg>

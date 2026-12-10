@@ -1,0 +1,33 @@
+{
+  "id": "/border/",
+  "name": "মেসখাতা — বর্ডার পোর্টাল",
+  "short_name": "মিল পোর্টাল",
+  "description": "বর্ডারদের জন্য দ্রুত দৈনিক মিল, মিল অফ ও বাজার এন্ট্রি পোর্টাল অ্যাপ।",
+  "theme_color": "#0369a1",
+  "background_color": "#f6f8fb",
+  "display": "standalone",
+  "orientation": "portrait",
+  "start_url": "/border/",
+  "scope": "/border/",
+  "lang": "bn",
+  "icons": [
+    {
+      "src": "/portal-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/portal-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/portal-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

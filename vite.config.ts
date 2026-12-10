@@ -12,10 +12,19 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        includeAssets: [
+          'icon.svg',
+          'apple-touch-icon.png',
+          'portal-icon.svg',
+          'portal-apple-touch-icon.png',
+          'portal-192x192.png',
+          'portal-512x512.png',
+          'portal-maskable-512x512.png',
+          'border-manifest.webmanifest',
+        ],
         manifest: {
           id: '/',
-          name: 'মেসখাতা — দৈনিক মিল ও মেস হিসাব',
+          name: 'মেসখাতা — ম্যানেজার অ্যাপ',
           short_name: 'মেসখাতা',
           description: 'বাংলা মেস ও দৈনিক মিল ম্যানেজমেন্ট, বাজার খরচ, মাসিক হিসাব এবং রিপোর্ট শেয়ারিং অ্যাপ্লিকেশন।',
           theme_color: '#0f766e',
@@ -48,7 +57,8 @@ export default defineConfig(() => {
         },
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          navigateFallback: null,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,webmanifest}'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
@@ -85,6 +95,32 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Keep /border/index.html bound strictly to /border-manifest.webmanifest so
+      // Manager App (/) and Border Entry Portal (/border/) remain two separate PWAs / APKs.
+      {
+        name: 'border-portal-manifest-override',
+        enforce: 'post',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html: string, ctx: { path?: string; filename?: string }) {
+            const target = `${ctx.path || ''} ${ctx.filename || ''}`.replace(/\\/g, '/').toLowerCase();
+            if (!target.includes('/border')) {
+              return html;
+            }
+            const cleaned = html.replace(
+              /<link\s+[^>]*href=["']\/manifest\.webmanifest["'][^>]*>\s*/gi,
+              ''
+            );
+            if (cleaned.includes('/border-manifest.webmanifest')) {
+              return cleaned;
+            }
+            return cleaned.replace(
+              /<\/head>/i,
+              '    <link rel="manifest" href="/border-manifest.webmanifest" />\n  </head>'
+            );
+          },
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -104,6 +140,14 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      rollupOptions: {
+        input: {
+          main: path.resolve(__dirname, 'index.html'),
+          border: path.resolve(__dirname, 'border/index.html'),
+        },
+      },
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

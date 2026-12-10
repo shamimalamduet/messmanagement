@@ -144,8 +144,12 @@ export function createInitialState(): AppState {
         memberOrder: DEFAULT_MEMBERS.filter((m) => m.id !== 'm10').map((m) => m.id),
         customAssignments: {},
       },
+      portalReminderEnabled: true,
+      portalReminderTimes: ['09:00'],
+      portalReminderMessage: 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
     },
     notifications: [],
+    portalPushes: [],
     mealLeaves: [],
   };
 }
@@ -277,8 +281,23 @@ export function loadAppState(): AppState {
           note: parsed.settings?.paymentInfo?.note || '',
         },
         bazaarRoster: parsed.settings?.bazaarRoster || fallback.settings.bazaarRoster,
+        portalReminderEnabled:
+          parsed.settings?.portalReminderEnabled !== undefined
+            ? Boolean(parsed.settings.portalReminderEnabled)
+            : true,
+        portalReminderTimes:
+          Array.isArray(parsed.settings?.portalReminderTimes) &&
+          parsed.settings.portalReminderTimes.length > 0
+            ? parsed.settings.portalReminderTimes
+            : fallback.settings.portalReminderTimes,
+        portalReminderMessage:
+          typeof parsed.settings?.portalReminderMessage === 'string' &&
+          parsed.settings.portalReminderMessage.trim().length > 0
+            ? parsed.settings.portalReminderMessage
+            : fallback.settings.portalReminderMessage,
       },
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+      portalPushes: Array.isArray(parsed.portalPushes) ? parsed.portalPushes : [],
       mealLeaves: Array.isArray(parsed.mealLeaves) ? parsed.mealLeaves : [],
     };
   } catch {

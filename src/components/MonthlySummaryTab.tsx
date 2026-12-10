@@ -1118,8 +1118,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     <div className="space-y-6 print-container">
       {/* Top Navigation Bar: Month Selector + Clean 3-Mode View Switcher */}
       <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
+          <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 shrink-0">
             <Archive className="w-4 h-4 text-teal-700" />
             <span>মাস:</span>
           </div>
@@ -1130,7 +1130,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               if (viewMode === 'archive_vault') setViewMode('pdf_sheet');
             }}
             aria-label="মাস ও আর্কাইভ নির্বাচন"
-            className="min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+            className="flex-1 sm:flex-none min-w-0 max-w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
           >
             <option value="ACTIVE">
               চলতি মাস — {formatBengaliMonth(activeMonth.monthKey)} ({activeMonth.monthKey})
@@ -1236,51 +1236,51 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   মাসিক হিসাবের ২ পাতার শিট Excel, CSV, PDF অথবা WhatsApp-এ সরাসরি PNG আকারে পাঠান
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
                 <button
                   type="button"
                   onClick={handleExcelExport}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  Excel
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span className="truncate">Excel</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleCsvExport}
-                  className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
-                  <Download className="w-4 h-4" />
-                  CSV
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span className="truncate">CSV</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handlePrintPdf}
                   disabled={exportingPdf || capturingPage !== null || sharingPageWa !== null}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
                   {exportingPdf ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   ) : (
-                    <Printer className="w-4 h-4" />
+                    <Printer className="w-4 h-4 shrink-0" />
                   )}
-                  {exportingPdf ? 'PDF তৈরি হচ্ছে...' : 'PDF ডাউনলোড / প্রিন্ট'}
+                  <span className="truncate">{exportingPdf ? 'PDF হচ্ছে...' : 'PDF প্রিন্ট'}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void handleShareBothPagesWhatsApp()}
                   disabled={exportingPdf || capturingPage !== null || sharingPageWa !== null}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
                   {sharingPageWa === 'both' ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   ) : (
-                    <MessageCircle className="w-4 h-4" />
+                    <MessageCircle className="w-4 h-4 shrink-0" />
                   )}
-                  {sharingPageWa === 'both' ? 'PNG তৈরি হচ্ছে...' : 'WhatsApp (২ পাতা PNG)'}
+                  <span className="truncate">{sharingPageWa === 'both' ? 'PNG হচ্ছে...' : 'WhatsApp (২ পাতা)'}</span>
                 </button>
               </div>
             </div>

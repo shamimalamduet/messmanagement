@@ -885,42 +885,42 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
       )}
 
       {/* Clean 3-Option Sub-Navigation: Daily Bazaar, Cash Deposits, Roster Calendar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-3 gap-1.5 max-w-2xl">
+      <div className="bg-white border border-slate-200 rounded-2xl p-1 sm:p-1.5 grid grid-cols-3 gap-1 sm:gap-1.5 max-w-2xl">
         <button
           type="button"
           onClick={() => setSubView('bazaar')}
-          className={`min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'bazaar'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
           <ShoppingBasket className="w-4 h-4 shrink-0" />
-          <span>দৈনিক বাজার</span>
+          <span className="truncate max-w-full">দৈনিক বাজার</span>
         </button>
         <button
           type="button"
           onClick={() => setSubView('deposits')}
-          className={`min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'deposits'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
           <Wallet className="w-4 h-4 shrink-0" />
-          <span>শুধু জমা</span>
+          <span className="truncate max-w-full">শুধু জমা</span>
         </button>
         <button
           type="button"
           onClick={() => setSubView('roster')}
-          className={`min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'roster'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
           }`}
         >
           <Calendar className="w-4 h-4 shrink-0" />
-          <span>রোস্টার ক্যালেন্ডার</span>
+          <span className="truncate max-w-full">রোস্টার ক্যালেন্ডার</span>
         </button>
       </div>
 
@@ -1307,32 +1307,32 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
               )}
 
               {/* PNG Download & Direct WhatsApp Share Buttons */}
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={handleDownloadBazaarPng}
                   disabled={downloadingBazaarPng}
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                  className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {downloadingBazaarPng ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   ) : (
-                    <Download className="w-4 h-4" />
+                    <Download className="w-4 h-4 shrink-0" />
                   )}
-                  PNG ডাউনলোড
+                  <span className="truncate">PNG ডাউনলোড</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleShareBazaarWhatsApp}
                   disabled={sharingBazaarWa}
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                  className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {sharingBazaarWa ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   ) : (
-                    <MessageCircle className="w-4 h-4" />
+                    <MessageCircle className="w-4 h-4 shrink-0" />
                   )}
-                  WhatsApp-এ পাঠান (PNG)
+                  <span className="truncate">WhatsApp (PNG)</span>
                 </button>
               </div>
 
@@ -1634,32 +1634,32 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
               )}
 
               {/* PNG Download & Direct WhatsApp Share Buttons */}
-              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={handleDownloadDepositPng}
                   disabled={downloadingDepositPng}
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                  className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {downloadingDepositPng ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   ) : (
-                    <Download className="w-4 h-4" />
+                    <Download className="w-4 h-4 shrink-0" />
                   )}
-                  PNG ডাউনলোড
+                  <span className="truncate">PNG ডাউনলোড</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleShareDepositWhatsApp}
                   disabled={sharingDepositWa}
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                  className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {sharingDepositWa ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
                   ) : (
-                    <MessageCircle className="w-4 h-4" />
+                    <MessageCircle className="w-4 h-4 shrink-0" />
                   )}
-                  WhatsApp-এ পাঠান (PNG)
+                  <span className="truncate">WhatsApp (PNG)</span>
                 </button>
               </div>
 

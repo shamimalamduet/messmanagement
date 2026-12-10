@@ -45,6 +45,7 @@ import {
   deleteMealLeaveFromCloud,
   deleteMemberFromCloud,
   deleteMemberMealFromCloud,
+  deletePortalPushFromCloud,
   ensureMessWorkspaceInitialized,
   markAllNotificationsReadInCloud,
   migrateStateToCloud,
@@ -54,6 +55,7 @@ import {
   saveMealAndDepositToCloud,
   saveMonthMetaToCloud,
   saveWorkspaceSettingsToCloud,
+  sendPortalPushToCloud,
   setManagerMemberInCloud,
   subscribeToMessData,
   updateActiveMonthKeyInCloud,
@@ -77,6 +79,7 @@ import {
   MealUpdateLog,
   Member,
   MonthlyArchive,
+  PortalPushNotification,
 } from './types';
 import {
   calculateMonthlySummary,
@@ -94,7 +97,11 @@ import {
   shiftDateString,
   toBnDigits,
 } from './utils/dateAndFormat';
-import { formatUpdateLogSentence, playReminderChime } from './utils/exports';
+import {
+  formatUpdateLogSentence,
+  playReminderChime,
+  showNativeAppNotification,
+} from './utils/exports';
 import { getActiveLeaveForMember } from './utils/rosterAndMedia';
 
 interface ToastState {
@@ -388,24 +395,19 @@ export default function App() {
         type: 'reminder',
         relatedDate: getDhakaDateString(),
       });
-      if (
-        typeof window !== 'undefined' &&
-        'Notification' in window &&
-        Notification.permission === 'granted'
-      ) {
-        try {
-          new Notification(title, { body: message });
-        } catch {
-          // Ignore browser notification errors in restricted contexts
-        }
-      }
+      void showNativeAppNotification({
+        title,
+        body: message,
+        tag: `messkhata_manager_${timeStr}`,
+        isPortal: false,
+      });
     },
     [pushNotification, state.settings.reminderSound]
   );
 
-  // Automatic Reminder & Scheduled Report Scheduler (Asia/Dhaka time)
+  // Automatic Reminder & Scheduled Report Scheduler for Manager App (Asia/Dhaka time)
   useEffect(() => {
-    if (!state.settings.reminderEnabled) return;
+    if (isBorderUrlMode || isBorderPreview || !state.settings.reminderEnabled) return;
 
     const checkSchedule = () => {
       const today = getDhakaDateString();
@@ -439,6 +441,8 @@ export default function App() {
     const interval = window.setInterval(checkSchedule, 20000);
     return () => window.clearInterval(interval);
   }, [
+    isBorderUrlMode,
+    isBorderPreview,
     state.settings.reminderEnabled,
     state.settings.reminderTimes,
     state.settings.scheduledReportTimes,
@@ -2421,6 +2425,63 @@ export default function App() {
     );
   }, [fireReminderAlarm, state.settings.morningDeadline]);
 
+  const handleSendPortalPush = useCallback(
+    async (payload: { title: string; message: string; playSound?: boolean }) => {
+      if (!guardManagerAction()) return false;
+      const cleanTitle = payload.title.trim().slice(0, 120) || '📢 ম্যানেজার নোটিফিকেশন';
+      const cleanMessage = payload.message.trim().slice(0, 500);
+      if (!cleanMessage) return false;
+
+      const pushItem: PortalPushNotification = {
+        id: `push_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: cleanTitle,
+        message: cleanMessage,
+        date: getDhakaDateString(),
+        time: getDhakaTimeString(),
+        playSound: payload.playSound !== false,
+        createdAt: new Date().toISOString(),
+      };
+
+      setState((prev) => ({
+        ...prev,
+        portalPushes: [pushItem, ...(prev.portalPushes || [])].slice(0, 30),
+      }));
+
+      if (cloudReadyRef.current) {
+        try {
+          await sendPortalPushToCloud({
+            ownerId: ownerIdRef.current,
+            submittedByUid: DEFAULT_ACTOR_ID,
+            push: pushItem,
+          });
+        } catch (err) {
+          console.error('Portal push failed:', err);
+          showToast('পোর্টালে পুশ পাঠাতে সমস্যা হয়েছে। ইন্টারনেট সংযোগ পরীক্ষা করুন।', 'error');
+          return false;
+        }
+      }
+
+      showToast('📢 পোর্টাল অ্যাপে নোটিফিকেশন পাঠানো হয়েছে!', 'success');
+      return true;
+    },
+    [guardManagerAction, showToast]
+  );
+
+  const handleDeletePortalPush = useCallback(
+    (pushId: string) => {
+      if (!guardManagerAction()) return;
+      setState((prev) => ({
+        ...prev,
+        portalPushes: (prev.portalPushes || []).filter((p) => p.id !== pushId),
+      }));
+      if (cloudReadyRef.current) {
+        runCloudWrite(deletePortalPushFromCloud(pushId));
+      }
+      showToast('পুশ বার্তা মুছে ফেলা হয়েছে।', 'info');
+    },
+    [guardManagerAction, runCloudWrite, showToast]
+  );
+
   // Dedicated zero-menu Border Entry Portal when opened via ?mode=border link (or previewed)
   if (isBorderUrlMode || isBorderPreview) {
     return (
@@ -2433,6 +2494,7 @@ export default function App() {
           deposits={state.activeMonth.deposits}
           activeMonth={state.activeMonth}
           mealLeaves={state.mealLeaves}
+          portalPushes={state.portalPushes || []}
           advanceCashAvailable={activeAdvanceCashAvailable}
           settings={state.settings}
           isPreviewFromManager={!isBorderUrlMode && isBorderPreview}
@@ -2542,11 +2604,11 @@ export default function App() {
         </div>
 
         {/* Mobile Compact Top App Bar (52px height) */}
-        <div className="flex md:hidden h-[52px] px-4 items-center justify-between gap-2">
+        <div className="flex md:hidden h-[52px] px-3 items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('entry')}
-            className="text-base font-bold tracking-tight text-slate-900 truncate"
+            className="min-w-0 flex-1 text-left text-base font-bold tracking-tight text-slate-900 truncate"
           >
             {state.settings.messName}
           </button>
@@ -2580,17 +2642,17 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-5 pb-24 md:pb-12">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-5 pb-24 md:pb-12 overflow-x-clip">
         {isManagerLocked && (
-          <div className="no-print mb-4 px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-              ম্যানেজার সিকিউরিটি লক চালু আছে — এডিট, ডিলিট ও রিসেটের জন্য Google সাইন ইন করুন।
+          <div className="no-print mb-4 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+            <span className="inline-flex items-start sm:items-center gap-1.5 font-medium leading-relaxed">
+              <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+              <span>ম্যানেজার সিকিউরিটি লক চালু আছে — এডিট, ডিলিট ও সেটিংস পরিবর্তনে Google সাইন ইন লাগবে।</span>
             </span>
             <button
               type="button"
               onClick={() => setShowManagerLoginModal(true)}
-              className="px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold whitespace-nowrap transition"
+              className="w-full sm:w-auto min-h-[36px] px-3 py-1.5 rounded-lg bg-amber-700 hover:bg-amber-800 text-white font-semibold whitespace-nowrap text-center transition"
             >
               Google দিয়ে আনলক
             </button>
@@ -2730,6 +2792,7 @@ export default function App() {
             activeMonth={state.activeMonth}
             settings={state.settings}
             expenseTemplates={state.expenseTemplates}
+            portalPushes={state.portalPushes || []}
             userEmail={authUser?.email}
             userPhotoUrl={authUser?.photoURL}
             isAuthenticatedAdmin={isAuthenticatedAdmin}
@@ -2781,6 +2844,8 @@ export default function App() {
               handleImportFullState(imported);
             }}
             onTriggerTestReminder={handleTriggerTestReminder}
+            onSendPortalPush={handleSendPortalPush}
+            onDeletePortalPush={handleDeletePortalPush}
             onPreviewBorderPortal={() => setIsBorderPreview(true)}
             onToast={showToast}
           />
@@ -2820,6 +2885,7 @@ export default function App() {
         open={notifOpen}
         onClose={() => setNotifOpen(false)}
         notifications={state.notifications}
+        portalPushes={state.portalPushes || []}
         settings={state.settings}
         onMarkAllRead={() => {
           const unreadIds = state.notifications.filter((n) => !n.read).map((n) => n.id);
@@ -2846,6 +2912,8 @@ export default function App() {
           setActiveTab('entry');
           setScrollToReportToken((t) => t + 1);
         }}
+        onSendPortalPush={handleSendPortalPush}
+        onOpenPortalScheduleSettings={() => setActiveTab('settings')}
       />
 
       {/* Manager Google Login Modal (shown when Manager Lock intercepts an action) */}

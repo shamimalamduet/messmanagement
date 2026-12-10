@@ -146,6 +146,22 @@ export interface AppSettings {
   paymentInfo?: PaymentInfo;
   /** Rotating daily bazaar duty schedule */
   bazaarRoster?: BazaarRosterConfig;
+  /** Scheduled notification settings for the Border Entry Portal app */
+  portalReminderEnabled?: boolean;
+  /** Scheduled 24h HH:mm times when Border Portal fires daily reminder (default ["09:00"]) */
+  portalReminderTimes?: string[];
+  /** Custom daily reminder message shown on Border Portal at scheduled times */
+  portalReminderMessage?: string;
+}
+
+export interface PortalPushNotification {
+  id: string;
+  title: string;
+  message: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:mm
+  playSound: boolean;
+  createdAt: string; // ISO string
 }
 
 export interface ManagerNotification {
@@ -189,6 +205,7 @@ export interface AppState {
   archives: Record<string, MonthlyArchive>;
   settings: AppSettings;
   notifications: ManagerNotification[];
+  portalPushes?: PortalPushNotification[];
   mealLeaves: MealLeave[];
 }
 

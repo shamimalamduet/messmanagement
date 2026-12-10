@@ -457,11 +457,10 @@ export function playReminderChime(): void {
 }
 
 export function getBorderPortalUrl(): string {
-  if (typeof window === 'undefined') return '?mode=border';
+  if (typeof window === 'undefined') return '/border/';
   const url = new URL(window.location.href);
-  // Strip any trailing /border segment so hosted root or subpath stays valid
-  url.pathname = url.pathname.replace(/\/border\/?$/i, '/') || '/';
-  url.search = '?mode=border';
+  url.pathname = '/border/';
+  url.search = '';
   url.hash = '';
   return url.toString();
 }
@@ -2542,6 +2541,44 @@ export async function captureBazaarRosterCalendarPng(
   );
 }
 
+export async function showNativeAppNotification(params: {
+  title: string;
+  body: string;
+  tag?: string;
+  isPortal?: boolean;
+}): Promise<boolean> {
+  if (typeof window === 'undefined' || !('Notification' in window)) return false;
+  if (Notification.permission !== 'granted') return false;
 
+  const icon = params.isPortal ? '/portal-192x192.png' : '/pwa-192x192.png';
+  const badge = params.isPortal ? '/portal-192x192.png' : '/pwa-192x192.png';
 
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.showNotification === 'function') {
+        await reg.showNotification(params.title, {
+          body: params.body,
+          icon,
+          badge,
+          tag: params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`,
+        });
+        return true;
+      }
+    }
+  } catch {
+    // Fallback to Notification constructor below
+  }
 
+  try {
+    new Notification(params.title, {
+      body: params.body,
+      icon,
+      badge,
+      tag: params.tag || `messkhata_${params.isPortal ? 'portal' : 'app'}`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}

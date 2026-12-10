@@ -5,12 +5,14 @@ import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 interface PWAInstallButtonProps {
   compact?: boolean;
   showFallbackAlways?: boolean;
+  isPortal?: boolean;
   onToast?: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
 export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
   compact = false,
   showFallbackAlways = false,
+  isPortal = false,
   onToast,
 }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -20,11 +22,13 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     return null;
   }
 
+  const appLabel = isPortal ? 'বর্ডার পোর্টাল অ্যাপ' : 'মেসখাতা ম্যানেজার অ্যাপ';
+
   const handleInstallClick = async () => {
     if (isInstallable) {
       const ok = await install();
       if (ok && onToast) {
-        onToast('📱 মেসখাতা অ্যাপ সফলভাবে ইনস্টল হয়েছে!', 'success');
+        onToast(`📱 ${appLabel} সফলভাবে ইনস্টল হয়েছে!`, 'success');
       }
       return;
     }
@@ -35,21 +39,31 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
     return null;
   }
 
+  const buttonClass = compact
+    ? isPortal
+      ? 'inline-flex items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800 px-2.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap'
+      : 'inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 px-2.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0 whitespace-nowrap'
+    : isPortal
+      ? 'inline-flex items-center justify-center gap-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white px-4 py-2.5 text-sm font-semibold transition cursor-pointer shadow-xs'
+      : 'inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white px-4 py-2.5 text-sm font-semibold transition cursor-pointer shadow-xs';
+
   return (
     <>
       <button
         type="button"
         onClick={() => void handleInstallClick()}
-        title="মোবাইল বা কম্পিউটারে অ্যাপ হিসেবে ইনস্টল করুন"
-        className={
-          compact
-            ? 'inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 px-2.5 py-2 text-xs font-semibold transition cursor-pointer shrink-0'
-            : 'inline-flex items-center justify-center gap-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white px-4 py-2.5 text-sm font-semibold transition cursor-pointer shadow-xs'
-        }
+        title={`${appLabel} হিসেবে ইনস্টল করুন`}
+        className={buttonClass}
       >
-        {isIOS ? <Smartphone className="w-4 h-4" /> : <Download className="w-4 h-4" />}
+        {isIOS ? <Smartphone className="w-4 h-4 shrink-0" /> : <Download className="w-4 h-4 shrink-0" />}
         <span className={compact ? 'hidden sm:inline' : ''}>
-          {isInstallable ? 'অ্যাপ ইনস্টল' : isIOS ? 'হোম স্ক্রিনে যোগ' : 'অ্যাপ ইনস্টল গাইড'}
+          {isInstallable
+            ? isPortal
+              ? 'পোর্টাল ইনস্টল'
+              : 'অ্যাপ ইনস্টল'
+            : isIOS
+              ? 'হোম স্ক্রিনে যোগ'
+              : 'অ্যাপ ইনস্টল গাইড'}
         </span>
       </button>
 
@@ -65,15 +79,21 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           <div className="w-full max-w-sm rounded-2xl bg-white border border-slate-200 p-5 shadow-xl space-y-4">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center shrink-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    isPortal ? 'bg-sky-50 text-sky-700' : 'bg-teal-50 text-teal-700'
+                  }`}
+                >
                   <Smartphone className="w-5 h-5" />
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-slate-900">
-                    মেসখাতা অ্যাপ ইনস্টল করুন
+                    {appLabel} ইনস্টল করুন
                   </h3>
                   <p className="text-xs text-slate-500">
-                    প্লে-স্টোর ছাড়াই সরাসরি হোম স্ক্রিনে ব্যবহার করুন
+                    {isPortal
+                      ? 'শুধুমাত্র মিল, মিল অফ ও বাজার এন্ট্রির জন্য আলাদা অ্যাপ'
+                      : 'প্লে-স্টোর ছাড়াই সরাসরি হোম স্ক্রিনে ব্যবহার করুন'}
                   </p>
                 </div>
               </div>
@@ -96,7 +116,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   নিচে স্ক্রল করে <strong>Add to Home Screen</strong> নির্বাচন করুন।
                 </li>
                 <li>
-                  উপরে <strong>Add</strong> চাপুন — অ্যাপটি হোম স্ক্রিনে চলে আসবে।
+                  উপরে <strong>Add</strong> চাপুন — অ্যাপটি আলাদা আইকন হিসেবে হোম স্ক্রিনে চলে আসবে।
                 </li>
               </ol>
             ) : (
@@ -108,7 +128,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                   <strong>Install app</strong> বা <strong>Add to Home screen</strong> চাপুন।
                 </li>
                 <li>
-                  <strong>Install</strong> নিশ্চিত করলে অ্যাপটি পূর্ণ স্ক্রিনে চালু হবে।
+                  <strong>Install</strong> নিশ্চিত করলে এটি আলাদা অ্যাপ হিসেবে চালু হবে।
                 </li>
               </ol>
             )}

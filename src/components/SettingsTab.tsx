@@ -7,6 +7,7 @@ import {
   BellRing,
   Calendar,
   Check,
+  Clock,
   Copy,
   CreditCard,
   Crown,
@@ -25,6 +26,7 @@ import {
   Receipt,
   RefreshCw,
   Save,
+  Send,
   ShieldCheck,
   ShoppingBasket,
   Smartphone,
@@ -36,7 +38,14 @@ import {
   X,
 } from 'lucide-react';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../firebase';
-import { AppSettings, AppState, DefaultExpenseTemplate, Member, MonthData } from '../types';
+import {
+  AppSettings,
+  AppState,
+  DefaultExpenseTemplate,
+  Member,
+  MonthData,
+  PortalPushNotification,
+} from '../types';
 import { calculateMonthlySummary } from '../utils/calculations';
 import {
   BN_MONTHS,
@@ -65,6 +74,7 @@ interface SettingsTabProps {
   activeMonth: MonthData;
   settings: AppSettings;
   expenseTemplates: DefaultExpenseTemplate[];
+  portalPushes?: PortalPushNotification[];
   userEmail?: string | null;
   userPhotoUrl?: string | null;
   isAuthenticatedAdmin?: boolean;
@@ -93,6 +103,12 @@ interface SettingsTabProps {
   ) => void;
   onImportFullState: (imported: AppState) => void;
   onTriggerTestReminder: () => void;
+  onSendPortalPush?: (payload: {
+    title: string;
+    message: string;
+    playSound?: boolean;
+  }) => Promise<boolean> | boolean;
+  onDeletePortalPush?: (pushId: string) => void;
   onPreviewBorderPortal: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
@@ -109,6 +125,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   activeMonth,
   settings,
   expenseTemplates,
+  portalPushes = [],
   userEmail,
   userPhotoUrl,
   isAuthenticatedAdmin = false,
@@ -130,6 +147,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onResetAndArchiveMonth,
   onImportFullState,
   onTriggerTestReminder,
+  onSendPortalPush,
+  onDeletePortalPush,
   onPreviewBorderPortal,
   onToast,
 }) => {
@@ -167,6 +186,26 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [overrideDate, setOverrideDate] = useState<string>(() => getDhakaDateString());
   const [overrideMemberId, setOverrideMemberId] = useState<string>('');
 
+  // Portal App scheduled notification & instant push state
+  const [portalReminderEnabled, setPortalReminderEnabled] = useState<boolean>(
+    settings.portalReminderEnabled !== false
+  );
+  const [portalReminderTimes, setPortalReminderTimes] = useState<string[]>(
+    settings.portalReminderTimes && settings.portalReminderTimes.length > 0
+      ? settings.portalReminderTimes
+      : ['09:00']
+  );
+  const [newPortalTime, setNewPortalTime] = useState<string>('09:00');
+  const [portalReminderMessage, setPortalReminderMessage] = useState<string>(
+    settings.portalReminderMessage || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
+  );
+  const [pushTitle, setPushTitle] = useState<string>('📢 ম্যানেজার নোটিফিকেশন');
+  const [pushMessage, setPushMessage] = useState<string>(
+    'সবাই অনুগ্রহ করে পোর্টাল অ্যাপে আজকের মিল এন্ট্রি দিন।'
+  );
+  const [pushSound, setPushSound] = useState<boolean>(true);
+  const [pushSending, setPushSending] = useState<boolean>(false);
+
   // Keep draft inputs aligned when cloud settings sync
   useEffect(() => {
     setMessName(settings.messName);
@@ -189,6 +228,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setRosterStartDate(settings.bazaarRoster?.startDate || `${activeMonth.monthKey}-01`);
     setRosterOrder(settings.bazaarRoster?.memberOrder || []);
     setRosterCustom(settings.bazaarRoster?.customAssignments || {});
+    setPortalReminderEnabled(settings.portalReminderEnabled !== false);
+    setPortalReminderTimes(
+      settings.portalReminderTimes && settings.portalReminderTimes.length > 0
+        ? settings.portalReminderTimes
+        : ['09:00']
+    );
+    setPortalReminderMessage(
+      settings.portalReminderMessage || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
+    );
   }, [settings, activeMonth.monthKey]);
 
   // Recurring monthly default expense template add/edit state
@@ -385,7 +433,52 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         memberOrder: effectiveRosterOrder,
         customAssignments: rosterCustom,
       },
+      portalReminderEnabled,
+      portalReminderTimes:
+        portalReminderTimes.length > 0 ? portalReminderTimes.slice(0, 6) : ['09:00'],
+      portalReminderMessage:
+        portalReminderMessage.trim() || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
     });
+  };
+
+  const handleSavePortalScheduleOnly = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
+    onUpdateSettings({
+      ...settings,
+      portalReminderEnabled,
+      portalReminderTimes:
+        portalReminderTimes.length > 0 ? portalReminderTimes.slice(0, 6) : ['09:00'],
+      portalReminderMessage:
+        portalReminderMessage.trim() || 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
+    });
+  };
+
+  const handleAddPortalTime = () => {
+    if (!/^\d{1,2}:\d{2}$/.test(newPortalTime)) return;
+    const [h, m] = newPortalTime.split(':');
+    const norm = `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+    setPortalReminderTimes((prev) => {
+      if (prev.includes(norm)) return prev;
+      return [...prev, norm].sort().slice(0, 6);
+    });
+  };
+
+  const handleInstantPushSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSendPortalPush || !pushMessage.trim() || pushSending) return;
+    setPushSending(true);
+    try {
+      await onSendPortalPush({
+        title: pushTitle.trim() || '📢 ম্যানেজার নোটিফিকেশন',
+        message: pushMessage.trim(),
+        playSound: pushSound,
+      });
+    } finally {
+      setPushSending(false);
+    }
   };
 
   const handleAddMemberSubmit = (e: React.FormEvent) => {
@@ -636,8 +729,143 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Column: Manager, Email Trigger & Reminder Settings */}
-        <form onSubmit={handleSaveSettings} className="lg:col-span-6 space-y-6">
+        {/* Left Column: Instant Portal Push + Settings Form */}
+        <div className="lg:col-span-6 space-y-6">
+          {/* Card: Instant Push Notification from Main App -> Border Portal App */}
+          {onSendPortalPush && (
+            <section className="bg-white border border-sky-200 rounded-2xl p-5 sm:p-6 space-y-4">
+              <div className="pb-3 border-b border-slate-100">
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Send className="w-5 h-5 text-sky-700" />
+                  পোর্টাল অ্যাপে তাৎক্ষণিক নোটিফিকেশন পাঠান
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  মূল অ্যাপ থেকে যেকোনো সময় সরাসরি বর্ডার এন্ট্রি পোর্টাল অ্যাপে লাইভ নোটিফিকেশন পুশ করুন
+                </p>
+              </div>
+
+              <form onSubmit={(e) => void handleInstantPushSubmit(e)} className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {[
+                    {
+                      label: 'সকালের মিল এন্ট্রি',
+                      title: '⏰ মিল এন্ট্রি রিমাইন্ডার',
+                      msg: 'সবাই অনুগ্রহ করে দ্রুত পোর্টাল অ্যাপে আজকের মিল এন্ট্রি দিন।',
+                    },
+                    {
+                      label: 'আজকের বাজার হিসাব',
+                      title: '🛒 বাজার এন্ট্রি রিমাইন্ডার',
+                      msg: 'আজকের বাজারকারী অনুগ্রহ করে বাজার খরচ ও রসিদ পোর্টালে জমা দিন।',
+                    },
+                    {
+                      label: 'মিল অফ আপডেট',
+                      title: '🏖️ মিল অফ / ছুটি জানান',
+                      msg: 'যাদের মিল বন্ধ থাকবে, তারা পোর্টাল থেকে মিল-অফ সেট করে দিন।',
+                    },
+                  ].map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        setPushTitle(p.title);
+                        setPushMessage(p.msg);
+                      }}
+                      className="px-2.5 py-1 rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 text-[11px] font-semibold text-sky-900 transition"
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    নোটিফিকেশন শিরোনাম
+                  </label>
+                  <input
+                    type="text"
+                    value={pushTitle}
+                    onChange={(e) => setPushTitle(e.target.value)}
+                    maxLength={120}
+                    placeholder="📢 ম্যানেজার নোটিফিকেশন"
+                    className="w-full min-h-[40px] px-3.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    বার্তা (বর্ডার পোর্টাল অ্যাপে যা দেখাবে)
+                  </label>
+                  <textarea
+                    rows={2}
+                    required
+                    value={pushMessage}
+                    onChange={(e) => setPushMessage(e.target.value)}
+                    maxLength={500}
+                    placeholder="যেমন: সকাল ৯টার মধ্যে সবাই মিল এন্ট্রি দিন..."
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30 resize-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs sm:text-sm text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pushSound}
+                      onChange={(e) => setPushSound(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 text-sky-700"
+                    />
+                    <Volume2 className="w-4 h-4 text-slate-500" />
+                    <span>পোর্টালে অ্যালার্ট শব্দ বাজান</span>
+                  </label>
+
+                  <button
+                    type="submit"
+                    disabled={pushSending || !pushMessage.trim()}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition"
+                  >
+                    <Send className="w-4 h-4" />
+                    {pushSending ? 'পাঠানো হচ্ছে...' : 'এখনই পোর্টালে পুশ করুন'}
+                  </button>
+                </div>
+              </form>
+
+              {portalPushes.length > 0 && (
+                <div className="pt-3 border-t border-slate-100 space-y-2">
+                  <div className="text-xs font-semibold text-slate-600">
+                    সাম্প্রতিক পাঠানো পুশ ({toBnDigits(portalPushes.slice(0, 4).length)})
+                  </div>
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                    {portalPushes.slice(0, 4).map((p) => (
+                      <div
+                        key={p.id}
+                        className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-2 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-900 truncate">{p.title}</div>
+                          <div className="text-slate-600 line-clamp-2 mt-0.5">{p.message}</div>
+                          <div className="text-[11px] text-slate-400 mt-1">
+                            {formatBengaliDate(p.date).split(',')[0]} · {formatTime12Bn(p.time)}
+                          </div>
+                        </div>
+                        {onDeletePortalPush && (
+                          <button
+                            type="button"
+                            onClick={() => onDeletePortalPush(p.id)}
+                            aria-label="মুছুন"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          <form onSubmit={handleSaveSettings} className="space-y-6">
           {/* Card 1: Manager & Email Trigger Settings */}
           <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
             <div className="pb-3 border-b border-slate-100">
@@ -832,6 +1060,124 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               className="hidden"
               aria-hidden="true"
             />
+          </section>
+
+          {/* Card 2A: Border Portal Scheduled Notification Control (configured from Main App) */}
+          <section className="bg-white border border-sky-200 rounded-2xl p-5 sm:p-6 space-y-4">
+            <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Clock className="w-5 h-5 text-sky-700" />
+                  পোর্টাল অ্যাপে নোটিফিকেশনের সময় নির্ধারণ
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  কখন বর্ডার এন্ট্রি পোর্টাল অ্যাপ থেকে স্বয়ংক্রিয়ভাবে নোটিফিকেশন যাবে তা এখান থেকে সেট করুন (ডিফল্ট: সকাল ০৯:০০)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPortalReminderEnabled((prev) => !prev)}
+                aria-label="পোর্টাল নোটিফিকেশন টগল"
+                className={`w-12 h-7 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                  portalReminderEnabled ? 'bg-sky-600 justify-end' : 'bg-slate-300 justify-start'
+                }`}
+              >
+                <span className="w-6 h-6 rounded-full bg-white shadow-xs block" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {portalReminderTimes.map((t) => (
+                  <span
+                    key={t}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-sky-900"
+                  >
+                    <Clock className="w-3.5 h-3.5 text-sky-700" />
+                    <span>{formatTime12Bn(t)}</span>
+                    <span className="text-[10px] font-mono-num text-sky-600">({t})</span>
+                    {portalReminderTimes.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPortalReminderTimes((prev) => prev.filter((item) => item !== t))
+                        }
+                        aria-label="সময় সরান"
+                        className="ml-0.5 text-sky-600 hover:text-rose-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="time"
+                  value={newPortalTime}
+                  onChange={(e) => setNewPortalTime(e.target.value)}
+                  aria-label="নতুন পোর্টাল নোটিফিকেশনের সময়"
+                  className="min-h-[40px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPortalTime}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl border border-sky-200 bg-sky-50 hover:bg-sky-100 text-xs font-semibold text-sky-900 inline-flex items-center gap-1 transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> সময় যোগ করুন
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPortalReminderTimes(['09:00'])}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  ডিফল্ট: সকাল ০৯:০০
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPortalReminderTimes(['08:30', '09:00'])}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  ০৮:৩০ ও ০৯:০০
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPortalReminderTimes(['09:00', '17:00'])}
+                  className="px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700"
+                >
+                  ০৯:০০ ও বিকাল ০৫:০০
+                </button>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  নির্ধারিত সময়ের নোটিফিকেশন বার্তা
+                </label>
+                <input
+                  type="text"
+                  maxLength={300}
+                  value={portalReminderMessage}
+                  onChange={(e) => setPortalReminderMessage(e.target.value)}
+                  placeholder="সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।"
+                  className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-sky-500/30"
+                />
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={handleSavePortalScheduleOnly}
+                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  পোর্টাল সময়সূচি সেভ করুন
+                </button>
+              </div>
+            </div>
           </section>
 
           {/* Card 2C: Date Entry Guard */}
@@ -1130,7 +1476,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <Save className="w-4 h-4" />
             সব সেটিংস সেভ করুন
           </button>
-        </form>
+          </form>
+        </div>
 
         {/* Right Column: Recurring Expense Heads + Member Management + Month-End Reset + Backup */}
         <div className="lg:col-span-6 space-y-6">
@@ -1585,24 +1932,60 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             )}
           </section>
 
-          {/* Card 6: Install Mobile App (PWA) */}
-          <section className="bg-white border border-teal-200 rounded-2xl p-5 space-y-3">
+          {/* Card 6: Two Separate Installable Apps / APKs (Manager vs Border Portal) */}
+          <section className="bg-white border border-teal-200 rounded-2xl p-4 sm:p-5 space-y-3.5">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-xl bg-teal-50 text-teal-700 shrink-0">
                 <Smartphone className="w-5 h-5" />
               </div>
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <h4 className="text-sm font-bold text-slate-900">
-                  মোবাইল অ্যাপ হিসেবে ইনস্টল করুন (PWA)
+                  দুটো আলাদা মোবাইল অ্যাপ / APK (ম্যানেজার ও বর্ডার পোর্টাল)
                 </h4>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  প্লে-স্টোর ছাড়াই সরাসরি Android, iPhone বা কম্পিউটারের হোম স্ক্রিনে মেসখাতা অ্যাপ
-                  ইনস্টল করে অফলাইন সাপোর্টসহ দ্রুত ব্যবহার করুন।
+                  ম্যানেজার অ্যাপ ও বর্ডার এন্ট্রি পোর্টালের ম্যানিফেস্ট, আইকন ও স্কোপ সম্পূর্ণ আলাদা — তাই পোর্টাল অ্যাপে শুধু এন্ট্রি অপশনই থাকবে এবং আলাদা APK তৈরি করা যাবে।
                 </p>
               </div>
             </div>
-            <div>
-              <PWAInstallButton showFallbackAlways onToast={onToast} />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-teal-200/80 bg-teal-50/40 p-3.5 space-y-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-bold text-teal-900">১) মেসখাতা — ম্যানেজার অ্যাপ</div>
+                  <div className="text-[11px] text-slate-600">
+                    সব হিসাব, বাজার, সামারি ও সেটিংসসহ পূর্ণ ম্যানেজমেন্ট অ্যাপ।
+                  </div>
+                </div>
+                <PWAInstallButton showFallbackAlways onToast={onToast} />
+              </div>
+
+              <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-3.5 space-y-2.5">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-bold text-sky-900">২) বর্ডার এন্ট্রি পোর্টাল অ্যাপ</div>
+                  <div className="text-[11px] text-slate-600">
+                    বর্ডারদের জন্য আলাদা শর্ট-আইকন ও লকড এন্ট্রি-অনলি অ্যাপ (<span className="font-mono-num">/border/</span>)।
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={borderPortalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white px-3.5 py-2 text-xs font-semibold transition"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    পোর্টাল খুলে ইনস্টল করুন
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopyBorderLink}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-sky-300 bg-white hover:bg-sky-50 text-sky-800 px-3 py-2 text-xs font-semibold transition cursor-pointer"
+                  >
+                    {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    লিংক কপি
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
         </div>

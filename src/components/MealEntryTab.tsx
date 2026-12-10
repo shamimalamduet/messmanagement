@@ -775,15 +775,15 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
         </div>
 
         {/* Right Controls: মিল এন্ট্রি + গতকালের কপি + ছুটি + বর্ডার লিংক + Date Stepper */}
-        <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2.5 self-start lg:self-center">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-col lg:flex-row lg:flex-wrap items-stretch lg:items-center justify-start lg:justify-end gap-2.5 w-full lg:w-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto">
             <button
               type="button"
               onClick={() => handleOpenEntryModal()}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 shadow-xs"
+              className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 shadow-xs"
             >
-              <Plus className="w-4 h-4" />
-              <span>মিল এন্ট্রি</span>
+              <Plus className="w-4 h-4 shrink-0" />
+              <span className="truncate">মিল এন্ট্রি</span>
             </button>
 
             {onCopyYesterdayMeals && (
@@ -797,10 +797,10 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                   setConfirmCopyOpen(true);
                 }}
                 title="গতকালের সকল সক্রিয় বর্ডারের মিল কপি করুন (ছুটির সদস্য বাদে)"
-                className="min-h-[42px] px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
+                className="min-h-[42px] px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
               >
-                <CopyPlus className="w-4 h-4 text-teal-700" />
-                <span>গতকাল কপি</span>
+                <CopyPlus className="w-4 h-4 text-teal-700 shrink-0" />
+                <span className="truncate">গতকাল কপি</span>
               </button>
             )}
 
@@ -808,10 +808,10 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               <button
                 type="button"
                 onClick={handleOpenLeaveModal}
-                className="min-h-[42px] px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
+                className="min-h-[42px] px-2.5 sm:px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
               >
-                <CalendarOff className="w-4 h-4 text-amber-700" />
-                <span>
+                <CalendarOff className="w-4 h-4 text-amber-700 shrink-0" />
+                <span className="truncate">
                   ছুটি{leavesToday.length > 0 ? ` (${toBnDigits(leavesToday.length)})` : ''}
                 </span>
               </button>
@@ -820,18 +820,22 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
             <button
               type="button"
               onClick={handleCopyBorderLink}
-              className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
+              className={`min-h-[42px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
                 borderLinkCopied
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
               }`}
             >
-              {borderLinkCopied ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
-              <span>{borderLinkCopied ? 'লিংক কপি হয়েছে' : 'বর্ডার লিংক কপি'}</span>
+              {borderLinkCopied ? (
+                <Check className="w-4 h-4 shrink-0" />
+              ) : (
+                <Link2 className="w-4 h-4 shrink-0" />
+              )}
+              <span className="truncate">{borderLinkCopied ? 'লিংক কপি হয়েছে' : 'বর্ডার লিংক কপি'}</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 w-full lg:w-auto shrink-0">
             <button
               type="button"
               onClick={() => onChangeDate(shiftDateString(selectedDate, -1))}
@@ -841,14 +845,14 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               <ChevronLeft className="w-4 h-4" />
             </button>
 
-            <div className="relative">
+            <div className="relative flex-1 min-w-0 lg:flex-none">
               <Calendar className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="date"
                 value={selectedDate}
                 onChange={(e) => e.target.value && onChangeDate(e.target.value)}
                 aria-label="তারিখ নির্বাচন"
-                className="min-h-[42px] pl-9 pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 tabular-nums"
+                className="w-full min-w-0 min-h-[42px] pl-9 pr-2.5 sm:pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 tabular-nums"
               />
             </div>
 
@@ -1033,31 +1037,30 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                 style={{
                   backgroundColor: '#1a73e8',
                   color: '#ffffff',
-                  padding: '18px 20px',
+                  padding: '16px 16px',
                 }}
               >
                 <div
                   style={{
                     display: 'flex',
                     justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: '12px',
-                    flexWrap: 'wrap',
+                    alignItems: 'flex-start',
+                    gap: '10px',
                   }}
                 >
-                  <div>
-                    <div style={{ fontSize: '21px', fontWeight: 700, lineHeight: 1.35 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '18px', fontWeight: 700, lineHeight: 1.35 }}>
                       {isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট'}
                     </div>
-                    <div style={{ fontSize: '13.5px', fontWeight: 600, color: '#f8fafc', marginTop: '3px', lineHeight: 1.35 }}>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#f8fafc', marginTop: '3px', lineHeight: 1.35 }}>
                       {settings.messName}
                     </div>
                   </div>
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: '14.5px', fontWeight: 600, lineHeight: 1.35 }}>
+                  <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                    <div style={{ fontSize: '13.5px', fontWeight: 600, lineHeight: 1.35 }}>
                       {formatBengaliDate(selectedDate)}
                     </div>
-                    <div style={{ fontSize: '12.5px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
                       এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
                       {toBnDigits(dailySummary.activeMemberCount)} জন
                     </div>

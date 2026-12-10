@@ -859,24 +859,24 @@ export const BazaarRosterCalendar: React.FC<BazaarRosterCalendarProps> = ({
         </div>
 
         {/* Month Navigation + View Toggle + Share */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-100">
-          <div className="flex items-center gap-1.5">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center justify-between gap-3 pt-3 border-t border-slate-100">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setViewMonthKey((mk) => shiftMonthKey(mk, -1))}
               aria-label="পূর্বের মাস"
-              className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 cursor-pointer"
+              className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <div className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-sm font-bold min-w-[148px] text-center">
+            <div className="flex-1 sm:flex-none px-3 py-1.5 rounded-xl bg-slate-900 text-white text-sm font-bold min-w-0 sm:min-w-[148px] text-center truncate">
               {formatBengaliMonth(viewMonthKey)}
             </div>
             <button
               type="button"
               onClick={() => setViewMonthKey((mk) => shiftMonthKey(mk, 1))}
               aria-label="পরের মাস"
-              className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 cursor-pointer"
+              className="min-h-[38px] min-w-[38px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700 shrink-0 cursor-pointer"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -884,7 +884,7 @@ export const BazaarRosterCalendar: React.FC<BazaarRosterCalendarProps> = ({
               <button
                 type="button"
                 onClick={() => setViewMonthKey(activeMonthKey)}
-                className="min-h-[38px] px-3 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 cursor-pointer"
+                className="min-h-[38px] px-2.5 sm:px-3 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 চলতি মাস
               </button>
@@ -1067,12 +1067,12 @@ export const BazaarRosterCalendar: React.FC<BazaarRosterCalendarProps> = ({
               </button>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 w-full sm:w-auto">
               <input
                 type="date"
                 value={quickAddDate}
                 onChange={(e) => setQuickAddDate(e.target.value)}
-                className="min-h-[34px] px-2.5 rounded-lg border border-slate-300 text-xs font-medium bg-white tabular-nums"
+                className="flex-1 min-w-0 sm:flex-none min-h-[34px] px-2.5 rounded-lg border border-slate-300 text-xs font-medium bg-white tabular-nums"
               />
               <button
                 type="button"
@@ -1082,7 +1082,7 @@ export const BazaarRosterCalendar: React.FC<BazaarRosterCalendarProps> = ({
                     handleAddDateToRoster(quickAddDate);
                   }
                 }}
-                className="min-h-[34px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                className="min-h-[34px] px-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 তারিখ যুক্ত

@@ -36,6 +36,7 @@ import {
   MonthData,
   MonthlyArchive,
   PaymentInfo,
+  PortalPushNotification,
 } from '../types';
 import {
   createDefaultExpenseTemplates,
@@ -128,6 +129,19 @@ export async function ensureMessWorkspaceInitialized(
       reminderTimes: sanitizeStringList(localSeedState.settings.reminderTimes, 6),
       reminderSound: Boolean(localSeedState.settings.reminderSound),
       autoPngOnScheduledReport: Boolean(localSeedState.settings.autoPngOnScheduledReport),
+      portalReminderEnabled:
+        localSeedState.settings.portalReminderEnabled !== undefined
+          ? Boolean(localSeedState.settings.portalReminderEnabled)
+          : true,
+      portalReminderTimes: sanitizeStringList(
+        localSeedState.settings.portalReminderTimes || ['09:00'],
+        6
+      ),
+      portalReminderMessage: clipStr(
+        localSeedState.settings.portalReminderMessage,
+        300,
+        'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
+      ),
       ownerId,
       updatedAt: serverTimestamp(),
     });
@@ -480,6 +494,7 @@ export function subscribeToMessData(
   let allExpenseHeads: ExpenseHeadDocRow[] = [];
   let allUpdateLogs: UpdateLogDocRow[] = [];
   let allNotifications: ManagerNotification[] = [];
+  let allPortalPushes: PortalPushNotification[] = [];
   let allMealLeaves: MealLeave[] = [];
   let monthMetaByKey: Record<
     string,
@@ -606,6 +621,7 @@ export function subscribeToMessData(
         managerWhatsApp: privateConfig.managerWhatsApp,
       },
       notifications: allNotifications.slice(0, 60),
+      portalPushes: allPortalPushes.slice(0, 30),
       mealLeaves: [...allMealLeaves].sort(
         (a, b) => a.startDate.localeCompare(b.startDate) || a.createdAt.localeCompare(b.createdAt)
       ),
@@ -699,6 +715,17 @@ export function subscribeToMessData(
                       : {},
                 }
               : fallback.settings.bazaarRoster,
+            portalReminderEnabled:
+              d.portalReminderEnabled !== undefined ? Boolean(d.portalReminderEnabled) : true,
+            portalReminderTimes:
+              Array.isArray(d.portalReminderTimes) && d.portalReminderTimes.length > 0
+                ? d.portalReminderTimes.map(String)
+                : fallback.settings.portalReminderTimes,
+            portalReminderMessage:
+              typeof d.portalReminderMessage === 'string' &&
+              d.portalReminderMessage.trim().length > 0
+                ? String(d.portalReminderMessage)
+                : fallback.settings.portalReminderMessage,
           };
           emitState();
         }
@@ -902,6 +929,34 @@ export function subscribeToMessData(
         emitState();
       },
       onSubErr(`messes/${MESS_ID}/deposits`)
+    )
+  );
+
+  // 4F. Portal Push Notifications (both Manager & Border Portal read so live pushes arrive instantly)
+  unsubs.push(
+    onSnapshot(
+      query(
+        collection(db, 'messes', MESS_ID, 'portalPushes'),
+        where('messId', '==', MESS_ID)
+      ),
+      (snap) => {
+        allPortalPushes = snap.docs
+          .map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              title: String(d.title || 'ম্যানেজার বার্তা'),
+              message: String(d.message || ''),
+              date: String(d.date || ''),
+              time: String(d.time || ''),
+              playSound: Boolean(d.playSound),
+              createdAt: tsToIso(d.createdAt),
+            };
+          })
+          .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        emitState();
+      },
+      onSubErr(`messes/${MESS_ID}/portalPushes`)
     )
   );
 
@@ -1780,6 +1835,19 @@ function buildWorkspaceDocPayload(
     managerLockEnabled: Boolean(settings.managerLockEnabled),
     paymentInfo: cleanPayment,
     bazaarRoster: cleanRoster,
+    portalReminderEnabled:
+      settings.portalReminderEnabled !== undefined ? Boolean(settings.portalReminderEnabled) : true,
+    portalReminderTimes: sanitizeStringList(
+      settings.portalReminderTimes && settings.portalReminderTimes.length > 0
+        ? settings.portalReminderTimes
+        : ['09:00'],
+      6
+    ),
+    portalReminderMessage: clipStr(
+      settings.portalReminderMessage,
+      300,
+      'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।'
+    ),
     ownerId,
     updatedAt: serverTimestamp(),
   };
@@ -2032,6 +2100,40 @@ export async function clearAllNotificationsInCloud(ids: string[]): Promise<void>
       batch.delete(doc(db, 'messes', MESS_ID, 'notifications', safeDocId(id)));
     }
     await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function sendPortalPushToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  push: PortalPushNotification;
+}): Promise<void> {
+  const pid = safeDocId(params.push.id);
+  const path = `messes/${MESS_ID}/portalPushes/${pid}`;
+  try {
+    await setDoc(doc(db, 'messes', MESS_ID, 'portalPushes', pid), {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      title: clipStr(params.push.title, 120, 'ম্যানেজার নোটিফিকেশন'),
+      message: clipStr(params.push.message, 500, 'দয়া করে আজকের মিল এন্ট্রি দিন।'),
+      date: clipStr(params.push.date, 10),
+      time: clipStr(params.push.time, 20),
+      playSound: Boolean(params.push.playSound),
+      submittedByUid: params.submittedByUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePortalPushFromCloud(pushId: string): Promise<void> {
+  const pid = safeDocId(pushId);
+  const path = `messes/${MESS_ID}/portalPushes/${pid}`;
+  try {
+    await deleteDoc(doc(db, 'messes', MESS_ID, 'portalPushes', pid));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

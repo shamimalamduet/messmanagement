@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Bell,
+  BellRing,
   Calendar,
   CalendarOff,
   Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   Copy,
   CopyPlus,
   Download,
@@ -34,6 +37,7 @@ import {
   MealUpdateLog,
   Member,
   MonthData,
+  PortalPushNotification,
 } from '../types';
 import {
   calculateDailySummary,
@@ -59,6 +63,7 @@ import {
   formatTime12Bn,
   getDhakaClockDisplay,
   getDhakaDateString,
+  getDhakaTimeString,
   parseBnOrEnNumber,
   sanitizeBnNumberInput,
   shiftDateString,
@@ -72,6 +77,8 @@ import {
   captureReportCardPng,
   copyTextToClipboard,
   formatUpdateLogSentence,
+  playReminderChime,
+  showNativeAppNotification,
 } from '../utils/exports';
 import {
   formatAlignedKeyValueBlock,
@@ -87,6 +94,7 @@ interface BorderPortalViewProps {
   deposits?: DepositEntry[];
   activeMonth?: MonthData;
   mealLeaves?: MealLeave[];
+  portalPushes?: PortalPushNotification[];
   advanceCashAvailable?: number;
   settings: AppSettings;
   isPreviewFromManager?: boolean;
@@ -142,6 +150,40 @@ function countInclusiveDays(start: string, end: string): number {
   return Math.floor((e - s) / 86400000) + 1;
 }
 
+const PORTAL_SEEN_PUSHES_KEY = 'messkhata_portal_seen_pushes_v1';
+const PORTAL_READ_DRAWER_KEY = 'messkhata_portal_drawer_read_v1';
+const PORTAL_SCHED_FIRED_PREFIX = 'messkhata_portal_sched_fired_';
+
+function parseHHMMToMinutes(hhmm: string): number | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec((hhmm || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (Number.isNaN(h) || Number.isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+function readStoredIdList(key: string): string[] {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredIdList(key: string, ids: string[]): void {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(ids.slice(-60)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   members,
   mealsByDate,
@@ -150,6 +192,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   deposits = [],
   activeMonth,
   mealLeaves = [],
+  portalPushes = [],
   settings,
   isPreviewFromManager = false,
   onExitPreview,
@@ -260,6 +303,27 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     depositAmount: number | null;
   } | null>(null);
 
+  // Portal Notification state (Scheduled 09:00 reminder + Instant Manager Push)
+  const [notifPermission, setNotifPermission] = useState<string>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'unsupported'
+  );
+  const [portalBellOpen, setPortalBellOpen] = useState<boolean>(false);
+  const [portalAlertBanner, setPortalAlertBanner] = useState<{
+    id: string;
+    source: 'schedule' | 'push';
+    title: string;
+    message: string;
+    time: string;
+  } | null>(null);
+  const [readDrawerIds, setReadDrawerIds] = useState<string[]>(() =>
+    readStoredIdList(PORTAL_READ_DRAWER_KEY)
+  );
+  const firedSchedRef = useRef<Set<string>>(new Set());
+  const seenPushIdsRef = useRef<Set<string>>(new Set(readStoredIdList(PORTAL_SEEN_PUSHES_KEY)));
+  const pushesInitializedRef = useRef<boolean>(false);
+
   useEffect(() => {
     if (activeMembers.length > 0 && !activeMembers.some((m) => m.id === memberId)) {
       let preferredId = activeMembers[0].id;
@@ -281,6 +345,196 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     }, 30000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const configuredPortalTimes = useMemo(() => {
+    const raw =
+      Array.isArray(settings.portalReminderTimes) && settings.portalReminderTimes.length > 0
+        ? settings.portalReminderTimes
+        : ['09:00'];
+    return raw.filter((t) => /^\d{1,2}:\d{2}$/.test(t.trim()));
+  }, [settings.portalReminderTimes]);
+
+  const unreadPushCount = useMemo(
+    () => portalPushes.filter((p) => !readDrawerIds.includes(p.id)).length,
+    [portalPushes, readDrawerIds]
+  );
+
+  const handleRequestPortalNotifications = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      if (onToast) {
+        onToast('এই ব্রাউজারে নেটিভ নোটিফিকেশন সাপোর্ট করে না; ইন-অ্যাপ অ্যালার্ট কাজ করবে।', 'info');
+      }
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setNotifPermission(perm);
+      if (perm === 'granted') {
+        void showNativeAppNotification({
+          title: `🔔 ${settings.messName} পোর্টাল নোটিফিকেশন চালু`,
+          body: 'এখন থেকে নির্ধারিত সময় ও ম্যানেজারের জরুরি বার্তা নোটিফিকেশন হিসেবে পাবেন।',
+          tag: 'messkhata_portal_enabled',
+          isPortal: true,
+        });
+        if (onToast) onToast('🔔 পোর্টাল নোটিফিকেশন চালু হয়েছে!', 'success');
+      } else if (onToast) {
+        onToast('নোটিফিকেশন অনুমতি দেওয়া হয়নি; ইন-অ্যাপ অ্যালার্ট চালু থাকবে।', 'info');
+      }
+    } catch {
+      if (onToast) onToast('নোটিফিকেশন চালু করা যায়নি।', 'error');
+    }
+  };
+
+  const handleTestPortalNotification = () => {
+    const nowTime = getDhakaTimeString();
+    const title = `⏰ টেস্ট রিমাইন্ডার — ${settings.messName}`;
+    const msg =
+      settings.portalReminderMessage?.trim() ||
+      'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।';
+    setPortalAlertBanner({
+      id: `test_${Date.now()}`,
+      source: 'schedule',
+      title,
+      message: msg,
+      time: nowTime,
+    });
+    if (settings.reminderSound !== false) {
+      playReminderChime();
+    }
+    void showNativeAppNotification({
+      title,
+      body: msg,
+      tag: `messkhata_portal_test_${Date.now()}`,
+      isPortal: true,
+    });
+  };
+
+  const markAllPortalPushesRead = useCallback(() => {
+    if (portalPushes.length === 0) return;
+    const merged = Array.from(new Set([...readDrawerIds, ...portalPushes.map((p) => p.id)]));
+    setReadDrawerIds(merged);
+    writeStoredIdList(PORTAL_READ_DRAWER_KEY, merged);
+  }, [portalPushes, readDrawerIds]);
+
+  // Scheduled Portal Reminder Checker (default 09:00 Asia/Dhaka, configurable in Main App)
+  useEffect(() => {
+    if (settings.portalReminderEnabled === false) return;
+    if (configuredPortalTimes.length === 0) return;
+
+    const checkPortalSchedule = () => {
+      const today = getDhakaDateString();
+      const nowHHMM = getDhakaTimeString();
+      const nowMins = parseHHMMToMinutes(nowHHMM);
+      if (nowMins === null) return;
+
+      for (const rTime of configuredPortalTimes) {
+        const schedMins = parseHHMMToMinutes(rTime);
+        if (schedMins === null) continue;
+        const diff = nowMins - schedMins;
+        // Fire on exact minute OR if opened within 45 mins after scheduled time (and not fired yet today)
+        if (diff < 0 || diff > 45) continue;
+
+        const storageKey = `${PORTAL_SCHED_FIRED_PREFIX}${today}_${rTime}`;
+        let alreadyFired = firedSchedRef.current.has(storageKey);
+        if (!alreadyFired) {
+          try {
+            alreadyFired = window.localStorage.getItem(storageKey) === '1';
+          } catch {
+            // Ignore storage errors
+          }
+        }
+        if (alreadyFired) continue;
+
+        firedSchedRef.current.add(storageKey);
+        try {
+          window.localStorage.setItem(storageKey, '1');
+        } catch {
+          // Ignore storage errors
+        }
+
+        const title = `⏰ মিল এন্ট্রি রিমাইন্ডার (${formatTime12Bn(rTime)})`;
+        const msg =
+          settings.portalReminderMessage?.trim() ||
+          'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।';
+
+        setPortalAlertBanner({
+          id: `sched_${today}_${rTime}`,
+          source: 'schedule',
+          title,
+          message: msg,
+          time: nowHHMM,
+        });
+        if (settings.reminderSound !== false) {
+          playReminderChime();
+        }
+        void showNativeAppNotification({
+          title: `${title} — ${settings.messName}`,
+          body: msg,
+          tag: `messkhata_portal_sched_${today}_${rTime}`,
+          isPortal: true,
+        });
+        break;
+      }
+    };
+
+    checkPortalSchedule();
+    const interval = window.setInterval(checkPortalSchedule, 15000);
+    return () => window.clearInterval(interval);
+  }, [
+    settings.portalReminderEnabled,
+    settings.portalReminderMessage,
+    settings.reminderSound,
+    settings.messName,
+    configuredPortalTimes,
+  ]);
+
+  // Real-time Instant Push Listener (Manager App -> Border Portal App)
+  useEffect(() => {
+    if (portalPushes.length === 0) {
+      pushesInitializedRef.current = true;
+      return;
+    }
+
+    const nowMs = Date.now();
+    const unseen = portalPushes.filter((p) => !seenPushIdsRef.current.has(p.id));
+    if (unseen.length === 0) {
+      pushesInitializedRef.current = true;
+      return;
+    }
+
+    const freshToPop = unseen.filter((p) => {
+      if (pushesInitializedRef.current) return true;
+      const ts = Date.parse(p.createdAt);
+      return !Number.isNaN(ts) && nowMs - ts <= 15 * 60 * 1000;
+    });
+
+    // Mark all currently loaded pushes as seen so they don't re-alert on reload
+    for (const p of unseen) {
+      seenPushIdsRef.current.add(p.id);
+    }
+    writeStoredIdList(PORTAL_SEEN_PUSHES_KEY, Array.from(seenPushIdsRef.current));
+    pushesInitializedRef.current = true;
+
+    if (freshToPop.length > 0) {
+      const latest = freshToPop[0];
+      setPortalAlertBanner({
+        id: latest.id,
+        source: 'push',
+        title: latest.title,
+        message: latest.message,
+        time: latest.time || getDhakaTimeString(),
+      });
+      if (latest.playSound && settings.reminderSound !== false) {
+        playReminderChime();
+      }
+      void showNativeAppNotification({
+        title: `${latest.title} — ${settings.messName}`,
+        body: latest.message,
+        tag: `messkhata_portal_push_${latest.id}`,
+        isPortal: true,
+      });
+    }
+  }, [portalPushes, settings.messName, settings.reminderSound]);
 
   const todayDhaka = getDhakaDateString();
   const tomorrowDhaka = shiftDateString(todayDhaka, 1);
@@ -1154,36 +1408,68 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const latestLogsToShow = dayLogs.slice(-4).reverse();
 
   return (
-    <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col">
+    <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col overflow-x-clip">
       {/* Minimal Distraction-Free Header */}
-      <header className="bg-white border-b border-slate-200 px-4 py-3">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-3">
-          <div className="min-w-0">
+      <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 sm:py-3">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
+          <div className="min-w-0 flex-1">
             <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
               {settings.messName}
             </h1>
-            <p className="text-xs text-slate-500 mt-0.5">বর্ডার এন্ট্রি পোর্টাল</p>
+            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 truncate">বর্ডার এন্ট্রি পোর্টাল</p>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton compact onToast={onToast} />
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setPortalBellOpen((v) => !v);
+                markAllPortalPushesRead();
+              }}
+              aria-label="পোর্টাল নোটিফিকেশন"
+              className={`relative min-h-[34px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+                portalBellOpen
+                  ? 'border-sky-600 bg-sky-600 text-white'
+                  : unreadPushCount > 0 || notifPermission === 'default'
+                  ? 'border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800'
+                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+              }`}
+            >
+              {unreadPushCount > 0 ? (
+                <BellRing className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Bell className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="hidden sm:inline">অ্যালার্ট</span>
+              {unreadPushCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-md bg-rose-600 text-white text-[10px] font-bold">
+                  {toBnDigits(unreadPushCount)}
+                </span>
+              )}
+            </button>
+            <PWAInstallButton
+              compact
+              isPortal
+              showFallbackAlways={!isPreviewFromManager}
+              onToast={onToast}
+            />
             {isPreviewFromManager && onExitPreview ? (
               <button
                 type="button"
                 onClick={onExitPreview}
-                className="min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
+                className="min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
               >
-                ম্যানেজার প্যানেলে ফিরুন
+                ম্যানেজার প্যানেল
               </button>
             ) : onSignOut ? (
               <button
                 type="button"
                 onClick={onSignOut}
                 title={userEmail || 'সাইন আউট'}
-                className="min-h-[34px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                className="min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                সাইন আউট
+                <span className="hidden sm:inline">সাইন আউট</span>
               </button>
             ) : null}
           </div>
@@ -1191,13 +1477,145 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       </header>
 
       {/* Main Centered Fresh Interface */}
-      <main className="flex-1 w-full max-w-2xl mx-auto px-4 py-5 space-y-4">
+      <main className="flex-1 w-full max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-5 space-y-3.5 sm:space-y-4">
+        {/* Live Alert Banner (Scheduled 09:00 or Instant Manager Push) */}
+        {portalAlertBanner && (
+          <section
+            role="alert"
+            className={`rounded-2xl border p-3.5 sm:p-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              portalAlertBanner.source === 'push'
+                ? 'bg-sky-50 border-sky-300 text-sky-950'
+                : 'bg-amber-50 border-amber-300 text-amber-950'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className={`p-2 rounded-xl shrink-0 ${
+                  portalAlertBanner.source === 'push'
+                    ? 'bg-sky-100 text-sky-800'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                <BellRing className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs sm:text-sm font-bold flex flex-wrap items-center gap-1.5">
+                  <span>{portalAlertBanner.title}</span>
+                  <span className="text-[11px] font-semibold opacity-75">
+                    · {formatTime12Bn(portalAlertBanner.time)}
+                  </span>
+                </div>
+                <p className="text-xs sm:text-sm mt-0.5 leading-relaxed opacity-90">
+                  {portalAlertBanner.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+              {notifPermission === 'default' && (
+                <button
+                  type="button"
+                  onClick={() => void handleRequestPortalNotifications()}
+                  className="min-h-[34px] px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold whitespace-nowrap transition"
+                >
+                  ফোনে অ্যালার্ট চালু
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPortalAlertBanner(null)}
+                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-white/90 hover:bg-white border border-slate-200 text-xs font-semibold text-slate-800 whitespace-nowrap transition"
+              >
+                ঠিক আছে
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* Collapsible Notification & Permission Panel (toggled from Header Bell) */}
+        {portalBellOpen && (
+          <section className="bg-white border border-sky-200 rounded-2xl p-4 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+              <div className="flex items-center gap-2">
+                <Bell className="w-4 h-4 text-sky-700" />
+                <h2 className="text-sm font-bold text-slate-900">পোর্টাল নোটিফিকেশন ও সময়সূচি</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPortalBellOpen(false)}
+                aria-label="বন্ধ করুন"
+                className="p-1 rounded-lg text-slate-400 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <div className="inline-flex items-center gap-1.5 text-slate-700">
+                <Clock className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+                <span>
+                  দৈনিক নির্ধারিত সময়:{' '}
+                  <strong className="text-slate-900">
+                    {settings.portalReminderEnabled === false
+                      ? 'বন্ধ আছে'
+                      : configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')}
+                  </strong>
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleRequestPortalNotifications()}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                    notifPermission === 'granted'
+                      ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      : 'bg-sky-700 hover:bg-sky-800 text-white'
+                  }`}
+                >
+                  {notifPermission === 'granted'
+                    ? 'নোটিফিকেশন চালু আছে ✓'
+                    : 'নোটিফিকেশন চালু করুন'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestPortalNotification}
+                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-xs font-semibold text-slate-700"
+                >
+                  টেস্ট
+                </button>
+              </div>
+            </div>
+
+            {portalPushes.length === 0 ? (
+              <p className="text-xs text-slate-500 text-center py-2">
+                এখনো ম্যানেজার থেকে কোনো সরাসরি নোটিফিকেশন পাঠানো হয়নি।
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-56 overflow-y-auto">
+                {portalPushes.slice(0, 10).map((p) => (
+                  <div
+                    key={p.id}
+                    className="p-2.5 rounded-xl bg-sky-50/50 border border-sky-100 text-xs space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-900">{p.title}</span>
+                      <span className="text-[11px] text-slate-500 shrink-0">
+                        {formatBengaliDate(p.date).split(',')[0]} · {formatTime12Bn(p.time)}
+                      </span>
+                    </div>
+                    <p className="text-slate-700 leading-relaxed">{p.message}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Clean 3-Option Segmented Mode Switch: Meal Entry, Meal Off (Leave), Bazaar Entry */}
         <div className="bg-white border border-slate-200 rounded-2xl p-1 grid grid-cols-3 gap-1">
           <button
             type="button"
             onClick={() => setPortalMode('meal')}
-            className={`min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[40px] px-1.5 sm:px-3 py-2 rounded-xl text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
               portalMode === 'meal'
                 ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1210,7 +1628,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           <button
             type="button"
             onClick={() => setPortalMode('leave')}
-            className={`min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[40px] px-1.5 sm:px-3 py-2 rounded-xl text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
               portalMode === 'leave'
                 ? 'bg-amber-600 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1226,7 +1644,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           <button
             type="button"
             onClick={() => setPortalMode('bazaar')}
-            className={`min-h-[40px] px-2.5 sm:px-3 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            className={`min-h-[40px] px-1.5 sm:px-3 py-2 rounded-xl text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
               portalMode === 'bazaar'
                 ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -1319,14 +1737,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           {selectedMember && (
             <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
               {/* Row 1: Meals, Bazaar Cost (separate), Cash Deposit (separate) */}
-              <div className="grid grid-cols-3 divide-x divide-slate-200">
+              <div className="grid grid-cols-3 divide-x divide-slate-200 items-start">
                 <button
                   type="button"
                   onClick={() => jumpToMemberHistory('meal')}
-                  className="text-left pr-2.5 py-0.5 hover:opacity-80 transition cursor-pointer"
+                  className="text-left pr-2 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
                 >
-                  <div className="text-[11px] font-medium text-slate-500">মোট মিল</div>
-                  <div className="text-base sm:text-lg font-bold font-bn-num text-teal-800 leading-tight mt-0.5">
+                  <div className="text-[11px] font-medium text-slate-500 truncate">মোট মিল</div>
+                  <div className="text-base sm:text-lg font-bold font-bn-num text-teal-800 leading-tight mt-0.5 truncate">
                     {formatMealCount(memberMealHistory.grandTotal)}
                   </div>
                 </button>
@@ -1334,7 +1752,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToMemberHistory('bazaar')}
-                  className="text-left px-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
+                  className="text-left px-2 sm:px-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
                 >
                   <div className="text-[11px] font-medium text-slate-500 truncate">বাজার খরচ</div>
                   <div className="text-base sm:text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5 truncate">
@@ -1350,7 +1768,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => jumpToMemberHistory('deposit')}
-                  className="text-left pl-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
+                  className="text-left pl-2 sm:pl-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
                 >
                   <div className="text-[11px] font-medium text-slate-500 truncate">শুধু জমা</div>
                   <div className="text-base sm:text-lg font-bold font-bn-num text-emerald-800 leading-tight mt-0.5 truncate">
@@ -1456,18 +1874,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               <form onSubmit={handleMealSubmit} className="space-y-4">
                 {/* Date Picker with Quick Prev/Next/Today */}
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1.5">
                     <label
                       htmlFor="border-meal-date"
                       className="block text-xs font-semibold text-slate-600"
                     >
                       তারিখ
                     </label>
-                    <span className="text-xs font-medium text-teal-700">
+                    <span className="text-xs font-medium text-teal-700 truncate">
                       {formatBengaliDate(date)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 w-full">
                     <button
                       type="button"
                       disabled={!isDateAllowed(shiftDateString(date, -1))}
@@ -1476,12 +1894,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         if (isDateAllowed(prev)) setDate(prev);
                       }}
                       aria-label="পূর্বের দিন"
-                      className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
+                      className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
-                    <div className="relative flex-1">
-                      <Calendar className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <div className="relative flex-1 min-w-0">
+                      <Calendar className="w-4 h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id="border-meal-date"
                         type="date"
@@ -1496,7 +1914,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           }
                           setDate(e.target.value);
                         }}
-                        className="w-full min-h-[40px] pl-9 pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                        className="w-full min-w-0 min-h-[40px] pl-8 sm:pl-9 pr-2 sm:pr-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                       />
                     </div>
                     <button
@@ -1507,7 +1925,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         if (isDateAllowed(next)) setDate(next);
                       }}
                       aria-label="পরের দিন"
-                      className="min-h-[40px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
+                      className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -1515,7 +1933,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setDate(todayDhaka)}
-                        className="min-h-[40px] px-3 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
+                        className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
                       >
                         আজ
                       </button>
@@ -1548,7 +1966,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 )}
 
                 {yesterdayMemberMeal && (
-                  <div className="flex items-center justify-between gap-2 text-xs text-slate-500 px-0.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-slate-500 px-0.5">
                     <span className="font-bn-num">
                       গতকাল: স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
                       {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
@@ -1648,12 +2066,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             onChange={(e) =>
                               field.setter(sanitizeBnNumberInput(e.target.value, true))
                             }
-                            className="w-[82px] sm:w-28 shrink-0 min-h-[44px] px-2.5 rounded-xl border-2 border-slate-300 bg-white text-lg sm:text-xl font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                            className="w-[68px] sm:w-28 shrink-0 min-h-[42px] sm:min-h-[44px] px-1.5 sm:px-2.5 rounded-xl border-2 border-slate-300 bg-white text-base sm:text-xl font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                           />
 
                           <div
                             className={`flex-1 min-w-0 grid ${
-                              isFiveButtons ? 'grid-cols-5 gap-1 sm:gap-1.5' : 'grid-cols-4 gap-1.5 sm:gap-2'
+                              isFiveButtons ? 'grid-cols-5 gap-1 sm:gap-1.5' : 'grid-cols-4 gap-1 sm:gap-2'
                             }`}
                           >
                             {field.quickValues.map((qv) => {
@@ -1666,10 +2084,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                   onClick={() =>
                                     field.setter(selected ? '' : toBnDigits(String(qv)))
                                   }
-                                  className={`min-h-[44px] px-0.5 sm:px-2 rounded-xl font-bold font-bn-num border border-b-[3px] shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
+                                  className={`min-h-[42px] sm:min-h-[44px] px-0.5 sm:px-2 rounded-xl font-bold font-bn-num border border-b-[3px] shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
                                     isFiveButtons
-                                      ? 'text-[12px] sm:text-sm'
-                                      : 'text-sm sm:text-base'
+                                      ? 'text-[11.5px] sm:text-sm'
+                                      : 'text-xs sm:text-base'
                                   } ${
                                     selected
                                       ? 'bg-teal-700 text-white border-teal-800 border-b-teal-950 shadow-sm'
@@ -1688,14 +2106,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </div>
 
                 {/* Optional Daily Deposit (clean inline row) */}
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3">
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
                   <label
                     htmlFor="portal-deposit"
-                    className="text-xs sm:text-sm font-medium text-slate-700"
+                    className="text-xs sm:text-sm font-medium text-slate-700 min-w-0"
                   >
                     টাকা জমা <span className="text-slate-400">(ঐচ্ছিক)</span>
                   </label>
-                  <div className="relative w-36 sm:w-44">
+                  <div className="relative w-32 sm:w-44 shrink-0">
                     <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400 pointer-events-none">
                       ৳
                     </span>
@@ -2355,31 +2773,30 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   style={{
                     backgroundColor: '#1a73e8',
                     color: '#ffffff',
-                    padding: '18px 18px',
+                    padding: '15px 14px',
                   }}
                 >
                   <div
                     style={{
                       display: 'flex',
                       justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: '10px',
-                      flexWrap: 'wrap',
+                      alignItems: 'flex-start',
+                      gap: '8px',
                     }}
                   >
-                    <div>
-                      <div style={{ fontSize: '17px', fontWeight: 700, lineHeight: 1.35 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: '16px', fontWeight: 700, lineHeight: 1.35 }}>
                         {isUpdateMode ? '🔄 আপডেট রিপোর্ট' : '🍽️ দৈনিক মিল রিপোর্ট'}
                       </div>
-                      <div style={{ fontSize: '12.5px', fontWeight: 600, color: '#f8fafc', marginTop: '2px', lineHeight: 1.35 }}>
+                      <div style={{ fontSize: '12px', fontWeight: 600, color: '#f8fafc', marginTop: '2px', lineHeight: 1.35 }}>
                         {settings.messName}
                       </div>
                     </div>
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: '13px', fontWeight: 600, lineHeight: 1.35 }}>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: '12.5px', fontWeight: 600, lineHeight: 1.35 }}>
                         {formatBengaliDate(date)}
                       </div>
-                      <div style={{ fontSize: '11.5px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
+                      <div style={{ fontSize: '11px', fontWeight: 500, color: '#f1f5f9', marginTop: '2px' }}>
                         এন্ট্রি: {toBnDigits(dailySummary.enteredCount)}/
                         {toBnDigits(dailySummary.activeMemberCount)} জন
                       </div>
@@ -2868,7 +3285,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <span className="block text-xs font-semibold text-slate-600 mb-1.5">
                   কত দিন
                 </span>
-                <div className="grid grid-cols-5 gap-1.5">
+                <div className="grid grid-cols-5 gap-1 sm:gap-1.5">
                   {LEAVE_DURATION_PRESETS.map((days) => {
                     const isSelected = leaveDayCount === days;
                     return (
@@ -2876,7 +3293,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         key={days}
                         type="button"
                         onClick={() => handleApplyLeavePreset(days)}
-                        className={`min-h-[36px] px-1.5 rounded-lg text-xs font-semibold font-bn-num border transition cursor-pointer ${
+                        className={`min-h-[36px] px-1 sm:px-1.5 rounded-lg text-[11px] sm:text-xs font-semibold font-bn-num border transition cursor-pointer ${
                           isSelected
                             ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
                             : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-amber-50 hover:border-amber-400'
@@ -2891,7 +3308,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
               {/* Start & End Date */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
+                <div className="min-w-0">
                   <label
                     htmlFor="portal-leave-start"
                     className="block text-xs font-semibold text-slate-700 mb-1"
@@ -2905,10 +3322,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     min={todayDhaka}
                     onChange={(e) => handleLeaveStartChange(e.target.value)}
                     required
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
+                    className="w-full min-w-0 min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label
                     htmlFor="portal-leave-end"
                     className="block text-xs font-semibold text-slate-700 mb-1"
@@ -2922,7 +3339,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     min={leaveStartDate || todayDhaka}
                     onChange={(e) => e.target.value && setLeaveEndDate(e.target.value)}
                     required
-                    className="w-full min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
+                    className="w-full min-w-0 min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/25 focus:border-amber-600"
                   />
                 </div>
               </div>
@@ -3141,7 +3558,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </span>
                 <div className="grid grid-cols-2 gap-2">
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                    className={`min-w-0 flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
                       bazaarCategory === 'bazaar'
                         ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
                         : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -3153,14 +3570,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       value="bazaar"
                       checked={bazaarCategory === 'bazaar'}
                       onChange={() => setBazaarCategory('bazaar')}
-                      className="h-4 w-4 text-teal-700 focus:ring-teal-600"
+                      className="h-4 w-4 text-teal-700 focus:ring-teal-600 shrink-0"
                     />
                     <ShoppingBasket className="w-4 h-4 text-teal-700 shrink-0" />
-                    <span className="text-sm font-semibold">বাজার</span>
+                    <span className="text-xs sm:text-sm font-semibold truncate">বাজার</span>
                   </label>
 
                   <label
-                    className={`flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
+                    className={`min-w-0 flex items-center gap-2 p-2.5 rounded-xl border cursor-pointer transition ${
                       bazaarCategory === 'gas'
                         ? 'bg-orange-50 border-orange-500 text-orange-950 ring-1 ring-orange-500'
                         : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
@@ -3172,10 +3589,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       value="gas"
                       checked={bazaarCategory === 'gas'}
                       onChange={() => setBazaarCategory('gas')}
-                      className="h-4 w-4 text-orange-600 focus:ring-orange-500"
+                      className="h-4 w-4 text-orange-600 focus:ring-orange-500 shrink-0"
                     />
                     <Flame className="w-4 h-4 text-orange-600 shrink-0" />
-                    <span className="text-sm font-semibold">গ্যাস সিলিন্ডার</span>
+                    <span className="text-xs sm:text-sm font-semibold truncate">গ্যাস সিলিন্ডার</span>
                   </label>
                 </div>
               </div>

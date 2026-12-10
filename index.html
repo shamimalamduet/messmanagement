@@ -22,6 +22,26 @@
     <meta name="apple-mobile-web-app-title" content="মেসখাতা" />
     <link rel="icon" type="image/svg+xml" href="/icon.svg" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <script>
+      (function () {
+        var p = location.pathname.toLowerCase();
+        var s = new URLSearchParams(location.search);
+        var h = location.hash.toLowerCase();
+        var isLegacyPortal =
+          (s.get('mode') || '').toLowerCase() === 'border' ||
+          (s.get('portal') || '').toLowerCase() === 'border' ||
+          s.get('border') === '1' ||
+          h === '#border' ||
+          h === '#/border';
+        if (isLegacyPortal || p === '/border') {
+          s.delete('mode');
+          s.delete('portal');
+          s.delete('border');
+          var q = s.toString();
+          location.replace('/border/' + (q ? '?' + q : ''));
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

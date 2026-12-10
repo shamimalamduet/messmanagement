@@ -82,6 +82,7 @@ service cloud.firestore {
           'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
+          'portalReminderEnabled', 'portalReminderTimes', 'portalReminderMessage',
           'ownerId', 'updatedAt'
         ]) &&
         data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 80 &&
@@ -99,6 +100,9 @@ service cloud.firestore {
         (!('managerLockEnabled' in data) || data.managerLockEnabled is bool) &&
         (!('paymentInfo' in data) || (data.paymentInfo is map && data.paymentInfo.size() <= 6)) &&
         (!('bazaarRoster' in data) || (data.bazaarRoster is map && data.bazaarRoster.size() <= 10)) &&
+        (!('portalReminderEnabled' in data) || data.portalReminderEnabled is bool) &&
+        (!('portalReminderTimes' in data) || isValidStringList(data.portalReminderTimes, 6)) &&
+        (!('portalReminderMessage' in data) || (data.portalReminderMessage is string && data.portalReminderMessage.size() <= 300)) &&
         isValidId(data.ownerId) &&
         data.updatedAt is timestamp;
     }
@@ -333,6 +337,26 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPortalPush(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'title', 'message', 'date', 'time',
+          'playSound', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'title', 'message', 'date', 'time',
+          'playSound', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 500 &&
+        isValidDateStr(data.date) &&
+        data.time is string && data.time.size() >= 4 && data.time.size() <= 20 &&
+        data.playSound is bool &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Mess Workspace & Subcollections (Scoped to valid messId)
     // ---------------------------------------------------------
@@ -353,7 +377,9 @@ service cloud.firestore {
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
           'reminderTimes', 'reminderSound', 'autoPngOnScheduledReport',
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
-          'paymentInfo', 'bazaarRoster', 'updatedAt'
+          'paymentInfo', 'bazaarRoster',
+          'portalReminderEnabled', 'portalReminderTimes', 'portalReminderMessage',
+          'updatedAt'
         ]);
       allow delete: if false;
 
@@ -646,6 +672,21 @@ service cloud.firestore {
           incoming().ownerId == messOwnerId(messId);
         allow update: if false;
         allow delete: if isValidId(messId) && isValidId(leaveId) && messExists(messId);
+      }
+
+      // Live Push Notifications from Main Manager App -> Border Entry Portal
+      match /portalPushes/{pushId} {
+        allow get: if isValidId(messId) && isValidId(pushId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(pushId) &&
+          isValidPortalPush(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
+        allow update: if false;
+        allow delete: if isValidId(messId) && isValidId(pushId) && messExists(messId) && isManagerUnlocked(messId);
       }
     }
   }
