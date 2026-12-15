@@ -41,7 +41,7 @@ export interface AlignedKeyValueOptions {
 }
 
 const WHATSAPP_MEASURE_FONT =
-  '500 16px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Noto Sans Bengali", "Hind Siliguri", monospace';
+  '400 16px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", "Noto Sans Bengali", "Hind Siliguri", monospace';
 const EMAIL_MEASURE_FONT =
   '400 16px Arial, Helvetica, Roboto, "Noto Sans Bengali", "Hind Siliguri", sans-serif';
 

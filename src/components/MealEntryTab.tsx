@@ -1460,6 +1460,19 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                     href={whatsappUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    onClick={(e) => {
+                      const isMobile =
+                        typeof navigator !== 'undefined' &&
+                        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+                      if (isMobile && typeof navigator.share === 'function') {
+                        e.preventDefault();
+                        void navigator.share({ text: reportText }).catch(() => {
+                          void copyTextToClipboard(reportText);
+                        });
+                        return;
+                      }
+                      void copyTextToClipboard(reportText);
+                    }}
                     className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                   >
                     টেক্সটসহ খুলুন

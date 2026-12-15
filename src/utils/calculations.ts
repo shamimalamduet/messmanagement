@@ -598,18 +598,42 @@ export function buildMonthlyPdfSheetData(
   calc: MonthlyCalculationResult,
   minDailyRows: number = 0
 ): MonthlyPdfSheetData {
-  // Page 1: Daily Matrix sorted chronologically
-  const activeDates = Object.keys(monthData.mealsByDate || {})
-    .filter((dateStr) => {
-      const dayMap = monthData.mealsByDate[dateStr] || {};
-      return Object.values(dayMap).some(
-        (e) =>
-          (e.morning !== null && e.morning > 0) ||
-          (e.noon !== null && e.noon > 0) ||
-          (e.night !== null && e.night > 0)
+  // Page 1: Daily Matrix including EVERY calendar day of the month (Fridays, Saturdays, all-off days)
+  const dateSet = new Set<string>();
+  const [mkYearStr, mkMonthStr] = (monthData.monthKey || '').split('-');
+  const mkYear = Number(mkYearStr);
+  const mkMonth = Number(mkMonthStr);
+  if (
+    !Number.isNaN(mkYear) &&
+    !Number.isNaN(mkMonth) &&
+    mkYear >= 2000 &&
+    mkMonth >= 1 &&
+    mkMonth <= 12
+  ) {
+    const daysInMonth = new Date(Date.UTC(mkYear, mkMonth, 0)).getUTCDate();
+    for (let day = 1; day <= daysInMonth; day++) {
+      dateSet.add(
+        `${String(mkYear).padStart(4, '0')}-${String(mkMonth).padStart(2, '0')}-${String(
+          day
+        ).padStart(2, '0')}`
       );
-    })
-    .sort((a, b) => a.localeCompare(b));
+    }
+  }
+
+  for (const dateStr of Object.keys(monthData.mealsByDate || {})) {
+    const dayMap = monthData.mealsByDate[dateStr] || {};
+    const hasMeals = Object.values(dayMap).some(
+      (e) =>
+        (e.morning !== null && e.morning > 0) ||
+        (e.noon !== null && e.noon > 0) ||
+        (e.night !== null && e.night > 0)
+    );
+    if (hasMeals) {
+      dateSet.add(dateStr);
+    }
+  }
+
+  const activeDates = Array.from(dateSet).sort((a, b) => a.localeCompare(b));
 
   const dailyMatrixRows: PdfDailyMatrixRow[] = activeDates.map((dateStr, idx) => {
     const [y, m, d] = dateStr.split('-').map(Number);

@@ -61,20 +61,17 @@ export function buildDailyReportText(
   updateLogs: MealUpdateLog[],
   settings: AppSettings,
   isUpdateMode: boolean,
-  options?: { format?: DailyReportTextFormat }
+  options?: { format?: DailyReportTextFormat; includeUpdateLogs?: boolean }
 ): string {
   const format: DailyReportTextFormat = options?.format ?? 'whatsapp';
+  const includeUpdateLogs = Boolean(options?.includeUpdateLogs);
   const isEmail = format === 'email';
   const bold = (text: string) => (isEmail ? text : `*${text}*`);
 
   const lines: string[] = [];
   const bnDate = formatBengaliDate(dateStr);
 
-  if (isUpdateMode && updateLogs.length > 0) {
-    lines.push(`🔄 ${bold(`আপডেট রিপোর্ট — ${settings.messName}`)}`);
-  } else {
-    lines.push(`🍽️ ${bold(`দৈনিক মিল রিপোর্ট — ${settings.messName}`)}`);
-  }
+  lines.push(`🍽️ ${bold(`দৈনিক মিল রিপোর্ট — ${settings.messName}`)}`);
   lines.push(`📅 তারিখ: ${bnDate}`);
   lines.push(
     `👥 এন্ট্রি: ${toBnDigits(summary.enteredCount)}/${toBnDigits(summary.activeMemberCount)} জন`
@@ -95,13 +92,13 @@ export function buildDailyReportText(
           ],
         ],
         columns: [
-          { align: 'center', minWidth: 6, equalGroup: 'sum' },
-          { align: 'center', minWidth: 6, equalGroup: 'sum' },
-          { align: 'center', minWidth: 6, equalGroup: 'sum' },
-          { align: 'center', minWidth: 6, equalGroup: 'sum' },
+          { align: 'center', minWidth: 5, equalGroup: 'sum' },
+          { align: 'center', minWidth: 5, equalGroup: 'sum' },
+          { align: 'center', minWidth: 5, equalGroup: 'sum' },
+          { align: 'center', minWidth: 5, equalGroup: 'sum' },
         ],
         format,
-        colGap: 2,
+        colGap: 1,
       }),
       format
     )
@@ -111,7 +108,7 @@ export function buildDailyReportText(
   lines.push(`📋 ${bold('সদস্য অনুযায়ী মিল তালিকা:')}`);
 
   const bodyRows: string[][] = summary.rows.map((row) => {
-    const label = normalizeCellText(row.isLate ? `${row.member.name} (লেট)` : row.member.name);
+    const label = normalizeCellText(row.member.name);
     const m = formatMealNum(row.morning);
     const n = formatMealNum(row.noon);
     const ni = formatMealNum(row.night);
@@ -132,21 +129,21 @@ export function buildDailyReportText(
     rows: bodyRows,
     footerRow: totalRow,
     columns: [
-      { align: 'left', minWidth: 16 },
-      { align: 'center', minWidth: 5, equalGroup: 'meal' },
-      { align: 'center', minWidth: 5, equalGroup: 'meal' },
-      { align: 'center', minWidth: 5, equalGroup: 'meal' },
-      { align: 'center', minWidth: 5, equalGroup: 'meal' },
+      { align: 'left', minWidth: 14, maxWidth: 14 },
+      { align: 'center', minWidth: 4 },
+      { align: 'center', minWidth: 4 },
+      { align: 'center', minWidth: 4 },
+      { align: 'center', minWidth: 4 },
     ],
     format,
-    colGap: 2,
+    colGap: 1,
   });
 
   lines.push(...wrapCodeBlock(tableLines, format));
 
-  if (isUpdateMode && updateLogs.length > 0) {
+  if (includeUpdateLogs && isUpdateMode && updateLogs.length > 0) {
     lines.push('');
-    lines.push(`⚠️ ${bold('সর্বশেষ মিল পরিবর্তন / লেট এন্ট্রি:')}`);
+    lines.push(`⚠️ ${bold('সর্বশেষ মিল পরিবর্তন:')}`);
     const latestLogs = updateLogs.slice(-5).reverse();
     for (const log of latestLogs) {
       lines.push(`• ${formatUpdateLogSentence(log)}`);
@@ -165,9 +162,9 @@ export function buildWhatsAppShareUrl(text: string, phoneNumber?: string): strin
   const encoded = encodeURIComponent(text);
   const cleanPhone = (phoneNumber || '').replace(/[^\d]/g, '');
   if (cleanPhone.length >= 10) {
-    return `https://api.whatsapp.com/send?phone=${cleanPhone}&text=${encoded}`;
+    return `https://wa.me/${cleanPhone}?text=${encoded}`;
   }
-  return `https://api.whatsapp.com/send?text=${encoded}`;
+  return `https://wa.me/?text=${encoded}`;
 }
 
 export function buildMailtoUrl(

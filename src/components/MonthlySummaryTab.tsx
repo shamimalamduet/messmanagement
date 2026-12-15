@@ -1550,8 +1550,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                               style={{
                                 ...cellBorder,
                                 backgroundColor: '#e2e8f0',
-                                color: '#0f172a',
-                                fontWeight: 700,
+                                color: dRow.dayTotal > 0 ? '#0f172a' : '#64748b',
+                                fontWeight: dRow.dayTotal > 0 ? 700 : 500,
                                 fontVariantNumeric: 'tabular-nums',
                                 padding: '5px 6px',
                               }}
@@ -1567,7 +1567,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                   textAlign: 'center',
                                 }}
                               >
-                                {rowDateStr ? (
+                                {rowDateStr &&
+                                targetMonthData.mealsByDate?.[rowDateStr] &&
+                                Object.keys(targetMonthData.mealsByDate[rowDateStr]).length > 0 ? (
                                   <button
                                     type="button"
                                     onClick={() =>
@@ -1585,7 +1587,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
                                   </button>
-                                ) : null}
+                                ) : (
+                                  <span className="text-slate-300 text-xs">-</span>
+                                )}
                               </td>
                             )}
                           </tr>

@@ -1340,6 +1340,34 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     }
   };
 
+  const handleWhatsAppTextClick = async (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const isMobile =
+      typeof navigator !== 'undefined' &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    if (isMobile && typeof navigator.share === 'function') {
+      e.preventDefault();
+      try {
+        await navigator.share({ text: reportText });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return;
+        }
+        // Fallback: copy clean text and let link open wa.me
+        const copied = await copyTextToClipboard(reportText);
+        if (copied) {
+          notify('📋 পরিষ্কার রিপোর্ট টেক্সট কপি হয়েছে!', 'info');
+        }
+        window.location.href = whatsappTextUrl;
+        return;
+      }
+    }
+    const copied = await copyTextToClipboard(reportText);
+    if (copied) {
+      notify('📋 পরিষ্কার রিপোর্ট টেক্সট কপি হয়েছে — WhatsApp-এ সরাসরি Paste করুন!', 'success');
+    }
+  };
+
   const persistBorderMember = (id: string) => {
     try {
       if (id) window.localStorage.setItem('messkhata_border_last_member_id', id);
@@ -3528,6 +3556,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           href={whatsappTextUrl}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(e) => void handleWhatsAppTextClick(e)}
                           className="min-h-[34px] px-3 py-1 rounded-lg border border-emerald-300 bg-white hover:bg-emerald-100 text-emerald-900 text-xs font-semibold inline-flex items-center gap-1.5 transition"
                         >
                           টেক্সট পাঠান
@@ -3554,6 +3583,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       href={whatsappTextUrl}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => void handleWhatsAppTextClick(e)}
                       className="min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold text-emerald-700 hover:text-emerald-900 hover:bg-emerald-50 inline-flex items-center gap-1.5 transition"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
