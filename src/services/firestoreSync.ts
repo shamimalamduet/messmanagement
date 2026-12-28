@@ -29,6 +29,8 @@ import {
   DefaultExpenseTemplate,
   DepositEntry,
   ExpenseHead,
+  FundTransaction,
+  FundTransactionType,
   ManagerNotification,
   MealLeave,
   MealUpdateLog,
@@ -37,6 +39,7 @@ import {
   MonthlyArchive,
   PaymentInfo,
   PortalPushNotification,
+  PushSubscriptionTarget,
 } from '../types';
 import {
   createDefaultExpenseTemplates,
@@ -161,6 +164,16 @@ export async function ensureMessWorkspaceInitialized(
         localSeedState.settings.portalReminderSound !== undefined
           ? Boolean(localSeedState.settings.portalReminderSound)
           : true,
+      establishmentMonthlyFee: clampNum(
+        localSeedState.settings.establishmentMonthlyFee ?? 100,
+        0,
+        1000000
+      ),
+      newMemberAdmissionFee: clampNum(
+        localSeedState.settings.newMemberAdmissionFee ?? 500,
+        0,
+        1000000
+      ),
       ownerId,
       updatedAt: serverTimestamp(),
     });
@@ -515,6 +528,7 @@ export function subscribeToMessData(
   let allNotifications: ManagerNotification[] = [];
   let allPortalPushes: PortalPushNotification[] = [];
   let allMealLeaves: MealLeave[] = [];
+  let allFundTransactions: FundTransaction[] = [];
   let monthMetaByKey: Record<
     string,
     { openingBalances: Record<string, number>; settledMemberIds: string[] }
@@ -591,7 +605,11 @@ export function subscribeToMessData(
         expenseHeads:
           monthHeads.length > 0
             ? monthHeads
-            : createExpenseHeadsFromTemplates(expenseTemplates),
+            : createExpenseHeadsFromTemplates(
+                expenseTemplates,
+                mergedMembers,
+                workspaceSettings.establishmentMonthlyFee ?? 100
+              ),
         deposits,
         openingBalances: metaForMonth?.openingBalances || {},
         settledMemberIds: metaForMonth?.settledMemberIds || [],
@@ -643,6 +661,9 @@ export function subscribeToMessData(
       portalPushes: allPortalPushes.slice(0, 30),
       mealLeaves: [...allMealLeaves].sort(
         (a, b) => a.startDate.localeCompare(b.startDate) || a.createdAt.localeCompare(b.createdAt)
+      ),
+      fundTransactions: [...allFundTransactions].sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
       ),
     };
 
@@ -759,6 +780,16 @@ export function subscribeToMessData(
                 : fallback.settings.portalReminderMessage,
             portalReminderSound:
               d.portalReminderSound !== undefined ? Boolean(d.portalReminderSound) : true,
+            establishmentMonthlyFee:
+              typeof d.establishmentMonthlyFee === 'number' &&
+              !Number.isNaN(d.establishmentMonthlyFee)
+                ? Number(d.establishmentMonthlyFee)
+                : fallback.settings.establishmentMonthlyFee,
+            newMemberAdmissionFee:
+              typeof d.newMemberAdmissionFee === 'number' &&
+              !Number.isNaN(d.newMemberAdmissionFee)
+                ? Number(d.newMemberAdmissionFee)
+                : fallback.settings.newMemberAdmissionFee,
           };
           emitState();
         }
@@ -1210,6 +1241,45 @@ export function subscribeToMessData(
           emitState();
         },
         onSubErr(`messes/${MESS_ID}/monthMeta`)
+      )
+    );
+
+    // 14. Continuous Establishment & Admission Fund Ledger
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'messes', MESS_ID, 'fundTransactions'),
+          where('messId', '==', MESS_ID)
+        ),
+        (snap) => {
+          allFundTransactions = snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            const rawType = String(d.type || 'deposit');
+            const type: FundTransactionType =
+              rawType === 'monthly_fee' ||
+              rawType === 'admission_fee' ||
+              rawType === 'expense'
+                ? rawType
+                : 'deposit';
+            return {
+              id: docSnap.id,
+              type,
+              date: String(d.date || ''),
+              monthKey: String(d.monthKey || ''),
+              amount: Number(d.amount || 0),
+              memberId: d.memberId ? String(d.memberId) : undefined,
+              memberName: String(d.memberName || 'মেস সাধারণ'),
+              description: String(d.description || ''),
+              receiptImage:
+                typeof d.receiptImage === 'string' && d.receiptImage.length > 0
+                  ? d.receiptImage
+                  : undefined,
+              createdAt: tsToIso(d.createdAt),
+            };
+          });
+          emitState();
+        },
+        onSubErr(`messes/${MESS_ID}/fundTransactions`)
       )
     );
   }
@@ -1898,6 +1968,8 @@ function buildWorkspaceDocPayload(
     ),
     portalReminderSound:
       settings.portalReminderSound !== undefined ? Boolean(settings.portalReminderSound) : true,
+    establishmentMonthlyFee: clampNum(settings.establishmentMonthlyFee ?? 100, 0, 1000000),
+    newMemberAdmissionFee: clampNum(settings.newMemberAdmissionFee ?? 500, 0, 1000000),
     ownerId,
     updatedAt: serverTimestamp(),
   };
@@ -2259,6 +2331,7 @@ export async function archiveAndResetMonthInCloud(params: {
   archiveSnapshot: MonthlyArchive;
   settings: AppSettings;
   expenseTemplates: DefaultExpenseTemplate[];
+  members?: Member[];
   nextOpeningBalances?: Record<string, number>;
 }): Promise<void> {
   const isSameMonthReset = params.oldMonthKey === params.nextMonthKey;
@@ -2330,7 +2403,11 @@ export async function archiveAndResetMonthInCloud(params: {
       buildWorkspaceDocPayload(params.ownerId, params.nextMonthKey, params.settings)
     );
 
-    const freshHeads = createExpenseHeadsFromTemplates(params.expenseTemplates);
+    const freshHeads = createExpenseHeadsFromTemplates(
+      params.expenseTemplates,
+      params.members,
+      params.settings.establishmentMonthlyFee ?? 100
+    );
     freshHeads.forEach((h, idx) => {
       const hid = safeDocId(h.id);
       const docId = safeDocId(`${params.nextMonthKey}__${hid}`);
@@ -2340,7 +2417,7 @@ export async function archiveAndResetMonthInCloud(params: {
         monthKey: params.nextMonthKey,
         headId: hid,
         name: clipStr(h.name, 100, 'খরচ'),
-        amount: 0,
+        amount: clampNum(h.amount || 0, 0, 10000000),
         isDefault: Boolean(h.isDefault),
         splitMode:
           h.splitMode === 'meal_eaters' || h.splitMode === 'custom'
@@ -2612,5 +2689,141 @@ export async function updateActiveMonthKeyInCloud(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function addFundTransactionToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  tx: FundTransaction;
+}): Promise<void> {
+  const txId = safeDocId(params.tx.id);
+  const path = `messes/${MESS_ID}/fundTransactions/${txId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      type: params.tx.type,
+      date: params.tx.date,
+      monthKey: params.tx.monthKey,
+      amount: clampNum(params.tx.amount, 0.01, 10000000),
+      memberId: params.tx.memberId ? safeDocId(params.tx.memberId) : '',
+      memberName: clipStr(params.tx.memberName, 100, 'মেস সাধারণ'),
+      description: clipStr(params.tx.description, 200, 'সংস্থাপন লেনদেন'),
+      submittedByUid: params.submittedByUid,
+      createdAt: serverTimestamp(),
+    };
+    if (params.tx.receiptImage && params.tx.receiptImage.length <= 178000) {
+      payload.receiptImage = params.tx.receiptImage;
+    }
+    await setDoc(doc(db, 'messes', MESS_ID, 'fundTransactions', txId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateFundTransactionInCloud(params: {
+  submittedByUid: string;
+  tx: FundTransaction;
+}): Promise<void> {
+  const txId = safeDocId(params.tx.id);
+  const path = `messes/${MESS_ID}/fundTransactions/${txId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      type: params.tx.type,
+      date: params.tx.date,
+      monthKey: params.tx.monthKey,
+      amount: clampNum(params.tx.amount, 0.01, 10000000),
+      memberId: params.tx.memberId ? safeDocId(params.tx.memberId) : '',
+      memberName: clipStr(params.tx.memberName, 100, 'মেস সাধারণ'),
+      description: clipStr(params.tx.description, 200, 'সংস্থাপন লেনদেন'),
+      receiptImage:
+        params.tx.receiptImage && params.tx.receiptImage.length <= 178000
+          ? params.tx.receiptImage
+          : '',
+      submittedByUid: params.submittedByUid,
+    };
+    await updateDoc(doc(db, 'messes', MESS_ID, 'fundTransactions', txId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFundTransactionFromCloud(txId: string): Promise<void> {
+  const cleanId = safeDocId(txId);
+  const path = `messes/${MESS_ID}/fundTransactions/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'messes', MESS_ID, 'fundTransactions', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function collectMonthlyEstablishmentBatchToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  items: FundTransaction[];
+}): Promise<void> {
+  const path = `messes/${MESS_ID}/fundTransactions`;
+  try {
+    const batch = writeBatch(db);
+    for (const tx of params.items.slice(0, 60)) {
+      const txId = safeDocId(tx.id);
+      batch.set(doc(db, 'messes', MESS_ID, 'fundTransactions', txId), {
+        messId: MESS_ID,
+        ownerId: params.ownerId,
+        type: tx.type,
+        date: tx.date,
+        monthKey: tx.monthKey,
+        amount: clampNum(tx.amount, 0.01, 10000000),
+        memberId: tx.memberId ? safeDocId(tx.memberId) : '',
+        memberName: clipStr(tx.memberName, 100, 'বর্ডার'),
+        description: clipStr(tx.description, 200, 'মাসিক সংস্থাপন ফি'),
+        submittedByUid: params.submittedByUid,
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function savePushSubscriptionToCloud(
+  ownerId: string,
+  subId: string,
+  data: {
+    target: PushSubscriptionTarget;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    memberId?: string;
+  }
+): Promise<void> {
+  const cleanId = safeDocId(subId);
+  const path = `messes/${MESS_ID}/pushSubscriptions/${cleanId}`;
+  try {
+    await setDoc(doc(db, 'messes', MESS_ID, 'pushSubscriptions', cleanId), {
+      messId: MESS_ID,
+      ownerId,
+      target: data.target,
+      endpoint: clipStr(data.endpoint, 1000),
+      p256dh: clipStr(data.p256dh, 300),
+      auth: clipStr(data.auth, 150),
+      memberId: data.memberId ? safeDocId(data.memberId) : '',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePushSubscriptionFromCloud(subId: string): Promise<void> {
+  const cleanId = safeDocId(subId);
+  const path = `messes/${MESS_ID}/pushSubscriptions/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'messes', MESS_ID, 'pushSubscriptions', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

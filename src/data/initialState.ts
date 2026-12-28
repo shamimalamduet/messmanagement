@@ -63,35 +63,71 @@ export function createDefaultExpenseTemplates(): DefaultExpenseTemplate[] {
       excludedMemberIds: ['m10'],
       order: 5,
     },
+    {
+      id: 'exp_establishment',
+      name: 'সংস্থাপন ফি',
+      enabled: true,
+      isDefault: true,
+      splitMode: 'equal',
+      excludedMemberIds: ['m10'],
+      order: 6,
+    },
   ];
 }
 
 export function createExpenseHeadsFromTemplates(
-  templates: DefaultExpenseTemplate[]
+  templates: DefaultExpenseTemplate[],
+  members: Member[] = DEFAULT_MEMBERS,
+  establishmentMonthlyFee: number = 0
 ): ExpenseHead[] {
   return [...templates]
     .filter((t) => t.enabled)
     .sort((a, b) => a.order - b.order)
-    .map((t) => ({
-      id: t.id,
-      name: t.name,
-      amount: 0,
-      isDefault: t.isDefault,
-      splitMode: t.splitMode,
-      excludedMemberIds: [...(t.excludedMemberIds || [])],
-      includedMemberIds: [],
-      customMemberAmounts: {},
-    }));
+    .map((t) => {
+      const excluded = [...(t.excludedMemberIds || [])];
+      let initialAmount = 0;
+      if (
+        (t.id === 'exp_establishment' || t.name.includes('সংস্থাপন')) &&
+        establishmentMonthlyFee > 0 &&
+        t.splitMode !== 'custom'
+      ) {
+        const excludedSet = new Set(excluded);
+        const eligibleCount = members.filter(
+          (m) => m.enabled && !excludedSet.has(m.id)
+        ).length;
+        initialAmount =
+          Math.round(establishmentMonthlyFee * eligibleCount * 100) / 100;
+      }
+      return {
+        id: t.id,
+        name: t.name,
+        amount: initialAmount,
+        isDefault: t.isDefault,
+        splitMode: t.splitMode,
+        excludedMemberIds: excluded,
+        includedMemberIds: [],
+        customMemberAmounts: {},
+      };
+    });
 }
 
-export function createDefaultExpenseHeads(): ExpenseHead[] {
-  return createExpenseHeadsFromTemplates(createDefaultExpenseTemplates());
+export function createDefaultExpenseHeads(
+  members: Member[] = DEFAULT_MEMBERS,
+  establishmentMonthlyFee: number = 100
+): ExpenseHead[] {
+  return createExpenseHeadsFromTemplates(
+    createDefaultExpenseTemplates(),
+    members,
+    establishmentMonthlyFee
+  );
 }
 
 export function createEmptyMonthData(
   monthKey: string,
   templates?: DefaultExpenseTemplate[],
-  openingBalances?: Record<string, number>
+  openingBalances?: Record<string, number>,
+  members: Member[] = DEFAULT_MEMBERS,
+  establishmentMonthlyFee: number = 100
 ): MonthData {
   return {
     monthKey,
@@ -99,8 +135,8 @@ export function createEmptyMonthData(
     updateLogsByDate: {},
     bazaarEntries: [],
     expenseHeads: templates
-      ? createExpenseHeadsFromTemplates(templates)
-      : createDefaultExpenseHeads(),
+      ? createExpenseHeadsFromTemplates(templates, members, establishmentMonthlyFee)
+      : createDefaultExpenseHeads(members, establishmentMonthlyFee),
     deposits: [],
     openingBalances: openingBalances ? { ...openingBalances } : {},
     settledMemberIds: [],
@@ -111,11 +147,12 @@ export function createInitialState(): AppState {
   const currentMonthKey = getDhakaMonthKey();
   const todayDhaka = getDhakaDateString();
   const defaultTemplates = createDefaultExpenseTemplates();
+  const defaultMembers = DEFAULT_MEMBERS.map((m) => ({ ...m }));
   return {
-    schemaVersion: 2,
-    members: DEFAULT_MEMBERS.map((m) => ({ ...m })),
+    schemaVersion: 3,
+    members: defaultMembers,
     expenseTemplates: defaultTemplates,
-    activeMonth: createEmptyMonthData(currentMonthKey, defaultTemplates),
+    activeMonth: createEmptyMonthData(currentMonthKey, defaultTemplates, undefined, defaultMembers, 100),
     archives: {},
     settings: {
       messName: 'মেসখাতা',
@@ -151,10 +188,13 @@ export function createInitialState(): AppState {
       portalReminderTitle: '⏰ সকালের মিল এন্ট্রি রিমাইন্ডার',
       portalReminderMessage: 'সকালের নির্ধারিত সময়ের মধ্যে আজকের মিল এন্ট্রি দিন।',
       portalReminderSound: true,
+      establishmentMonthlyFee: 100,
+      newMemberAdmissionFee: 500,
     },
     notifications: [],
     portalPushes: [],
     mealLeaves: [],
+    fundTransactions: [],
   };
 }
 
@@ -165,36 +205,59 @@ export function loadAppState(): AppState {
     const parsed = JSON.parse(raw) as Partial<AppState>;
     const fallback = createInitialState();
 
+    const resolvedMembers: Member[] =
+      Array.isArray(parsed.members) && parsed.members.length > 0
+        ? parsed.members.map((m, idx) => ({
+            id: m.id || `m_${idx + 1}`,
+            name: m.name || `সদস্য ${idx + 1}`,
+            phone: m.phone || '',
+            enabled: m.enabled !== undefined ? Boolean(m.enabled) : true,
+            isManager: Boolean(m.isManager),
+            order: m.order ?? idx + 1,
+          }))
+        : fallback.members;
+
+    const resolvedEstFee =
+      typeof parsed.settings?.establishmentMonthlyFee === 'number' &&
+      !Number.isNaN(parsed.settings.establishmentMonthlyFee)
+        ? Math.max(0, parsed.settings.establishmentMonthlyFee)
+        : fallback.settings.establishmentMonthlyFee ?? 100;
+
+    const needsEstMigration = (parsed.schemaVersion ?? 1) < 3;
+
+    const baseTemplates: DefaultExpenseTemplate[] =
+      Array.isArray(parsed.expenseTemplates) && parsed.expenseTemplates.length > 0
+        ? parsed.expenseTemplates.map((t, idx) => ({
+            id: t.id || `exp_tpl_${idx + 1}`,
+            name: t.name || `খরচের খাত ${idx + 1}`,
+            enabled: t.enabled !== undefined ? Boolean(t.enabled) : true,
+            isDefault: Boolean(t.isDefault),
+            splitMode:
+              t.splitMode === 'meal_eaters' || t.splitMode === 'custom'
+                ? t.splitMode
+                : 'equal',
+            excludedMemberIds: Array.isArray(t.excludedMemberIds)
+              ? t.excludedMemberIds
+              : [],
+            order: t.order ?? idx + 1,
+          }))
+        : fallback.expenseTemplates;
+
+    const hasEstTemplate = baseTemplates.some(
+      (t) => t.id === 'exp_establishment' || t.name.includes('সংস্থাপন')
+    );
+    const estDefaultTpl = createDefaultExpenseTemplates().find(
+      (t) => t.id === 'exp_establishment'
+    );
+    const resolvedTemplates =
+      needsEstMigration && !hasEstTemplate && estDefaultTpl
+        ? [...baseTemplates, { ...estDefaultTpl, order: baseTemplates.length + 1 }]
+        : baseTemplates;
+
     return {
-      schemaVersion: parsed.schemaVersion ?? 1,
-      members:
-        Array.isArray(parsed.members) && parsed.members.length > 0
-          ? parsed.members.map((m, idx) => ({
-              id: m.id || `m_${idx + 1}`,
-              name: m.name || `সদস্য ${idx + 1}`,
-              phone: m.phone || '',
-              enabled: m.enabled !== undefined ? Boolean(m.enabled) : true,
-              isManager: Boolean(m.isManager),
-              order: m.order ?? idx + 1,
-            }))
-          : fallback.members,
-      expenseTemplates:
-        Array.isArray(parsed.expenseTemplates) && parsed.expenseTemplates.length > 0
-          ? parsed.expenseTemplates.map((t, idx) => ({
-              id: t.id || `exp_tpl_${idx + 1}`,
-              name: t.name || `খরচের খাত ${idx + 1}`,
-              enabled: t.enabled !== undefined ? Boolean(t.enabled) : true,
-              isDefault: Boolean(t.isDefault),
-              splitMode:
-                t.splitMode === 'meal_eaters' || t.splitMode === 'custom'
-                  ? t.splitMode
-                  : 'equal',
-              excludedMemberIds: Array.isArray(t.excludedMemberIds)
-                ? t.excludedMemberIds
-                : [],
-              order: t.order ?? idx + 1,
-            }))
-          : fallback.expenseTemplates,
+      schemaVersion: Math.max(3, parsed.schemaVersion ?? 3),
+      members: resolvedMembers,
+      expenseTemplates: resolvedTemplates,
       activeMonth: (() => {
         const mealsByDate = parsed.activeMonth?.mealsByDate || {};
         const bazaarEntries = Array.isArray(parsed.activeMonth?.bazaarEntries)
@@ -226,12 +289,30 @@ export function loadAppState(): AppState {
         }
 
         const savedHeads = parsed.activeMonth?.expenseHeads;
-        let expenseHeads = createDefaultExpenseHeads();
+        let expenseHeads = createExpenseHeadsFromTemplates(
+          resolvedTemplates,
+          resolvedMembers,
+          resolvedEstFee
+        );
         if (Array.isArray(savedHeads) && savedHeads.length > 0) {
           const hasGas = savedHeads.some(
             (h) => h.id === 'exp_gas' || h.name.includes('গ্যাস')
           );
-          expenseHeads = hasGas ? savedHeads : [createDefaultExpenseHeads()[0], ...savedHeads];
+          expenseHeads = hasGas ? [...savedHeads] : [createDefaultExpenseHeads(resolvedMembers, resolvedEstFee)[0], ...savedHeads];
+          const hasEstHead = expenseHeads.some(
+            (h) => h.id === 'exp_establishment' || h.name.includes('সংস্থাপন')
+          );
+          const estTplInUse = resolvedTemplates.find((t) => t.id === 'exp_establishment');
+          if (needsEstMigration && !hasEstHead && estTplInUse?.enabled) {
+            const [estHead] = createExpenseHeadsFromTemplates(
+              [estTplInUse],
+              resolvedMembers,
+              resolvedEstFee
+            );
+            if (estHead) {
+              expenseHeads.push(estHead);
+            }
+          }
         }
 
         return {
@@ -318,10 +399,21 @@ export function loadAppState(): AppState {
           parsed.settings?.portalReminderSound !== undefined
             ? Boolean(parsed.settings.portalReminderSound)
             : true,
+        establishmentMonthlyFee:
+          typeof parsed.settings?.establishmentMonthlyFee === 'number' &&
+          !Number.isNaN(parsed.settings.establishmentMonthlyFee)
+            ? Math.max(0, parsed.settings.establishmentMonthlyFee)
+            : fallback.settings.establishmentMonthlyFee,
+        newMemberAdmissionFee:
+          typeof parsed.settings?.newMemberAdmissionFee === 'number' &&
+          !Number.isNaN(parsed.settings.newMemberAdmissionFee)
+            ? Math.max(0, parsed.settings.newMemberAdmissionFee)
+            : fallback.settings.newMemberAdmissionFee,
       },
       notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
       portalPushes: Array.isArray(parsed.portalPushes) ? parsed.portalPushes : [],
       mealLeaves: Array.isArray(parsed.mealLeaves) ? parsed.mealLeaves : [],
+      fundTransactions: Array.isArray(parsed.fundTransactions) ? parsed.fundTransactions : [],
     };
   } catch {
     return createInitialState();

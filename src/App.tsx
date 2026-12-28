@@ -30,9 +30,11 @@ import { auth, BOOTSTRAPPED_ADMIN_EMAIL, googleProvider } from './firebase';
 import {
   addBazaarToCloud,
   addDepositToCloud,
+  addFundTransactionToCloud,
   addMealLeaveToCloud,
   archiveAndResetMonthInCloud,
   clearAllNotificationsInCloud,
+  collectMonthlyEstablishmentBatchToCloud,
   copyMealsBatchToCloud,
   DEFAULT_ACTOR_ID,
   DEFAULT_OWNER_ID,
@@ -42,6 +44,7 @@ import {
   deleteDepositFromCloud,
   deleteExpenseHeadFromCloud,
   deleteExpenseTemplateFromCloud,
+  deleteFundTransactionFromCloud,
   deleteMealLeaveFromCloud,
   deleteMemberFromCloud,
   deleteMemberMealFromCloud,
@@ -61,6 +64,7 @@ import {
   updateActiveMonthKeyInCloud,
   updateBazaarInCloud,
   updateDepositInCloud,
+  updateFundTransactionInCloud,
   updatePortalPushInCloud,
   upsertExpenseHeadToCloud,
   upsertExpenseTemplateToCloud,
@@ -74,6 +78,8 @@ import {
   DailyMealEntry,
   DefaultExpenseTemplate,
   ExpenseHead,
+  FundTransaction,
+  FundTransactionType,
   ManagerNotification,
   MealChangeItem,
   MealLeave,
@@ -105,6 +111,7 @@ import {
   showNativeAppNotification,
 } from './utils/exports';
 import { getActiveLeaveForMember } from './utils/rosterAndMedia';
+import { sendBackendWebPush, subscribeToRealWebPush } from './utils/webPushClient';
 
 interface ToastState {
   id: number;
@@ -183,6 +190,8 @@ export default function App() {
 
   const ownerIdRef = useRef<string>(DEFAULT_OWNER_ID);
   const cloudReadyRef = useRef<boolean>(false);
+  const hasCloudSnapshotRef = useRef<boolean>(false);
+  const migratedEstRef = useRef<boolean>(false);
   const initialLocalStateRef = useRef<AppState>(state);
   const firedRemindersRef = useRef<Set<string>>(new Set());
   const toastTimeoutRef = useRef<number | null>(null);
@@ -239,10 +248,19 @@ export default function App() {
         ownerIdRef.current = meta.ownerId || DEFAULT_OWNER_ID;
         cloudReadyRef.current = true;
 
+        if (
+          !isBorderUrlMode &&
+          typeof Notification !== 'undefined' &&
+          Notification.permission === 'granted'
+        ) {
+          void subscribeToRealWebPush('manager', ownerIdRef.current, undefined, false);
+        }
+
         unsubscribe = subscribeToMessData(!isBorderUrlMode, ownerIdRef.current, {
           onState: (cloudState, latestOwnerId) => {
             if (cancelled) return;
             if (latestOwnerId) ownerIdRef.current = latestOwnerId;
+            hasCloudSnapshotRef.current = true;
             setState(cloudState);
           },
           onError: (err) => {
@@ -264,6 +282,109 @@ export default function App() {
       if (unsubscribe) unsubscribe();
     };
   }, [isBorderUrlMode]);
+
+  // One-time cloud migration: add 'সংস্থাপন ফি' to existing provisioned workspaces
+  useEffect(() => {
+    if (
+      !cloudReadyRef.current ||
+      !hasCloudSnapshotRef.current ||
+      migratedEstRef.current ||
+      isBorderUrlMode ||
+      isManagerLocked
+    ) {
+      return;
+    }
+    try {
+      if (localStorage.getItem('messkhata_migrated_est_v1') === '1') {
+        migratedEstRef.current = true;
+        return;
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    const hasEstTemplate = state.expenseTemplates.some((t) => t.id === 'exp_establishment');
+    const hasEstHead = state.activeMonth.expenseHeads.some((h) => h.id === 'exp_establishment');
+    if (hasEstTemplate || hasEstHead) {
+      migratedEstRef.current = true;
+      try {
+        localStorage.setItem('messkhata_migrated_est_v1', '1');
+      } catch {
+        // ignore storage errors
+      }
+      return;
+    }
+
+    migratedEstRef.current = true;
+    try {
+      localStorage.setItem('messkhata_migrated_est_v1', '1');
+    } catch {
+      // ignore storage errors
+    }
+
+    const feePerMember = state.settings.establishmentMonthlyFee ?? 100;
+    const excluded = ['m10'];
+    const eligibleCount = state.members.filter(
+      (m) => m.enabled && !excluded.includes(m.id)
+    ).length;
+    const estAmount = feePerMember > 0 ? round2(feePerMember * eligibleCount) : 0;
+    const maxTplOrder = state.expenseTemplates.reduce((max, t) => Math.max(max, t.order), 0);
+
+    const newTpl: DefaultExpenseTemplate = {
+      id: 'exp_establishment',
+      name: 'সংস্থাপন ফি',
+      enabled: true,
+      isDefault: true,
+      splitMode: 'equal',
+      excludedMemberIds: excluded,
+      order: maxTplOrder + 1,
+    };
+    const newHead: ExpenseHead = {
+      id: 'exp_establishment',
+      name: 'সংস্থাপন ফি',
+      amount: estAmount,
+      isDefault: true,
+      splitMode: 'equal',
+      excludedMemberIds: excluded,
+      includedMemberIds: [],
+      customMemberAmounts: {},
+    };
+
+    setState((prev) => ({
+      ...prev,
+      expenseTemplates: prev.expenseTemplates.some((t) => t.id === 'exp_establishment')
+        ? prev.expenseTemplates
+        : [...prev.expenseTemplates, newTpl],
+      activeMonth: {
+        ...prev.activeMonth,
+        expenseHeads: prev.activeMonth.expenseHeads.some((h) => h.id === 'exp_establishment')
+          ? prev.activeMonth.expenseHeads
+          : [...prev.activeMonth.expenseHeads, newHead],
+      },
+    }));
+
+    const mk = state.activeMonth.monthKey;
+    const order = state.activeMonth.expenseHeads.length + 1;
+    void Promise.all([
+      upsertExpenseTemplateToCloud({ ownerId: ownerIdRef.current, template: newTpl }),
+      upsertExpenseHeadToCloud({
+        ownerId: ownerIdRef.current,
+        monthKey: mk,
+        head: newHead,
+        order,
+      }),
+    ]).catch((err) => {
+      console.error('Establishment head migration failed:', err);
+    });
+  }, [
+    state.expenseTemplates,
+    state.activeMonth.expenseHeads,
+    state.activeMonth.monthKey,
+    state.members,
+    state.settings.establishmentMonthlyFee,
+    isBorderUrlMode,
+    isManagerLocked,
+  ]);
 
   const showToast = useCallback(
     (message: string, type: 'success' | 'info' | 'error' = 'success') => {
@@ -820,6 +941,19 @@ export default function App() {
           });
         })()
       );
+
+      if (createdUpdateLog) {
+        void sendBackendWebPush({
+          target: 'manager',
+          title: lateCheck.isLate
+            ? `⏰ লেট মিল এন্ট্রি — ${state.settings.messName}`
+            : `🔄 মিল আপডেট — ${state.settings.messName}`,
+          message: formatUpdateLogSentence(createdUpdateLog),
+          silent: !state.settings.reminderSound,
+          tag: `messkhata_mgr_meal_${payload.date}_${member.id}`,
+          url: '/',
+        });
+      }
 
       if (hasMealSubmission && hasDeposit) {
         showToast('✅ মিল এবং টাকা জমা সফলভাবে সেভ হয়েছে!', 'success');
@@ -1891,12 +2025,24 @@ export default function App() {
       const mk = state.activeMonth.monthKey;
       const existingHead = state.activeMonth.expenseHeads.find((h) => h.id === id);
 
+      const estFeePerMember = state.settings.establishmentMonthlyFee ?? 100;
+      const estExcluded = updatedTpl.excludedMemberIds || [];
+      const estEligibleCount = state.members.filter(
+        (m) => m.enabled && !estExcluded.includes(m.id)
+      ).length;
+      const initialHeadAmount =
+        updatedTpl.id === 'exp_establishment' &&
+        updatedTpl.splitMode !== 'custom' &&
+        estFeePerMember > 0
+          ? round2(estFeePerMember * estEligibleCount)
+          : 0;
+
       const addedHead: ExpenseHead | null =
         updatedTpl.enabled && !existingHead
           ? {
               id: updatedTpl.id,
               name: updatedTpl.name,
-              amount: 0,
+              amount: initialHeadAmount,
               isDefault: updatedTpl.isDefault,
               splitMode: updatedTpl.splitMode,
               excludedMemberIds: [...(updatedTpl.excludedMemberIds || [])],
@@ -1950,6 +2096,8 @@ export default function App() {
       state.expenseTemplates,
       state.activeMonth.monthKey,
       state.activeMonth.expenseHeads,
+      state.members,
+      state.settings.establishmentMonthlyFee,
       showToast,
       runCloudWrite,
     ]
@@ -2033,39 +2181,145 @@ export default function App() {
   const handleUpdateSettings = useCallback(
     (next: AppSettings) => {
       if (!guardManagerAction()) return;
-      setState((prev) => ({ ...prev, settings: next }));
+
+      let updatedEstHead: ExpenseHead | null = null;
+      let estHeadOrder = 1;
+      if ((next.establishmentMonthlyFee ?? 0) !== (state.settings.establishmentMonthlyFee ?? 0)) {
+        const estIdx = state.activeMonth.expenseHeads.findIndex(
+          (h) => h.id === 'exp_establishment'
+        );
+        if (estIdx >= 0) {
+          const estHead = state.activeMonth.expenseHeads[estIdx];
+          if (estHead.splitMode !== 'custom') {
+            const excluded = new Set(estHead.excludedMemberIds || []);
+            const included = new Set(estHead.includedMemberIds || []);
+            const mealMap = new Map<string, number>();
+            Object.values(state.activeMonth.mealsByDate).forEach((dayMeals) => {
+              Object.entries(dayMeals).forEach(([mid, entry]) => {
+                const total =
+                  (entry.morning || 0) + (entry.noon || 0) + (entry.night || 0);
+                mealMap.set(mid, (mealMap.get(mid) || 0) + total);
+              });
+            });
+            const participatingCount = state.members.filter((m) => {
+              if (included.has(m.id)) return true;
+              if (!m.enabled || excluded.has(m.id)) return false;
+              if (estHead.splitMode === 'meal_eaters') {
+                return (mealMap.get(m.id) || 0) > 0;
+              }
+              return true;
+            }).length;
+            updatedEstHead = {
+              ...estHead,
+              amount: round2((next.establishmentMonthlyFee ?? 0) * participatingCount),
+            };
+            estHeadOrder = estIdx + 1;
+          }
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        settings: next,
+        activeMonth: updatedEstHead
+          ? {
+              ...prev.activeMonth,
+              expenseHeads: prev.activeMonth.expenseHeads.map((h) =>
+                h.id === 'exp_establishment' ? updatedEstHead! : h
+              ),
+            }
+          : prev.activeMonth,
+      }));
+
       runCloudWrite(
-        saveWorkspaceSettingsToCloud({
-          ownerId: ownerIdRef.current,
-          activeMonthKey: state.activeMonth.monthKey,
-          settings: next,
-        })
+        (async () => {
+          await saveWorkspaceSettingsToCloud({
+            ownerId: ownerIdRef.current,
+            activeMonthKey: state.activeMonth.monthKey,
+            settings: next,
+          });
+          if (updatedEstHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: state.activeMonth.monthKey,
+              head: updatedEstHead,
+              order: estHeadOrder,
+            });
+          }
+        })()
       );
       showToast('✅ সেটিংস সফলভাবে সংরক্ষিত হয়েছে!', 'success');
     },
-    [guardManagerAction, state.activeMonth.monthKey, showToast, runCloudWrite]
+    [
+      guardManagerAction,
+      state.activeMonth.monthKey,
+      state.activeMonth.expenseHeads,
+      state.activeMonth.mealsByDate,
+      state.members,
+      state.settings.establishmentMonthlyFee,
+      showToast,
+      runCloudWrite,
+    ]
   );
 
   const handleAddMember = useCallback(
-    (name: string, phone?: string) => {
+    (name: string, phone?: string, admissionFee?: number) => {
       const maxOrder = state.members.reduce((max, m) => Math.max(max, m.order), 0);
+      const nowMs = Date.now();
       const newMember: Member = {
-        id: `m_${Date.now()}`,
+        id: `m_${nowMs}`,
         name,
         phone: phone || '',
         enabled: true,
         order: maxOrder + 1,
       };
+      const cleanFee =
+        typeof admissionFee === 'number' && !Number.isNaN(admissionFee) && admissionFee > 0
+          ? round2(admissionFee)
+          : 0;
+      const admissionTx: FundTransaction | null =
+        cleanFee > 0
+          ? {
+              id: `fund_adm_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+              type: 'admission_fee',
+              date: getDhakaDateString(),
+              monthKey: state.activeMonth.monthKey,
+              amount: cleanFee,
+              memberId: newMember.id,
+              memberName: name,
+              description: 'নতুন বর্ডার ভর্তি ফি',
+              createdAt: new Date(nowMs).toISOString(),
+            }
+          : null;
+
       setState((prev) => ({
         ...prev,
         members: [...prev.members, newMember],
+        fundTransactions: admissionTx
+          ? [admissionTx, ...(prev.fundTransactions || [])]
+          : prev.fundTransactions,
       }));
+
       runCloudWrite(
-        upsertMemberToCloud({ ownerId: ownerIdRef.current, member: newMember })
+        (async () => {
+          await upsertMemberToCloud({ ownerId: ownerIdRef.current, member: newMember });
+          if (admissionTx) {
+            await addFundTransactionToCloud({
+              ownerId: ownerIdRef.current,
+              submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+              tx: admissionTx,
+            });
+          }
+        })()
       );
-      showToast(`✅ নতুন বর্ডার "${name}" যুক্ত হয়েছে!`, 'success');
+      showToast(
+        admissionTx
+          ? `✅ নতুন বর্ডার "${name}" যুক্ত ও ৳${toBnDigits(cleanFee)} ভর্তি ফি সংস্থাপন তহবিলে জমা হয়েছে!`
+          : `✅ নতুন বর্ডার "${name}" যুক্ত হয়েছে!`,
+        'success'
+      );
     },
-    [state.members, showToast, runCloudWrite]
+    [state.members, state.activeMonth.monthKey, authUser?.uid, showToast, runCloudWrite]
   );
 
   const handleUpdateMember = useCallback(
@@ -2136,12 +2390,139 @@ export default function App() {
     [showToast, runCloudWrite]
   );
 
+  // Establishment & Admission Reserve Fund Handlers
+  const handleAddFundTransaction = useCallback(
+    (entry: {
+      type: FundTransactionType;
+      date: string;
+      monthKey?: string;
+      amount: number;
+      memberId?: string;
+      memberName?: string;
+      description: string;
+      receiptImage?: string;
+    }) => {
+      if (!guardManagerAction()) return;
+      const nowMs = Date.now();
+      const tx: FundTransaction = {
+        id: `fund_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+        type: entry.type,
+        date: entry.date,
+        monthKey: entry.monthKey || entry.date.slice(0, 7) || state.activeMonth.monthKey,
+        amount: round2(entry.amount),
+        memberId: entry.memberId || '',
+        memberName: entry.memberName || 'মেস সাধারণ',
+        description: entry.description.trim() || 'সংস্থাপন লেনদেন',
+        receiptImage: entry.receiptImage,
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        fundTransactions: [tx, ...(prev.fundTransactions || [])],
+      }));
+      runCloudWrite(
+        addFundTransactionToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          tx,
+        })
+      );
+      showToast(
+        entry.type === 'expense'
+          ? '🧾 সংস্থাপন তহবিল থেকে খরচ রেকর্ড হয়েছে!'
+          : '💰 সংস্থাপন তহবিলে টাকা জমা হয়েছে!',
+        'success'
+      );
+    },
+    [guardManagerAction, state.activeMonth.monthKey, authUser?.uid, runCloudWrite, showToast]
+  );
+
+  const handleUpdateFundTransaction = useCallback(
+    (tx: FundTransaction) => {
+      if (!guardManagerAction()) return;
+      setState((prev) => ({
+        ...prev,
+        fundTransactions: (prev.fundTransactions || []).map((item) =>
+          item.id === tx.id ? tx : item
+        ),
+      }));
+      runCloudWrite(
+        updateFundTransactionInCloud({
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          tx,
+        })
+      );
+      showToast('✅ সংস্থাপন তহবিলের তথ্য আপডেট হয়েছে!', 'success');
+    },
+    [guardManagerAction, authUser?.uid, runCloudWrite, showToast]
+  );
+
+  const handleDeleteFundTransaction = useCallback(
+    (txId: string) => {
+      if (!guardManagerAction()) return;
+      setState((prev) => ({
+        ...prev,
+        fundTransactions: (prev.fundTransactions || []).filter((item) => item.id !== txId),
+      }));
+      runCloudWrite(deleteFundTransactionFromCloud(txId));
+      showToast('🗑️ সংস্থাপন তহবিলের এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
+    },
+    [guardManagerAction, runCloudWrite, showToast]
+  );
+
+  const handleCollectAllMonthlyEstablishmentFees = useCallback(
+    (memberIds: string[], amountPerMember: number, monthKey: string) => {
+      if (!guardManagerAction()) return;
+      if (memberIds.length === 0 || amountPerMember <= 0) return;
+      const nowMs = Date.now();
+      const todayStr = getDhakaDateString();
+      const createdAt = new Date(nowMs).toISOString();
+      const cleanAmt = round2(amountPerMember);
+      const batchItems: FundTransaction[] = memberIds.map((mid, idx) => {
+        const mem = state.members.find((m) => m.id === mid);
+        return {
+          id: `fund_m_${nowMs}_${idx}_${mid.slice(0, 6)}`,
+          type: 'monthly_fee',
+          date: todayStr,
+          monthKey,
+          amount: cleanAmt,
+          memberId: mid,
+          memberName: mem?.name || mid,
+          description: `${formatBengaliMonth(monthKey)} মাসিক সংস্থাপন ফি`,
+          createdAt,
+        };
+      });
+
+      setState((prev) => ({
+        ...prev,
+        fundTransactions: [...batchItems, ...(prev.fundTransactions || [])],
+      }));
+      runCloudWrite(
+        collectMonthlyEstablishmentBatchToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          items: batchItems,
+        })
+      );
+      showToast(
+        `✅ ${toBnDigits(batchItems.length)} জন বর্ডার থেকে সংস্থাপন ফি (৳${toBnDigits(cleanAmt)}/জন) আদায় হয়েছে!`,
+        'success'
+      );
+    },
+    [guardManagerAction, state.members, authUser?.uid, runCloudWrite, showToast]
+  );
+
   const handleResetAndArchiveMonth = useCallback(
     (nextMonthKey: string, carryForwardBalances?: Record<string, number>) => {
       if (!guardManagerAction()) return;
       const oldMonthKey = state.activeMonth.monthKey;
       const isSameMonthReset = oldMonthKey === nextMonthKey;
-      const nextExpenseHeads = createExpenseHeadsFromTemplates(state.expenseTemplates);
+      const estMonthlyFee = state.settings.establishmentMonthlyFee ?? 100;
+      const nextExpenseHeads = createExpenseHeadsFromTemplates(
+        state.expenseTemplates,
+        state.members,
+        estMonthlyFee
+      );
       const nextOpening = !isSameMonthReset && carryForwardBalances ? carryForwardBalances : {};
 
       const archiveId =
@@ -2158,7 +2539,13 @@ export default function App() {
 
       setState((prev) => {
         const freshMonth = {
-          ...createEmptyMonthData(nextMonthKey, prev.expenseTemplates),
+          ...createEmptyMonthData(
+            nextMonthKey,
+            prev.expenseTemplates,
+            nextOpening,
+            prev.members,
+            estMonthlyFee
+          ),
           expenseHeads: nextExpenseHeads,
           openingBalances: nextOpening,
           settledMemberIds: [],
@@ -2184,6 +2571,7 @@ export default function App() {
           archiveSnapshot: archiveEntry,
           settings: state.settings,
           expenseTemplates: state.expenseTemplates,
+          members: state.members,
           nextOpeningBalances: nextOpening,
         })
       );
@@ -2508,11 +2896,20 @@ export default function App() {
       state.settings.reminderMessage?.trim() ||
       `সকাল ${formatTime12Bn(state.settings.morningDeadline)} এর মধ্যে সকল বর্ডার তাদের আজকের মিল এন্ট্রি দিন।`;
     fireReminderAlarm(customTitle, customMessage, getDhakaTimeString());
+    void sendBackendWebPush({
+      target: 'manager',
+      title: customTitle,
+      message: customMessage,
+      silent: !state.settings.reminderSound,
+      tag: `messkhata_manager_test_${Date.now()}`,
+      url: '/',
+    });
   }, [
     fireReminderAlarm,
     state.settings.morningDeadline,
     state.settings.reminderTitle,
     state.settings.reminderMessage,
+    state.settings.reminderSound,
   ]);
 
   const handleSendPortalPush = useCallback(
@@ -2551,10 +2948,19 @@ export default function App() {
         }
       }
 
-      showToast('📢 পোর্টাল অ্যাপে নোটিফিকেশন পাঠানো হয়েছে!', 'success');
+      void sendBackendWebPush({
+        target: 'portal',
+        title: `${cleanTitle} — ${state.settings.messName}`,
+        message: cleanMessage,
+        silent: !pushItem.playSound,
+        tag: `messkhata_portal_push_${pushItem.id}`,
+        url: '/border/',
+      });
+
+      showToast('📢 পোর্টাল অ্যাপে রিয়েল-টাইম নোটিফিকেশন পাঠানো হয়েছে!', 'success');
       return true;
     },
-    [guardManagerAction, showToast]
+    [guardManagerAction, state.settings.messName, showToast]
   );
 
   const handleUpdatePortalPush = useCallback(
@@ -2603,10 +3009,19 @@ export default function App() {
         }
       }
 
+      void sendBackendWebPush({
+        target: 'portal',
+        title: `${cleanTitle} — ${state.settings.messName}`,
+        message: cleanMessage,
+        silent: !payload.playSound,
+        tag: `messkhata_portal_push_${pushId}`,
+        url: '/border/',
+      });
+
       showToast('✅ নোটিফিকেশন মেসেজ ও সাউন্ড আপডেট হয়েছে!', 'success');
       return true;
     },
-    [guardManagerAction, showToast]
+    [guardManagerAction, state.settings.messName, showToast]
   );
 
   const handleDeletePortalPush = useCallback(
@@ -2864,6 +3279,7 @@ export default function App() {
             members={state.members}
             activeMonth={state.activeMonth}
             mealLeaves={state.mealLeaves}
+            fundTransactions={state.fundTransactions || []}
             settings={state.settings}
             isManagerLocked={isManagerLocked}
             onRequireManagerLogin={() => setShowManagerLoginModal(true)}
@@ -2876,6 +3292,10 @@ export default function App() {
             onSaveBazaarRoster={handleSaveBazaarRoster}
             onAddMealLeave={handleAddMealLeave}
             onDeleteMealLeave={handleDeleteMealLeave}
+            onAddFundTransaction={handleAddFundTransaction}
+            onUpdateFundTransaction={handleUpdateFundTransaction}
+            onDeleteFundTransaction={handleDeleteFundTransaction}
+            onCollectAllMonthlyEstablishmentFees={handleCollectAllMonthlyEstablishmentFees}
             onToast={showToast}
           />
         )}
@@ -2885,6 +3305,7 @@ export default function App() {
             activeMonth={state.activeMonth}
             archives={state.archives}
             members={state.members}
+            fundTransactions={state.fundTransactions || []}
             settings={state.settings}
             onUpdateExpenseHeadAmount={(headId, amount) => {
               if (!guardManagerAction()) return;
@@ -2960,9 +3381,9 @@ export default function App() {
               if (!guardManagerAction()) return;
               handleDeleteExpenseTemplate(id);
             }}
-            onAddMember={(name, phone) => {
+            onAddMember={(name, phone, admissionFee) => {
               if (!guardManagerAction()) return;
-              handleAddMember(name, phone);
+              handleAddMember(name, phone, admissionFee);
             }}
             onUpdateMember={(id, name, phone) => {
               if (!guardManagerAction()) return;

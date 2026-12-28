@@ -3,6 +3,7 @@ import {
   DailyMealEntry,
   DepositEntry,
   ExpenseHead,
+  FundTransaction,
   Member,
   MonthData,
 } from '../types';
@@ -709,6 +710,91 @@ export function buildMonthlyPdfSheetData(
     dailyMatrixRows,
     bazaarMemberRows,
     bazaarSlotCount: maxEntries,
+  };
+}
+
+export interface EstablishmentFundSummary {
+  totalPooledCollected: number;
+  totalPooledSpent: number;
+  remainingBalance: number;
+  totalMonthlyFeesAllTime: number;
+  totalAdmissionFeesAllTime: number;
+  totalDepositsAllTime: number;
+  monthCollectedAmount: number;
+  monthMonthlyFees: number;
+  monthAdmissionFees: number;
+  monthDeposits: number;
+  monthSpentAmount: number;
+  paidMemberIdsThisMonth: Set<string>;
+  paidAmountByMemberThisMonth: Record<string, number>;
+}
+
+export function calculateEstablishmentFundSummary(
+  fundTransactions: FundTransaction[] | undefined,
+  monthKey: string
+): EstablishmentFundSummary {
+  let totalPooledCollected = 0;
+  let totalPooledSpent = 0;
+  let totalMonthlyFeesAllTime = 0;
+  let totalAdmissionFeesAllTime = 0;
+  let totalDepositsAllTime = 0;
+
+  let monthCollectedAmount = 0;
+  let monthMonthlyFees = 0;
+  let monthAdmissionFees = 0;
+  let monthDeposits = 0;
+  let monthSpentAmount = 0;
+
+  const paidMemberIdsThisMonth = new Set<string>();
+  const paidAmountByMemberThisMonth: Record<string, number> = {};
+
+  for (const tx of fundTransactions || []) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    if (amt <= 0) continue;
+    const isMonth = tx.monthKey === monthKey;
+
+    if (tx.type === 'expense') {
+      totalPooledSpent += amt;
+      if (isMonth) monthSpentAmount += amt;
+    } else {
+      totalPooledCollected += amt;
+      if (isMonth) monthCollectedAmount += amt;
+
+      if (tx.type === 'monthly_fee') {
+        totalMonthlyFeesAllTime += amt;
+        if (isMonth) {
+          monthMonthlyFees += amt;
+          if (tx.memberId) {
+            paidMemberIdsThisMonth.add(tx.memberId);
+            paidAmountByMemberThisMonth[tx.memberId] = round2(
+              (paidAmountByMemberThisMonth[tx.memberId] || 0) + amt
+            );
+          }
+        }
+      } else if (tx.type === 'admission_fee') {
+        totalAdmissionFeesAllTime += amt;
+        if (isMonth) monthAdmissionFees += amt;
+      } else if (tx.type === 'deposit') {
+        totalDepositsAllTime += amt;
+        if (isMonth) monthDeposits += amt;
+      }
+    }
+  }
+
+  return {
+    totalPooledCollected: round2(totalPooledCollected),
+    totalPooledSpent: round2(totalPooledSpent),
+    remainingBalance: round2(totalPooledCollected - totalPooledSpent),
+    totalMonthlyFeesAllTime: round2(totalMonthlyFeesAllTime),
+    totalAdmissionFeesAllTime: round2(totalAdmissionFeesAllTime),
+    totalDepositsAllTime: round2(totalDepositsAllTime),
+    monthCollectedAmount: round2(monthCollectedAmount),
+    monthMonthlyFees: round2(monthMonthlyFees),
+    monthAdmissionFees: round2(monthAdmissionFees),
+    monthDeposits: round2(monthDeposits),
+    monthSpentAmount: round2(monthSpentAmount),
+    paidMemberIdsThisMonth,
+    paidAmountByMemberThisMonth,
   };
 }
 

@@ -160,6 +160,10 @@ export interface AppSettings {
   portalReminderMessage?: string;
   /** Whether Border Portal scheduled notifications play chime sound (default true) */
   portalReminderSound?: boolean;
+  /** Fixed monthly establishment/maintenance fee collected per active border (BDT) */
+  establishmentMonthlyFee?: number;
+  /** Fixed one-time admission fee collected when a new border joins (BDT) */
+  newMemberAdmissionFee?: number;
 }
 
 export interface PortalPushNotification {
@@ -205,6 +209,23 @@ export interface MonthlyArchive extends MonthData {
   backupType?: 'month_close' | 'current_reset' | 'manual_backup';
 }
 
+export type FundTransactionType = 'monthly_fee' | 'admission_fee' | 'deposit' | 'expense';
+
+export interface FundTransaction {
+  id: string;
+  type: FundTransactionType;
+  date: string; // YYYY-MM-DD
+  monthKey: string; // YYYY-MM
+  amount: number;
+  memberId?: string;
+  memberName: string;
+  description: string;
+  receiptImage?: string;
+  createdAt: string; // ISO string
+}
+
+export type PushSubscriptionTarget = 'portal' | 'manager';
+
 export interface AppState {
   schemaVersion: number;
   members: Member[];
@@ -215,6 +236,7 @@ export interface AppState {
   notifications: ManagerNotification[];
   portalPushes?: PortalPushNotification[];
   mealLeaves: MealLeave[];
+  fundTransactions: FundTransaction[];
 }
 
 export type ActiveTab = 'entry' | 'bazaar' | 'summary' | 'settings';

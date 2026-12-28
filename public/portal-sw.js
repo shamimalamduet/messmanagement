@@ -80,7 +80,7 @@ function parseMinutes(hhmm) {
   return h * 60 + min;
 }
 
-async function displayPortalHeadUpNotification({ title, body, tag, silent }) {
+async function displayPortalHeadUpNotification({ title, body, tag, silent, url }) {
   try {
     await self.registration.showNotification(title, {
       body,
@@ -91,7 +91,7 @@ async function displayPortalHeadUpNotification({ title, body, tag, silent }) {
       requireInteraction: true,
       silent: Boolean(silent),
       vibrate: silent ? undefined : [260, 100, 260],
-      data: { url: '/border/' },
+      data: { url: url || '/border/' },
     });
   } catch {
     // Ignore showNotification errors if permission not granted
@@ -233,6 +233,7 @@ self.addEventListener('push', (event) => {
         body,
         tag: data.tag || 'messkhata_portal_webpush',
         silent: Boolean(data.silent),
+        url: data.url || '/border/',
       });
     })()
   );

@@ -83,6 +83,7 @@ service cloud.firestore {
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
+          'establishmentMonthlyFee', 'newMemberAdmissionFee',
           'ownerId', 'updatedAt'
         ]) &&
         data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 80 &&
@@ -107,6 +108,8 @@ service cloud.firestore {
         (!('portalReminderTitle' in data) || (data.portalReminderTitle is string && data.portalReminderTitle.size() <= 120)) &&
         (!('portalReminderMessage' in data) || (data.portalReminderMessage is string && data.portalReminderMessage.size() <= 300)) &&
         (!('portalReminderSound' in data) || data.portalReminderSound is bool) &&
+        (!('establishmentMonthlyFee' in data) || (data.establishmentMonthlyFee is number && data.establishmentMonthlyFee >= 0 && data.establishmentMonthlyFee <= 1000000)) &&
+        (!('newMemberAdmissionFee' in data) || (data.newMemberAdmissionFee is number && data.newMemberAdmissionFee >= 0 && data.newMemberAdmissionFee <= 1000000)) &&
         isValidId(data.ownerId) &&
         data.updatedAt is timestamp;
     }
@@ -361,6 +364,46 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidFundTransaction(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'type', 'date', 'monthKey', 'amount',
+          'memberName', 'description', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'type', 'date', 'monthKey', 'amount',
+          'memberId', 'memberName', 'description', 'receiptImage', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.type in ['monthly_fee', 'admission_fee', 'deposit', 'expense'] &&
+        isValidDateStr(data.date) &&
+        isValidMonthKey(data.monthKey) &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 128)) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.description is string && data.description.size() >= 1 && data.description.size() <= 200 &&
+        (!('receiptImage' in data) || (data.receiptImage is string && data.receiptImage.size() <= 180000)) &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPushSubscription(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'target', 'endpoint', 'p256dh', 'auth', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'target', 'endpoint', 'p256dh', 'auth', 'memberId', 'updatedAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        data.target in ['portal', 'manager'] &&
+        data.endpoint is string && data.endpoint.size() >= 20 && data.endpoint.size() <= 1000 && data.endpoint.matches('^https://.*') &&
+        data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 300 &&
+        data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 150 &&
+        (!('memberId' in data) || (data.memberId is string && data.memberId.size() <= 128)) &&
+        data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Mess Workspace & Subcollections (Scoped to valid messId)
     // ---------------------------------------------------------
@@ -383,6 +426,7 @@ service cloud.firestore {
           'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
+          'establishmentMonthlyFee', 'newMemberAdmissionFee',
           'updatedAt'
         ]);
       allow delete: if false;
@@ -702,6 +746,54 @@ service cloud.firestore {
             'title', 'message', 'playSound', 'date', 'time'
           ]);
         allow delete: if isValidId(messId) && isValidId(pushId) && messExists(messId) && isManagerUnlocked(messId);
+      }
+
+      // Continuous Establishment & Admission Fund Ledger
+      match /fundTransactions/{txId} {
+        allow get: if isValidId(messId) && isValidId(txId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(txId) &&
+          isValidFundTransaction(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(txId) &&
+          isValidFundTransaction(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          messExists(messId) &&
+          isManagerUnlocked(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'type', 'date', 'monthKey', 'amount', 'memberId', 'memberName', 'description', 'receiptImage', 'submittedByUid'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(txId) && messExists(messId) && isManagerUnlocked(messId);
+      }
+
+      // Closed-App Browser Web Push Subscriptions
+      match /pushSubscriptions/{subId} {
+        allow get: if isValidId(messId) && isValidId(subId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(subId) &&
+          isValidPushSubscription(incoming(), messId) &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(subId) &&
+          isValidPushSubscription(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().updatedAt == request.time &&
+          messExists(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'target', 'endpoint', 'p256dh', 'auth', 'memberId', 'updatedAt'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(subId) && messExists(messId);
       }
     }
   }

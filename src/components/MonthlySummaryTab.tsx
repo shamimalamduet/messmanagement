@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Coins,
   Download,
   Eye,
   FileJson,
@@ -28,9 +29,13 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AppSettings, Member, MonthData, MonthlyArchive } from '../types';
+import { AppSettings, FundTransaction, Member, MonthData, MonthlyArchive } from '../types';
 import { MonthlyAnalyticsCharts } from './MonthlyAnalyticsCharts';
-import { buildMonthlyPdfSheetData, calculateMonthlySummary } from '../utils/calculations';
+import {
+  buildMonthlyPdfSheetData,
+  calculateEstablishmentFundSummary,
+  calculateMonthlySummary,
+} from '../utils/calculations';
 import {
   BN_MONTHS,
   formatBengaliDate,
@@ -70,6 +75,7 @@ interface MonthlySummaryTabProps {
   activeMonth: MonthData;
   archives: Record<string, MonthlyArchive>;
   members: Member[];
+  fundTransactions?: FundTransaction[];
   settings: AppSettings;
   onUpdateExpenseHeadAmount: (headId: string, amount: number) => void;
   onAddExpenseHead: (
@@ -159,6 +165,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   activeMonth,
   archives,
   members,
+  fundTransactions = [],
   settings,
   onUpdateExpenseHeadAmount,
   onAddExpenseHead,
@@ -2263,6 +2270,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
 
                             {/* 3-Mode Toggle Controls (Hidden on PDF/PNG/Print) */}
                             {!isViewingArchive && !isExportingCapture ? (
+                              <>
                               <div
                                 className="no-print"
                                 style={{
@@ -2316,6 +2324,66 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                   );
                                 })}
                               </div>
+                              {eCalc.head.id === 'exp_establishment' &&
+                                (settings.establishmentMonthlyFee ?? 0) > 0 &&
+                                mode !== 'custom' &&
+                                (() => {
+                                  const feePerPerson = settings.establishmentMonthlyFee ?? 0;
+                                  const expectedTotal =
+                                    Math.round(
+                                      feePerPerson * eCalc.participatingMemberIds.length * 100
+                                    ) / 100;
+                                  const needsSync =
+                                    Math.abs(eCalc.head.amount - expectedTotal) >= 1;
+                                  return (
+                                    <div
+                                      className="no-print"
+                                      style={{
+                                        display: 'flex',
+                                        flexWrap: 'wrap',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                        marginTop: '4px',
+                                      }}
+                                    >
+                                      <span
+                                        style={{
+                                          fontSize: '9.5px',
+                                          fontWeight: 600,
+                                          color: '#0f766e',
+                                        }}
+                                      >
+                                        চাঁদা: ৳{toBnDigits(feePerPerson)} ×{' '}
+                                        {toBnDigits(eCalc.participatingMemberIds.length)}
+                                      </span>
+                                      {needsSync && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onUpdateExpenseHeadAmount(
+                                              eCalc.head.id,
+                                              expectedTotal
+                                            )
+                                          }
+                                          style={{
+                                            padding: '1px 5px',
+                                            borderRadius: '4px',
+                                            fontSize: '9.5px',
+                                            fontWeight: 700,
+                                            border: '1px solid #0f766e',
+                                            backgroundColor: '#f0fdfa',
+                                            color: '#0f766e',
+                                            cursor: 'pointer',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          ফি অনুযায়ী বসাও (৳{toBnDigits(expectedTotal)})
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })()}
+                            </>
                             ) : (
                               <div
                                 style={{
@@ -2921,6 +2989,55 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   </>
                 )}
               </div>
+
+              {/* Separate Read-Only Establishment & Admission Fund Balance Strip (never alters Meal Rate) */}
+              {(() => {
+                const fundSum = calculateEstablishmentFundSummary(fundTransactions, calc.monthKey);
+                if (
+                  fundSum.totalPooledCollected <= 0 &&
+                  fundSum.totalPooledSpent <= 0 &&
+                  fundTransactions.length === 0
+                ) {
+                  return null;
+                }
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-3.5 py-2.5 rounded-xl bg-amber-50/75 border border-amber-200/80 text-xs text-slate-800">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-amber-950">
+                      <Coins className="w-3.5 h-3.5 text-amber-600" />
+                      সংস্থাপন ও ভর্তি তহবিল (মিল রেটের বাইরে):{' '}
+                      <strong
+                        className={`font-mono-num ${
+                          fundSum.remainingBalance < 0 ? 'text-rose-700' : 'text-emerald-800'
+                        }`}
+                      >
+                        {formatTaka(Math.round(fundSum.remainingBalance))}
+                      </strong>
+                    </span>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] sm:text-xs text-slate-700">
+                      <span>
+                        সর্বমোট সংগৃহীত:{' '}
+                        <strong className="font-mono-num text-slate-900">
+                          {formatTaka(Math.round(fundSum.totalPooledCollected))}
+                        </strong>
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span>
+                        তহবিল খরচ:{' '}
+                        <strong className="font-mono-num text-rose-700">
+                          {formatTaka(Math.round(fundSum.totalPooledSpent))}
+                        </strong>
+                      </span>
+                      <span className="text-slate-300">·</span>
+                      <span>
+                        চলতি মাসে জমা:{' '}
+                        <strong className="font-mono-num text-amber-900">
+                          {formatTaka(Math.round(fundSum.monthCollectedAmount))}
+                        </strong>
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {ledgerWaFallback && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-2">

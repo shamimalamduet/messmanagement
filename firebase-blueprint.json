@@ -89,6 +89,14 @@
         "portalReminderSound": {
           "type": "boolean"
         },
+        "establishmentMonthlyFee": {
+          "type": "number",
+          "description": "Monthly establishment/maintenance fee per active border in BDT"
+        },
+        "newMemberAdmissionFee": {
+          "type": "number",
+          "description": "One-time admission fee when a new border joins in BDT"
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -826,6 +834,42 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["messId", "ownerId", "title", "message", "date", "time", "playSound", "submittedByUid", "createdAt"]
+    },
+    "FundTransactionRecord": {
+      "title": "FundTransactionRecord",
+      "description": "Establishment/maintenance fund collection, new-member admission fee, or reserve purchase transaction.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["monthly_fee", "admission_fee", "deposit", "expense"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "amount": { "type": "number" },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "receiptImage": { "type": "string", "maxLength": 180000 },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerId", "type", "date", "monthKey", "amount", "memberName", "description", "submittedByUid", "createdAt"]
+    },
+    "PushSubscriptionRecord": {
+      "title": "PushSubscriptionRecord",
+      "description": "Browser Web Push VAPID subscription record for closed-app notifications.",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "target": { "type": "string", "enum": ["portal", "manager"] },
+        "endpoint": { "type": "string", "minLength": 20, "maxLength": 1000 },
+        "p256dh": { "type": "string", "minLength": 16, "maxLength": 300 },
+        "auth": { "type": "string", "minLength": 8, "maxLength": 150 },
+        "memberId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerId", "target", "endpoint", "p256dh", "auth", "updatedAt"]
     }
   },
   "firestore": {
@@ -888,6 +932,14 @@
     "/messes/{messId}/portalPushes/{pushId}": {
       "schema": { "$ref": "#/entities/PortalPushRecord" },
       "description": "Instant push notifications broadcast from Main Manager app to Border Entry Portal apps."
+    },
+    "/messes/{messId}/fundTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/FundTransactionRecord" },
+      "description": "Continuous establishment, admission fee, and maintenance purchase ledger."
+    },
+    "/messes/{messId}/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscriptionRecord" },
+      "description": "Registered Web Push subscriptions for background notifications when the app is closed."
     }
   }
 }

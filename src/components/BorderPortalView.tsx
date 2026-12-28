@@ -89,6 +89,12 @@ import {
   wrapCodeBlock,
 } from '../utils/textTable';
 import { PORTAL_FIREBASE_TARGETS } from '../firebase';
+import { DEFAULT_OWNER_ID } from '../services/firestoreSync';
+import {
+  getCurrentWebPushStatus,
+  subscribeToRealWebPush,
+  WebPushStatus,
+} from '../utils/webPushClient';
 
 interface BorderPortalViewProps {
   members: Member[];
@@ -372,6 +378,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     }
   });
   const [dismissedPermissionPrompt, setDismissedPermissionPrompt] = useState<boolean>(false);
+  const [webPushStatus, setWebPushStatus] = useState<WebPushStatus>('default');
+  const [subscribingPush, setSubscribingPush] = useState<boolean>(false);
   const firedSchedRef = useRef<Set<string>>(new Set());
   const seenPushIdsRef = useRef<Set<string>>(new Set(readStoredIdList(PORTAL_SEEN_PUSHES_KEY)));
   const pushesInitializedRef = useRef<boolean>(false);
@@ -514,14 +522,40 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     void syncConfigToPortalSW(false);
   }, [syncConfigToPortalSW]);
 
+  // Keep real closed-app VAPID Web Push status & subscription synced for Border Portal
+  useEffect(() => {
+    let active = true;
+    const syncPush = async () => {
+      const status = await getCurrentWebPushStatus('portal');
+      if (!active) return;
+      setWebPushStatus(status);
+      if (notifPermission === 'granted') {
+        const res = await subscribeToRealWebPush('portal', DEFAULT_OWNER_ID, memberId, false);
+        if (active) setWebPushStatus(res.status);
+      }
+    };
+    void syncPush();
+    return () => {
+      active = false;
+    };
+  }, [notifPermission, memberId]);
+
   const handleRequestPortalNotifications = async () => {
     ensureNotificationAudioUnlocked();
     if (typeof window === 'undefined' || !('Notification' in window)) {
+      const status = await getCurrentWebPushStatus('portal');
+      setWebPushStatus(status);
       if (onToast) {
-        onToast('এই ব্রাউজারে নেটিভ নোটিফিকেশন সাপোর্ট করে না; ইন-অ্যাপ অ্যালার্ট কাজ করবে।', 'info');
+        onToast(
+          status === 'ios-needs-homescreen'
+            ? 'iPhone/iPad-এ ব্যাকগ্রাউন্ড পুশ পেতে আগে Share -> Add to Home Screen করে অ্যাপ ওপেন করুন।'
+            : 'এই ব্রাউজারে নেটিভ নোটিফিকেশন সাপোর্ট করে না; ইন-অ্যাপ অ্যালার্ট কাজ করবে।',
+          'info'
+        );
       }
       return;
     }
+    setSubscribingPush(true);
     try {
       const perm = await Notification.requestPermission();
       setNotifPermission(perm);
@@ -544,19 +578,31 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             // Periodic Background Sync is optional across browsers
           }
         }
+        const pushRes = await subscribeToRealWebPush('portal', DEFAULT_OWNER_ID, memberId, false);
+        setWebPushStatus(pushRes.status);
         playReminderChime();
         void showNativeAppNotification({
-          title: `🔔 ${settings.messName} ভাসমান নোটিফিকেশন চালু`,
-          body: 'এখন থেকে নির্ধারিত সময় ও ম্যানেজারের মেসেজ স্ক্রিনের উপরে ভেসে উঠবে।',
+          title: `🔔 ${settings.messName} রিয়েল-টাইম পুশ চালু`,
+          body: 'অ্যাপ পুরোপুরি বন্ধ থাকলেও নির্ধারিত সময় ও ম্যানেজারের মেসেজ সাথে সাথে পৌঁছে যাবে।',
           tag: 'messkhata_portal_enabled',
           isPortal: true,
         });
-        if (onToast) onToast('🔔 ভাসমান পোর্টাল নোটিফিকেশন চালু হয়েছে!', 'success');
+        if (onToast) {
+          onToast(
+            pushRes.status === 'subscribed'
+              ? '🔔 রিয়েল-টাইম ব্যাকগ্রাউন্ড পুশ চালু হয়েছে (অ্যাপ বন্ধ থাকলেও নোটিফিকেশন আসবে)!'
+              : '🔔 ভাসমান পোর্টাল নোটিফিকেশন চালু হয়েছে!',
+            'success'
+          );
+        }
       } else if (onToast) {
+        setWebPushStatus('denied');
         onToast('নোটিফিকেশন অনুমতি দেওয়া হয়নি; ইন-অ্যাপ অ্যালার্ট চালু থাকবে।', 'info');
       }
     } catch {
       if (onToast) onToast('নোটিফিকেশন চালু করা যায়নি।', 'error');
+    } finally {
+      setSubscribingPush(false);
     }
   };
 
@@ -1662,6 +1708,113 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const latestLogsToShow = dayLogs.slice(-4).reverse();
 
+  const memberQuickSummary = selectedMember ? (
+    <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
+      {/* Row 1: Meals, Bazaar Cost (separate), Cash Deposit (separate) */}
+      <div className="grid grid-cols-3 divide-x divide-slate-200 items-start">
+        <button
+          type="button"
+          onClick={() => jumpToMemberHistory('meal')}
+          className="text-left pr-2 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
+        >
+          <div className="text-[11px] font-medium text-slate-500 truncate">মোট মিল</div>
+          <div className="text-base sm:text-lg font-bold font-bn-num text-teal-800 leading-tight mt-0.5 truncate">
+            {formatMealCount(memberMealHistory.grandTotal)}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => jumpToMemberHistory('bazaar')}
+          className="text-left px-2 sm:px-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
+        >
+          <div className="text-[11px] font-medium text-slate-500 truncate">বাজার খরচ</div>
+          <div className="text-base sm:text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5 truncate">
+            {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
+          </div>
+          {memberFinanceSummary.gasBazaarTotal > 0 && (
+            <div className="text-[10.5px] text-orange-700 font-bn-num truncate mt-0.5">
+              + গ্যাস {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
+            </div>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => jumpToMemberHistory('deposit')}
+          className="text-left pl-2 sm:pl-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
+        >
+          <div className="text-[11px] font-medium text-slate-500 truncate">শুধু জমা</div>
+          <div className="text-base sm:text-lg font-bold font-bn-num text-emerald-800 leading-tight mt-0.5 truncate">
+            {formatTaka(Math.round(memberFinanceSummary.advanceDepositTotal))}
+          </div>
+          {memberFinanceSummary.advanceRemaining > 0 && (
+            <div className="text-[10.5px] text-slate-500 font-bn-num truncate mt-0.5">
+              এ্যাড. বাকি {formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}
+            </div>
+          )}
+        </button>
+      </div>
+
+      {/* Row 2: Unified Total Deposit & Total Cost Box */}
+      {(() => {
+        const totalPayable = Math.round(selectedMemberCalcRow?.totalPayable ?? 0);
+        const totalCredit = Math.round(memberFinanceSummary.totalCredit);
+        const netBal = Math.round(selectedMemberCalcRow?.balance ?? totalCredit - totalPayable);
+        return (
+          <button
+            type="button"
+            onClick={() => jumpToMemberHistory('summary')}
+            className="w-full text-left rounded-xl bg-slate-50/85 hover:bg-slate-100/85 border border-slate-200/80 px-3 py-2 space-y-1.5 transition cursor-pointer"
+          >
+            <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
+              <span>মোট জমা ও খরচ</span>
+              {monthlyCalc.mealRate > 0 && (
+                <span className="font-bn-num text-slate-500">
+                  মিল রেট: ৳{toBnDigits(monthlyCalc.mealRate.toFixed(2))}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-3 divide-x divide-slate-200 text-left">
+              <div className="pr-2 min-w-0">
+                <div className="text-[10.5px] text-slate-500 truncate">মোট জমা</div>
+                <div className="text-sm font-bold font-bn-num text-emerald-800 truncate">
+                  {formatTaka(totalCredit)}
+                </div>
+              </div>
+              <div className="px-2.5 min-w-0">
+                <div className="text-[10.5px] text-slate-500 truncate">মোট খরচ</div>
+                <div className="text-sm font-bold font-bn-num text-slate-900 truncate">
+                  {formatTaka(totalPayable)}
+                </div>
+              </div>
+              <div className="pl-2.5 min-w-0">
+                <div className="text-[10.5px] text-slate-500 truncate">
+                  {netBal > 0 ? 'পাবে' : netBal < 0 ? 'দিবে' : 'হিসাব'}
+                </div>
+                <div
+                  className={`text-sm font-bold font-bn-num truncate ${
+                    netBal > 0
+                      ? 'text-emerald-700'
+                      : netBal < 0
+                      ? 'text-rose-700'
+                      : 'text-slate-600'
+                  }`}
+                >
+                  {netBal > 0
+                    ? `+${formatTaka(netBal)}`
+                    : netBal < 0
+                    ? `-${formatTaka(Math.abs(netBal))}`
+                    : '৳০'}
+                </div>
+              </div>
+            </div>
+          </button>
+        );
+      })()}
+    </div>
+  ) : null;
+
   return (
     <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col overflow-x-clip">
       {/* Minimal Distraction-Free Header */}
@@ -1742,20 +1895,21 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               </div>
               <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-slate-900">
-                  অ্যাপ খোলা না থাকলেও ভাসমান নোটিফিকেশন পান
+                  অ্যাপ পুরোপুরি বন্ধ থাকলেও রিয়েল-টাইম নোটিফিকেশন পান
                 </p>
                 <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  সকাল {configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')} ও ম্যানেজারের জরুরি মেসেজ স্ক্রিনের উপরে ভাসতে অনুমতি চালু করুন।
+                  সকাল {configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')} ও ম্যানেজারের জরুরি মেসেজ অ্যাপ বন্ধ থাকা অবস্থাতেও সাথে সাথে পেতে অনুমতি চালু করুন।
                 </p>
               </div>
             </div>
             <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
               <button
                 type="button"
+                disabled={subscribingPush}
                 onClick={() => void handleRequestPortalNotifications()}
-                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold whitespace-nowrap transition"
+                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-60"
               >
-                ভাসমান নোটিফিকেশন চালু করুন
+                {subscribingPush ? 'চালু হচ্ছে...' : 'রিয়েল-টাইম পুশ চালু করুন'}
               </button>
               <button
                 type="button"
@@ -1885,16 +2039,23 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={subscribingPush}
                   onClick={() => void handleRequestPortalNotifications()}
-                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
-                    notifPermission === 'granted'
+                  className={`min-h-[32px] px-2.5 py-1 rounded-lg text-xs font-semibold transition disabled:opacity-60 ${
+                    webPushStatus === 'subscribed'
                       ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                      : notifPermission === 'granted'
+                      ? 'bg-teal-50 border border-teal-200 text-teal-800'
                       : 'bg-sky-700 hover:bg-sky-800 text-white'
                   }`}
                 >
-                  {notifPermission === 'granted'
-                    ? 'নোটিফিকেশন চালু আছে ✓'
-                    : 'নোটিফিকেশন চালু করুন'}
+                  {subscribingPush
+                    ? 'চালু হচ্ছে...'
+                    : webPushStatus === 'subscribed'
+                    ? 'ব্যাকগ্রাউন্ড পুশ সক্রিয় ✓'
+                    : notifPermission === 'granted'
+                    ? 'নোটিফিকেশন চালু ✓ (পুশ সিঙ্ক)'
+                    : 'রিয়েল-টাইম পুশ চালু করুন'}
                 </button>
                 <button
                   type="button"
@@ -1904,6 +2065,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   টেস্ট
                 </button>
               </div>
+              {webPushStatus === 'ios-needs-homescreen' && (
+                <div className="w-full text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  iPhone/iPad-এ অ্যাপ বন্ধ থাকলেও পুশ পেতে Share বাটন থেকে "Add to Home Screen" করে অ্যাপটি ইনস্টল করুন।
+                </div>
+              )}
             </div>
 
             {portalPushes.length === 0 ? (
@@ -2055,112 +2221,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             </select>
           )}
 
-          {selectedMember && (
-            <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
-              {/* Row 1: Meals, Bazaar Cost (separate), Cash Deposit (separate) */}
-              <div className="grid grid-cols-3 divide-x divide-slate-200 items-start">
-                <button
-                  type="button"
-                  onClick={() => jumpToMemberHistory('meal')}
-                  className="text-left pr-2 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
-                >
-                  <div className="text-[11px] font-medium text-slate-500 truncate">মোট মিল</div>
-                  <div className="text-base sm:text-lg font-bold font-bn-num text-teal-800 leading-tight mt-0.5 truncate">
-                    {formatMealCount(memberMealHistory.grandTotal)}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => jumpToMemberHistory('bazaar')}
-                  className="text-left px-2 sm:px-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
-                >
-                  <div className="text-[11px] font-medium text-slate-500 truncate">বাজার খরচ</div>
-                  <div className="text-base sm:text-lg font-bold font-bn-num text-slate-900 leading-tight mt-0.5 truncate">
-                    {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
-                  </div>
-                  {memberFinanceSummary.gasBazaarTotal > 0 && (
-                    <div className="text-[10.5px] text-orange-700 font-bn-num truncate mt-0.5">
-                      + গ্যাস {formatTaka(Math.round(memberFinanceSummary.gasBazaarTotal))}
-                    </div>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => jumpToMemberHistory('deposit')}
-                  className="text-left pl-2 sm:pl-3 py-0.5 hover:opacity-80 transition cursor-pointer min-w-0"
-                >
-                  <div className="text-[11px] font-medium text-slate-500 truncate">শুধু জমা</div>
-                  <div className="text-base sm:text-lg font-bold font-bn-num text-emerald-800 leading-tight mt-0.5 truncate">
-                    {formatTaka(Math.round(memberFinanceSummary.advanceDepositTotal))}
-                  </div>
-                  {memberFinanceSummary.advanceRemaining > 0 && (
-                    <div className="text-[10.5px] text-slate-500 font-bn-num truncate mt-0.5">
-                      এ্যাড. বাকি {formatTaka(Math.round(memberFinanceSummary.advanceRemaining))}
-                    </div>
-                  )}
-                </button>
-              </div>
-
-              {/* Row 2: Unified Total Deposit & Total Cost Box */}
-              {(() => {
-                const totalPayable = Math.round(selectedMemberCalcRow?.totalPayable ?? 0);
-                const totalCredit = Math.round(memberFinanceSummary.totalCredit);
-                const netBal = Math.round(selectedMemberCalcRow?.balance ?? totalCredit - totalPayable);
-                return (
-                  <button
-                    type="button"
-                    onClick={() => jumpToMemberHistory('summary')}
-                    className="w-full text-left rounded-xl bg-slate-50/85 hover:bg-slate-100/85 border border-slate-200/80 px-3 py-2 space-y-1.5 transition cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-slate-600">
-                      <span>মোট জমা ও খরচ</span>
-                      {monthlyCalc.mealRate > 0 && (
-                        <span className="font-bn-num text-slate-500">
-                          মিল রেট: ৳{toBnDigits(monthlyCalc.mealRate.toFixed(2))}
-                        </span>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-3 divide-x divide-slate-200 text-left">
-                      <div className="pr-2 min-w-0">
-                        <div className="text-[10.5px] text-slate-500 truncate">মোট জমা</div>
-                        <div className="text-sm font-bold font-bn-num text-emerald-800 truncate">
-                          {formatTaka(totalCredit)}
-                        </div>
-                      </div>
-                      <div className="px-2.5 min-w-0">
-                        <div className="text-[10.5px] text-slate-500 truncate">মোট খরচ</div>
-                        <div className="text-sm font-bold font-bn-num text-slate-900 truncate">
-                          {formatTaka(totalPayable)}
-                        </div>
-                      </div>
-                      <div className="pl-2.5 min-w-0">
-                        <div className="text-[10.5px] text-slate-500 truncate">
-                          {netBal > 0 ? 'পাবে' : netBal < 0 ? 'দিবে' : 'হিসাব'}
-                        </div>
-                        <div
-                          className={`text-sm font-bold font-bn-num truncate ${
-                            netBal > 0
-                              ? 'text-emerald-700'
-                              : netBal < 0
-                              ? 'text-rose-700'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {netBal > 0
-                            ? `+${formatTaka(netBal)}`
-                            : netBal < 0
-                            ? `-${formatTaka(Math.abs(netBal))}`
-                            : '৳০'}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })()}
-            </div>
-          )}
+          {portalMode !== 'meal' && memberQuickSummary}
         </section>
 
         {/* MODE 1: MEAL ENTRY + LIVE ALL-BORDERS REPORT */}
@@ -2479,6 +2540,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     : 'মিল সেভ করুন'}
                 </button>
               </form>
+
+              {memberQuickSummary}
 
               {lastSavedNotice && (
                 <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium space-y-2.5">
