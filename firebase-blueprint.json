@@ -97,6 +97,18 @@
           "type": "number",
           "description": "One-time admission fee when a new border joins in BDT"
         },
+        "bazaarItemCatalog": {
+          "type": "array",
+          "description": "Up to 60 configurable daily essentials {id, name, icon} for the bazaar picker modal"
+        },
+        "bazaarItemPickerMode": {
+          "type": "string",
+          "enum": ["both", "icon", "name"]
+        },
+        "showMemberPhotos": {
+          "type": "boolean",
+          "description": "Whether border profile photos appear beside names across the app"
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -180,6 +192,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 60000,
+          "description": "Optional compressed square avatar data URI"
         },
         "enabled": {
           "type": "boolean"

@@ -2,6 +2,7 @@ export interface Member {
   id: string;
   name: string;
   phone?: string;
+  photoUrl?: string;
   enabled: boolean;
   isManager?: boolean;
   order: number;
@@ -122,6 +123,14 @@ export interface DepositEntry {
   createdAt: string;
 }
 
+export interface BazaarCatalogItem {
+  id: string;
+  name: string;
+  icon: string;
+}
+
+export type BazaarItemPickerMode = 'both' | 'icon' | 'name';
+
 export interface AppSettings {
   messName: string;
   managerEmails: string; // comma-separated
@@ -169,6 +178,12 @@ export interface AppSettings {
   establishmentMonthlyFee?: number;
   /** Fixed one-time admission fee collected when a new border joins (BDT) */
   newMemberAdmissionFee?: number;
+  /** Customizable daily essentials catalog for the bazaar description picker modal */
+  bazaarItemCatalog?: BazaarCatalogItem[];
+  /** Display mode inside the bazaar item picker modal ('both' | 'icon' | 'name') */
+  bazaarItemPickerMode?: BazaarItemPickerMode;
+  /** Whether to show border profile photos beside member names across the app */
+  showMemberPhotos?: boolean;
 }
 
 export interface PortalPushNotification {

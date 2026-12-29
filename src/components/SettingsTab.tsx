@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Bell,
   BellRing,
+  Camera,
   Check,
   Coins,
   Copy,
@@ -15,6 +16,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Link2,
+  List,
   Loader2,
   Lock,
   LogIn,
@@ -24,6 +26,7 @@ import {
   Plus,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Save,
   Send,
   ShieldCheck,
@@ -44,11 +47,21 @@ import { DEFAULT_OWNER_ID } from '../services/firestoreSync';
 import {
   AppSettings,
   AppState,
+  BazaarCatalogItem,
+  BazaarItemPickerMode,
   DefaultExpenseTemplate,
   Member,
   MonthData,
   PortalPushNotification,
 } from '../types';
+import {
+  DEFAULT_BAZAAR_CATALOG,
+  PRESET_BAZAAR_ICONS,
+  getEffectiveBazaarCatalog,
+  getEffectiveBazaarPickerMode,
+} from '../utils/bazaarCatalog';
+import { compressMemberAvatar } from '../utils/memberAvatar';
+import { MemberAvatar } from './MemberAvatar';
 import { calculateMonthlySummary } from '../utils/calculations';
 import {
   BN_MONTHS,
@@ -105,8 +118,8 @@ interface SettingsTabProps {
     splitMode: 'equal' | 'meal_eaters' | 'custom'
   ) => void;
   onDeleteExpenseTemplate: (id: string) => void;
-  onAddMember: (name: string, phone?: string, admissionFee?: number) => void;
-  onUpdateMember: (id: string, name: string, phone?: string) => void;
+  onAddMember: (name: string, phone?: string, admissionFee?: number, photoUrl?: string) => void;
+  onUpdateMember: (id: string, name: string, phone?: string, photoUrl?: string) => void;
   onToggleMemberEnabled: (id: string) => void;
   onSetManager: (id: string) => void;
   onDeleteMember: (id: string) => void;
@@ -297,6 +310,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberPhone, setNewMemberPhone] = useState('');
+  const [newMemberPhoto, setNewMemberPhoto] = useState<string>('');
   const [collectAdmissionFee, setCollectAdmissionFee] = useState<boolean>(true);
   const [newMemberFeeInput, setNewMemberFeeInput] = useState<string>(() =>
     String(settings.newMemberAdmissionFee ?? 500)
@@ -304,7 +318,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editPhoto, setEditPhoto] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Bazaar item catalog & picker display mode drafts
+  const [catalogItems, setCatalogItems] = useState<BazaarCatalogItem[]>(() =>
+    getEffectiveBazaarCatalog(settings)
+  );
+  const [itemPickerMode, setItemPickerMode] = useState<BazaarItemPickerMode>(() =>
+    getEffectiveBazaarPickerMode(settings)
+  );
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemIcon, setNewItemIcon] = useState('🛒');
+  const [showNewIconPicker, setShowNewIconPicker] = useState(false);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [editItemName, setEditItemName] = useState('');
+  const [editItemIcon, setEditItemIcon] = useState('🛍️');
+  const [showEditIconPicker, setShowEditIconPicker] = useState(false);
 
   // Month reset & system tools
   const [showResetModal, setShowResetModal] = useState(false);
@@ -367,6 +397,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setRosterStartDate(settings.bazaarRoster?.startDate || `${activeMonth.monthKey}-01`);
     setRosterOrder(settings.bazaarRoster?.memberOrder || []);
     setRosterCustom(settings.bazaarRoster?.customAssignments || {});
+    setCatalogItems(getEffectiveBazaarCatalog(settings));
+    setItemPickerMode(getEffectiveBazaarPickerMode(settings));
   };
 
   useEffect(() => {
@@ -508,7 +540,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       rosterEnabled !== (settings.bazaarRoster?.enabled ?? true) ||
       rosterStartDate !== origRosterStart ||
       JSON.stringify(rosterOrder) !== JSON.stringify(origRosterOrder) ||
-      JSON.stringify(rosterCustom) !== JSON.stringify(origRosterCustom)
+      JSON.stringify(rosterCustom) !== JSON.stringify(origRosterCustom) ||
+      itemPickerMode !== getEffectiveBazaarPickerMode(settings) ||
+      JSON.stringify(catalogItems) !== JSON.stringify(getEffectiveBazaarCatalog(settings))
     );
   }, [
     messName,
@@ -541,6 +575,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     rosterStartDate,
     rosterOrder,
     rosterCustom,
+    itemPickerMode,
+    catalogItems,
     settings,
     activeMonth.monthKey,
   ]);
@@ -610,6 +646,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         0,
         Math.round((parseBnOrEnNumber(newMemberAdmissionFee) || 0) * 100) / 100
       ),
+      bazaarItemCatalog: catalogItems,
+      bazaarItemPickerMode: itemPickerMode,
+      showMemberPhotos: settings.showMemberPhotos !== false,
     });
   };
 
@@ -702,6 +741,91 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setEditingTplId(null);
   };
 
+  const handleUploadNewMemberPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressMemberAvatar(file);
+      setNewMemberPhoto(dataUrl);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'ছবি আপলোড করা যায়নি।', 'error');
+    }
+  };
+
+  const handleUploadMemberRowPhoto = async (
+    member: Member,
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
+    try {
+      const dataUrl = await compressMemberAvatar(file);
+      if (editingMemberId === member.id) {
+        setEditPhoto(dataUrl);
+      } else {
+        onUpdateMember(member.id, member.name, member.phone || '', dataUrl);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'ছবি আপলোড করা যায়নি।', 'error');
+    }
+  };
+
+  const handleToggleShowMemberPhotos = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
+    const nextVal = !(settings.showMemberPhotos !== false);
+    onUpdateSettings({
+      ...settings,
+      showMemberPhotos: nextVal,
+    });
+  };
+
+  const handleAddCatalogItem = () => {
+    const cleanName = newItemName.trim().slice(0, 40);
+    if (!cleanName) return;
+    if (catalogItems.length >= 60) {
+      onToast('সর্বোচ্চ ৬০টি পণ্য তালিকাভুক্ত করা যাবে।', 'error');
+      return;
+    }
+    const nextItem: BazaarCatalogItem = {
+      id: `item_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      name: cleanName,
+      icon: newItemIcon.trim().slice(0, 12) || '🛍️',
+    };
+    setCatalogItems((prev) => [...prev, nextItem]);
+    setNewItemName('');
+    setShowNewIconPicker(false);
+  };
+
+  const startEditCatalogItem = (item: BazaarCatalogItem) => {
+    setEditingItemId(item.id);
+    setEditItemName(item.name);
+    setEditItemIcon(item.icon);
+    setShowEditIconPicker(false);
+  };
+
+  const saveEditCatalogItem = (id: string) => {
+    const cleanName = editItemName.trim().slice(0, 40);
+    if (!cleanName) return;
+    setCatalogItems((prev) =>
+      prev.map((it) =>
+        it.id === id
+          ? { ...it, name: cleanName, icon: editItemIcon.trim().slice(0, 12) || '🛍️' }
+          : it
+      )
+    );
+    setEditingItemId(null);
+    setShowEditIconPicker(false);
+  };
+
   const handleAddMemberSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMemberName.trim()) return;
@@ -710,9 +834,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       collectAdmissionFee && !Number.isNaN(parsedFee) && parsedFee > 0
         ? Math.round(parsedFee * 100) / 100
         : 0;
-    onAddMember(newMemberName.trim(), newMemberPhone.trim(), feeToCollect);
+    onAddMember(
+      newMemberName.trim(),
+      newMemberPhone.trim(),
+      feeToCollect,
+      newMemberPhoto || undefined
+    );
     setNewMemberName('');
     setNewMemberPhone('');
+    setNewMemberPhoto('');
     setNewMemberFeeInput(String(settings.newMemberAdmissionFee ?? 500));
   };
 
@@ -720,12 +850,13 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setEditingMemberId(m.id);
     setEditName(m.name);
     setEditPhone(m.phone || '');
+    setEditPhoto(m.photoUrl || '');
     setConfirmDeleteId(null);
   };
 
   const saveEdit = (id: string) => {
     if (!editName.trim()) return;
-    onUpdateMember(id, editName.trim(), editPhone.trim());
+    onUpdateMember(id, editName.trim(), editPhone.trim(), editPhoto);
     setEditingMemberId(null);
   };
 
@@ -882,8 +1013,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     },
     {
       id: 'roster',
-      label: 'বাজার ডিউটি রোস্টার',
-      subtitle: rosterEnabled ? 'স্বয়ংক্রিয় রোটেশন চালু' : 'বন্ধ রয়েছে',
+      label: 'বাজার ও পণ্যের তালিকা',
+      subtitle: `${toBnDigits(catalogItems.length)} টি পণ্য · রোস্টার ${rosterEnabled ? 'চালু' : 'বন্ধ'}`,
       icon: ShoppingBasket,
     },
     {
@@ -1827,7 +1958,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             <div className="bg-white border border-slate-200 rounded-2xl">
               {/* Members Management */}
               <section className="p-5 sm:p-6 space-y-4">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
                       <UserPlus className="w-4 h-4 text-teal-700" />
@@ -1838,29 +1969,77 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       {toBnDigits(members.length)} জন (পরিবর্তনগুলো সাথে সাথে সেভ হয়)
                     </p>
                   </div>
+                  <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200">
+                    <span className="text-xs font-semibold text-slate-700 whitespace-nowrap">
+                      সর্বত্র ছবি দেখান
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleToggleShowMemberPhotos}
+                      aria-label="সর্বত্র নামের পাশে বর্ডারের ছবি দেখান"
+                      aria-pressed={settings.showMemberPhotos !== false}
+                      className={`w-10 h-6 rounded-full p-0.5 transition-colors flex items-center cursor-pointer ${
+                        settings.showMemberPhotos !== false
+                          ? 'bg-teal-600 justify-end'
+                          : 'bg-slate-300 justify-start'
+                      }`}
+                    >
+                      <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Add Member Form */}
                 <form onSubmit={handleAddMemberSubmit} className="space-y-2.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <div className="flex items-center gap-2 sm:shrink-0">
+                      <label className="relative w-10 h-10 rounded-full border border-dashed border-slate-300 bg-slate-50 hover:border-teal-500 hover:bg-teal-50/40 flex items-center justify-center overflow-hidden cursor-pointer shrink-0 transition">
+                        {newMemberPhoto ? (
+                          <img
+                            src={newMemberPhoto}
+                            alt="নতুন বর্ডার"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Camera className="w-4 h-4 text-slate-500" />
+                        )}
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleUploadNewMemberPhoto}
+                          className="sr-only"
+                          aria-label="নতুন বর্ডারের ছবি নির্বাচন"
+                        />
+                      </label>
+                      {newMemberPhoto && (
+                        <button
+                          type="button"
+                          onClick={() => setNewMemberPhoto('')}
+                          aria-label="ছবি বাদ দিন"
+                          className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="text"
                       required
                       placeholder="নতুন মেম্বারের নাম..."
                       value={newMemberName}
                       onChange={(e) => setNewMemberName(e.target.value)}
-                      className="sm:col-span-5 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="flex-1 min-w-0 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                     <input
                       type="text"
                       placeholder="মোবাইল নম্বর (ঐচ্ছিক)"
                       value={newMemberPhone}
                       onChange={(e) => setNewMemberPhone(e.target.value)}
-                      className="sm:col-span-4 min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="sm:w-44 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                     <button
                       type="submit"
-                      className="sm:col-span-3 min-h-[42px] px-3 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer"
+                      className="sm:w-auto min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer shrink-0"
                     >
                       <Plus className="w-4 h-4" />
                       যুক্ত করুন
@@ -1910,23 +2089,53 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       >
                         {isEditing ? (
                           <div className="flex-1 flex flex-wrap items-center gap-2">
+                            <label
+                              title="ছবি পরিবর্তন করুন"
+                              className="relative w-10 h-10 rounded-full border border-teal-400 bg-slate-50 flex items-center justify-center overflow-hidden cursor-pointer shrink-0"
+                            >
+                              {editPhoto ? (
+                                <img
+                                  src={editPhoto}
+                                  alt={editName}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Camera className="w-4 h-4 text-slate-500" />
+                              )}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleUploadMemberRowPhoto(member, e)}
+                                className="sr-only"
+                              />
+                            </label>
+                            {editPhoto && (
+                              <button
+                                type="button"
+                                onClick={() => setEditPhoto('')}
+                                title="ছবি মুছুন"
+                                className="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-semibold cursor-pointer"
+                              >
+                                ছবি মুছুন
+                              </button>
+                            )}
                             <input
                               type="text"
                               value={editName}
                               onChange={(e) => setEditName(e.target.value)}
-                              className="flex-1 min-w-[150px] min-h-[38px] px-2.5 rounded-lg border border-teal-500 text-sm"
+                              className="flex-1 min-w-[140px] min-h-[38px] px-2.5 rounded-lg border border-teal-500 text-sm"
                             />
                             <input
                               type="text"
                               value={editPhone}
                               placeholder="ফোন"
                               onChange={(e) => setEditPhone(e.target.value)}
-                              className="w-36 min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono-num"
+                              className="w-32 min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono-num"
                             />
                             <button
                               type="button"
                               onClick={() => saveEdit(member.id)}
-                              className="min-h-[38px] px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1"
+                              className="min-h-[38px] px-3 rounded-lg bg-teal-700 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
                             >
                               <Check className="w-3.5 h-3.5" />
                               সেভ
@@ -1934,37 +2143,55 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                             <button
                               type="button"
                               onClick={() => setEditingMemberId(null)}
-                              className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 text-slate-600 text-xs"
+                              className="min-h-[38px] px-2.5 rounded-lg border border-slate-200 text-slate-600 text-xs cursor-pointer"
                             >
                               <X className="w-3.5 h-3.5" />
                             </button>
                           </div>
                         ) : (
                           <>
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs font-mono-num text-slate-400">
-                                  {toBnDigits(idx + 1)}.
+                            <div className="min-w-0 flex items-center gap-2.5">
+                              <span className="text-xs font-mono-num text-slate-400 shrink-0">
+                                {toBnDigits(idx + 1)}.
+                              </span>
+                              <label
+                                title="ছবি যুক্ত / পরিবর্তন করুন"
+                                className="relative group cursor-pointer shrink-0"
+                              >
+                                <MemberAvatar member={member} show size="md" />
+                                <span className="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full bg-white border border-slate-300 text-slate-600 group-hover:text-teal-700 flex items-center justify-center shadow-xs">
+                                  <Camera className="w-2.5 h-2.5" />
                                 </span>
-                                <span
-                                  className={`text-sm font-semibold truncate ${
-                                    member.enabled
-                                      ? 'text-slate-900'
-                                      : 'text-slate-400 line-through'
-                                  }`}
-                                >
-                                  {member.name}
-                                </span>
-                                {member.isManager && (
-                                  <span className="text-xs font-semibold text-amber-700 inline-flex items-center gap-1">
-                                    <Crown className="w-3.5 h-3.5" />
-                                    ম্যানেজার
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  onChange={(e) => handleUploadMemberRowPhoto(member, e)}
+                                  className="sr-only"
+                                  aria-label={`${member.name} ছবি পরিবর্তন`}
+                                />
+                              </label>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span
+                                    className={`text-sm font-semibold truncate ${
+                                      member.enabled
+                                        ? 'text-slate-900'
+                                        : 'text-slate-400 line-through'
+                                    }`}
+                                  >
+                                    {member.name}
                                   </span>
-                                )}
-                              </div>
-                              <div className="text-xs text-slate-500 pl-5">
-                                {member.enabled ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
-                                {member.phone ? ` · ${member.phone}` : ''}
+                                  {member.isManager && (
+                                    <span className="text-xs font-semibold text-amber-700 inline-flex items-center gap-1">
+                                      <Crown className="w-3.5 h-3.5" />
+                                      ম্যানেজার
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-slate-500">
+                                  {member.enabled ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
+                                  {member.phone ? ` · ${member.phone}` : ''}
+                                </div>
                               </div>
                             </div>
 
@@ -2428,6 +2655,220 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   বাজার ডিউটি রোস্টার বর্তমানে বন্ধ রয়েছে। চালু করতে উপরের সুইচটি অন করুন।
                 </div>
               )}
+
+              {/* Daily Essentials Item Catalog Editor */}
+              <div className="pt-5 border-t border-slate-200 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                      <List className="w-4 h-4 text-teal-700" />
+                      নিত্য পণ্যের তালিকা ও দেখানোর ধরন
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      বাজারের বিবরণ বক্সের পাশে “তালিকা” বাটনে ক্লিক করলে এই পণ্যগুলো পপআপে দেখাবে
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCatalogItems(DEFAULT_BAZAAR_CATALOG)}
+                    className="min-h-[34px] px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    ডিফল্ট তালিকা
+                  </button>
+                </div>
+
+                {/* Display Mode Selector */}
+                <div className="space-y-1.5">
+                  <span className="block text-xs font-semibold text-slate-700">
+                    পপআপে পণ্য কীভাবে দেখাবে?
+                  </span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(
+                      [
+                        { id: 'both', label: 'আইকন ও নাম', sample: '🍚 চাল' },
+                        { id: 'icon', label: 'শুধু আইকন', sample: '🍚' },
+                        { id: 'name', label: 'শুধু নাম', sample: 'চাল' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setItemPickerMode(opt.id)}
+                        className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-center transition cursor-pointer ${
+                          itemPickerMode === opt.id
+                            ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
+                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="text-sm font-bold leading-none mb-1">{opt.sample}</div>
+                        <div className="text-[11px] font-semibold">{opt.label}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Add New Catalog Item */}
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                  <div className="flex items-stretch gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowNewIconPicker((prev) => !prev)}
+                      title="আইকন নির্বাচন করুন"
+                      className="min-w-[46px] min-h-[40px] px-2 rounded-lg border border-slate-300 bg-white hover:border-teal-500 text-lg flex items-center justify-center cursor-pointer shrink-0"
+                    >
+                      {newItemIcon || '🛍️'}
+                    </button>
+                    <input
+                      type="text"
+                      placeholder="নতুন পণ্যের নাম (যেমন: জিরা, সয়াবিন)..."
+                      value={newItemName}
+                      onChange={(e) => setNewItemName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCatalogItem();
+                        }
+                      }}
+                      className="flex-1 min-w-0 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/25"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCatalogItem}
+                      className="min-h-[40px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-4 h-4" />
+                      যোগ
+                    </button>
+                  </div>
+                  {showNewIconPicker && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      {PRESET_BAZAAR_ICONS.map((icon) => (
+                        <button
+                          key={icon}
+                          type="button"
+                          onClick={() => {
+                            setNewItemIcon(icon);
+                            setShowNewIconPicker(false);
+                          }}
+                          className={`w-8 h-8 rounded-lg border text-base flex items-center justify-center cursor-pointer ${
+                            newItemIcon === icon
+                              ? 'bg-teal-100 border-teal-600'
+                              : 'bg-white border-slate-200 hover:bg-slate-100'
+                          }`}
+                        >
+                          {icon}
+                        </button>
+                      ))}
+                      <input
+                        type="text"
+                        value={newItemIcon}
+                        onChange={(e) => setNewItemIcon(e.target.value.slice(0, 12))}
+                        placeholder="ইমোজি"
+                        className="w-16 h-8 px-1.5 rounded-lg border border-slate-300 bg-white text-center text-sm"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Existing Catalog Items List */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {catalogItems.map((item) => {
+                    const isEditingItem = editingItemId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-2 rounded-xl border border-slate-200 bg-white space-y-2"
+                      >
+                        {isEditingItem ? (
+                          <>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setShowEditIconPicker((prev) => !prev)}
+                                className="w-9 h-9 rounded-lg border border-teal-400 bg-teal-50/40 text-base flex items-center justify-center shrink-0 cursor-pointer"
+                              >
+                                {editItemIcon || '🛍️'}
+                              </button>
+                              <input
+                                type="text"
+                                value={editItemName}
+                                onChange={(e) => setEditItemName(e.target.value)}
+                                className="flex-1 min-w-0 min-h-[36px] px-2 rounded-lg border border-teal-500 text-xs sm:text-sm"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => saveEditCatalogItem(item.id)}
+                                className="p-2 rounded-lg bg-teal-700 text-white cursor-pointer"
+                                aria-label="সেভ"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingItemId(null);
+                                  setShowEditIconPicker(false);
+                                }}
+                                className="p-2 rounded-lg border border-slate-200 text-slate-500 cursor-pointer"
+                                aria-label="বাতিল"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            {showEditIconPicker && (
+                              <div className="flex flex-wrap gap-1 pt-1">
+                                {PRESET_BAZAAR_ICONS.map((icon) => (
+                                  <button
+                                    key={icon}
+                                    type="button"
+                                    onClick={() => {
+                                      setEditItemIcon(icon);
+                                      setShowEditIconPicker(false);
+                                    }}
+                                    className="w-7 h-7 rounded border border-slate-200 bg-slate-50 hover:bg-teal-50 text-sm flex items-center justify-center cursor-pointer"
+                                  >
+                                    {icon}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-lg leading-none shrink-0">{item.icon}</span>
+                              <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+                                {item.name}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => startEditCatalogItem(item)}
+                                title="এডিট"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 cursor-pointer"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setCatalogItems((prev) => prev.filter((it) => it.id !== item.id))
+                                }
+                                title="মুছুন"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
 

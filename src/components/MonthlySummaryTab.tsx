@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { AppSettings, FundTransaction, Member, MonthData, MonthlyArchive } from '../types';
 import { MonthlyAnalyticsCharts } from './MonthlyAnalyticsCharts';
+import { MemberAvatar } from './MemberAvatar';
 import {
   buildMonthlyPdfSheetData,
   calculateEstablishmentFundSummary,
@@ -1439,7 +1440,12 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             minWidth: '70px',
                           }}
                         >
-                          {compactMemberLabel(r.member.name)}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                            {settings.showMemberPhotos !== false && r.member.photoUrl && (
+                              <MemberAvatar member={r.member} show size="xs" />
+                            )}
+                            <span>{compactMemberLabel(r.member.name)}</span>
+                          </span>
                         </th>
                       ))}
                       <th style={{ ...cellBorder, width: '88px', lineHeight: 1.3 }}>
@@ -1749,7 +1755,12 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             padding: '5px 8px',
                           }}
                         >
-                          {compactMemberLabel(bRow.member.name)}
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                            {settings.showMemberPhotos !== false && bRow.member.photoUrl && (
+                              <MemberAvatar member={bRow.member} show size="xs" />
+                            )}
+                            <span>{compactMemberLabel(bRow.member.name)}</span>
+                          </span>
                         </td>
                         {Array.from({ length: pdfSheetData.bazaarSlotCount }, (_, idx) => {
                           const entry = bRow.entries[idx];
@@ -3132,6 +3143,11 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                               ) : (
                                 <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
                               )}
+                              <MemberAvatar
+                                member={row.member}
+                                show={settings.showMemberPhotos !== false}
+                                size="xs"
+                              />
                               <span>{row.member.name}</span>
                             </div>
                           </td>

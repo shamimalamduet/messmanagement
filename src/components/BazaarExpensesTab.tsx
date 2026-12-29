@@ -8,6 +8,7 @@ import {
   Download,
   Flame,
   Image as ImageIcon,
+  List,
   Loader2,
   Lock,
   MessageCircle,
@@ -40,8 +41,14 @@ import {
   isPendingApproval,
   round2,
 } from '../utils/calculations';
+import { BazaarItemPickerModal } from './BazaarItemPickerModal';
 import { BazaarRosterCalendar } from './BazaarRosterCalendar';
+import { MemberAvatar } from './MemberAvatar';
 import { ReceiptPhotoPicker } from './ReceiptPhotoPicker';
+import {
+  getEffectiveBazaarCatalog,
+  getEffectiveBazaarPickerMode,
+} from '../utils/bazaarCatalog';
 import {
   formatBengaliDate,
   formatBengaliMonth,
@@ -206,6 +213,14 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     () => new Map(members.map((m) => [m.id, m.name])),
     [members]
   );
+  const memberByIdMap = useMemo(
+    () => new Map(members.map((m) => [m.id, m])),
+    [members]
+  );
+  const showMemberPhotos = settings.showMemberPhotos !== false;
+  const bazaarCatalog = useMemo(() => getEffectiveBazaarCatalog(settings), [settings]);
+  const bazaarPickerMode = getEffectiveBazaarPickerMode(settings);
+  const [itemPickerTarget, setItemPickerTarget] = useState<'add' | 'edit' | null>(null);
 
   const monthlyCalc = useMemo(
     () => calculateMonthlySummary(activeMonth, members),
@@ -1096,6 +1111,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                 <>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     <span className="text-slate-600">আজকের বাজার ডিউটি:</span>
+                    <MemberAvatar member={todayDuty.member} show={showMemberPhotos} size="xs" />
                     <strong className="text-slate-900">{todayDuty.member.name}</strong>
                     {todayDuty.isAlternateActing && todayDuty.primaryMember && (
                       <span className="text-[11px] font-bold text-amber-900 bg-amber-200/80 px-2 py-0.5 rounded-md">
@@ -1331,13 +1347,23 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <label className="block text-sm font-semibold text-slate-800 mb-1.5">
                     বাজারের বিবরণ
                   </label>
-                  <input
-                    type="text"
-                    placeholder="যেমন: চাল, ডাল, মাছ, মুরগি, সবজি..."
-                    value={bazaarDesc}
-                    onChange={(e) => setBazaarDesc(e.target.value)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
-                  />
+                  <div className="flex items-stretch gap-2">
+                    <input
+                      type="text"
+                      placeholder="যেমন: চাল, ডাল, মাছ, মুরগি, সবজি..."
+                      value={bazaarDesc}
+                      onChange={(e) => setBazaarDesc(e.target.value)}
+                      className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setItemPickerTarget('add')}
+                      className="min-h-[44px] px-3.5 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition"
+                    >
+                      <List className="w-4 h-4" />
+                      তালিকা
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 leading-relaxed">
@@ -1723,7 +1749,15 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                               isPending ? 'text-rose-950' : 'text-slate-900'
                             }`}
                           >
-                            <div>{memberNameMap.get(item.memberId) || item.memberId}</div>
+                            <div className="flex items-center gap-2">
+                              <MemberAvatar
+                                member={memberByIdMap.get(item.memberId)}
+                                name={memberNameMap.get(item.memberId) || item.memberId}
+                                show={showMemberPhotos}
+                                size="xs"
+                              />
+                              <span>{memberNameMap.get(item.memberId) || item.memberId}</span>
+                            </div>
                             {isPending && (
                               <span className="inline-block mt-0.5 text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded-md">
                                 এপ্রুভাল বাকি
@@ -2098,7 +2132,15 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                               isPending ? 'text-rose-950' : 'text-slate-900'
                             }`}
                           >
-                            <div>{memberNameMap.get(dep.memberId) || dep.memberId}</div>
+                            <div className="flex items-center gap-2">
+                              <MemberAvatar
+                                member={memberByIdMap.get(dep.memberId)}
+                                name={memberNameMap.get(dep.memberId) || dep.memberId}
+                                show={showMemberPhotos}
+                                size="xs"
+                              />
+                              <span>{memberNameMap.get(dep.memberId) || dep.memberId}</span>
+                            </div>
                             {isPending && (
                               <span className="inline-block mt-0.5 text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded-md">
                                 এপ্রুভাল বাকি
@@ -2289,10 +2331,12 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                         : 'bg-slate-50 border-slate-200'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                        {member.name}
-                      </div>
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <MemberAvatar member={member} show={showMemberPhotos} size="sm" />
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                          {member.name}
+                        </div>
                       <div className="text-[11px] font-medium">
                         {isPaid ? (
                           <span className="text-emerald-700 font-semibold">
@@ -2301,6 +2345,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                         ) : (
                           <span className="text-amber-700">এখনো বাকি</span>
                         )}
+                      </div>
                       </div>
                     </div>
                     {isPaid ? (
@@ -2583,8 +2628,18 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                               {formatBengaliDate(tx.date).split(',')[0]}
                             </td>
                             <td className="py-3 px-3">
-                              <div className="font-semibold text-slate-900 text-xs sm:text-sm">
-                                {tx.memberName || memberNameMap.get(tx.memberId || '') || 'মেস সাধারণ'}
+                              <div className="font-semibold text-slate-900 text-xs sm:text-sm flex items-center gap-2">
+                                {tx.memberId && (
+                                  <MemberAvatar
+                                    member={memberByIdMap.get(tx.memberId)}
+                                    name={tx.memberName || memberNameMap.get(tx.memberId) || 'মেস'}
+                                    show={showMemberPhotos}
+                                    size="xs"
+                                  />
+                                )}
+                                <span>
+                                  {tx.memberName || memberNameMap.get(tx.memberId || '') || 'মেস সাধারণ'}
+                                </span>
                               </div>
                               <div className="text-xs text-slate-600 mt-0.5">{tx.description}</div>
                               <div className="flex flex-wrap items-center gap-1.5 mt-1">
@@ -2796,15 +2851,25 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
                     বাজারের বিবরণ
                   </label>
-                  <input
-                    type="text"
-                    value={editingBazaar.description}
-                    onChange={(e) =>
-                      setEditingBazaar({ ...editingBazaar, description: e.target.value })
-                    }
-                    placeholder="যেমন: চাল, ডাল, সবজি..."
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
-                  />
+                  <div className="flex items-stretch gap-2">
+                    <input
+                      type="text"
+                      value={editingBazaar.description}
+                      onChange={(e) =>
+                        setEditingBazaar({ ...editingBazaar, description: e.target.value })
+                      }
+                      placeholder="যেমন: চাল, ডাল, সবজি..."
+                      className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setItemPickerTarget('edit')}
+                      className="min-h-[42px] px-3 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      তালিকা
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -3369,6 +3434,23 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           </div>
         </div>
       )}
+
+      <BazaarItemPickerModal
+        isOpen={itemPickerTarget !== null}
+        onClose={() => setItemPickerTarget(null)}
+        currentDescription={
+          itemPickerTarget === 'edit' ? editingBazaar?.description || '' : bazaarDesc
+        }
+        items={bazaarCatalog}
+        displayMode={bazaarPickerMode}
+        onApply={(nextDesc) => {
+          if (itemPickerTarget === 'edit') {
+            setEditingBazaar((prev) => (prev ? { ...prev, description: nextDesc } : prev));
+          } else {
+            setBazaarDesc(nextDesc);
+          }
+        }}
+      />
     </div>
   );
 };

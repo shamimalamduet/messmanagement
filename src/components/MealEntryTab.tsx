@@ -33,6 +33,7 @@ import {
   Member,
 } from '../types';
 import { calculateDailySummary } from '../utils/calculations';
+import { MemberAvatar } from './MemberAvatar';
 import {
   getActiveLeaveForMember,
   getBazaarDutyMember,
@@ -910,8 +911,13 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                         ? ' · নির্ধারিত'
                         : ''}
                   </div>
-                  <div className="text-sm font-bold text-slate-900 truncate">
-                    {dutyToday.member.name}
+                  <div className="text-sm font-bold text-slate-900 truncate flex items-center gap-1.5">
+                    <MemberAvatar
+                      member={dutyToday.member}
+                      show={settings.showMemberPhotos !== false}
+                      size="xs"
+                    />
+                    <span className="truncate">{dutyToday.member.name}</span>
                   </div>
                   {dutyToday.isAlternateActing && dutyToday.primaryMember ? (
                     <div className="text-[11px] text-rose-700 truncate">
@@ -1245,7 +1251,21 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                               color: '#0f172a',
                             }}
                           >
-                            {row.member.name}
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '7px',
+                                verticalAlign: 'middle',
+                              }}
+                            >
+                              <MemberAvatar
+                                member={row.member}
+                                show={settings.showMemberPhotos !== false}
+                                size="xs"
+                              />
+                              <span>{row.member.name}</span>
+                            </span>
                             {getActiveLeaveForMember(mealLeaves, row.member.id, selectedDate) &&
                             row.total === 0 ? (
                               <span
@@ -1725,15 +1745,23 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                     >
                       মেম্বার নির্বাচন করুন
                     </label>
-                    <select
-                      id="modal-member-select"
-                      value={selectedMemberId}
-                      onChange={(e) => {
-                        setSelectedMemberId(e.target.value);
-                        persistSelectedMember(e.target.value);
-                      }}
-                      className="w-full min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
-                    >
+                    <div className="flex items-center gap-2">
+                      {selectedMemberId && (
+                        <MemberAvatar
+                          member={activeMembers.find((m) => m.id === selectedMemberId)}
+                          show={settings.showMemberPhotos !== false}
+                          size="sm"
+                        />
+                      )}
+                      <select
+                        id="modal-member-select"
+                        value={selectedMemberId}
+                        onChange={(e) => {
+                          setSelectedMemberId(e.target.value);
+                          persistSelectedMember(e.target.value);
+                        }}
+                        className="flex-1 min-w-0 min-h-[46px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                      >
                       {activeMembers.map((m) => {
                         const entry = dayMeals[m.id];
                         const hasEntry = Boolean(
@@ -1752,7 +1780,8 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                           </option>
                         );
                       })}
-                    </select>
+                      </select>
+                    </div>
 
                     {selectedMemberLeave && (
                       <div className="mt-2 px-3 py-2 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-900">

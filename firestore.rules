@@ -84,6 +84,7 @@ service cloud.firestore {
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
           'establishmentMonthlyFee', 'newMemberAdmissionFee',
+          'bazaarItemCatalog', 'bazaarItemPickerMode', 'showMemberPhotos',
           'ownerId', 'updatedAt'
         ]) &&
         data.messName is string && data.messName.size() >= 1 && data.messName.size() <= 80 &&
@@ -110,6 +111,9 @@ service cloud.firestore {
         (!('portalReminderSound' in data) || data.portalReminderSound is bool) &&
         (!('establishmentMonthlyFee' in data) || (data.establishmentMonthlyFee is number && data.establishmentMonthlyFee >= 0 && data.establishmentMonthlyFee <= 1000000)) &&
         (!('newMemberAdmissionFee' in data) || (data.newMemberAdmissionFee is number && data.newMemberAdmissionFee >= 0 && data.newMemberAdmissionFee <= 1000000)) &&
+        (!('bazaarItemCatalog' in data) || (data.bazaarItemCatalog is list && data.bazaarItemCatalog.size() <= 60)) &&
+        (!('bazaarItemPickerMode' in data) || data.bazaarItemPickerMode in ['both', 'icon', 'name']) &&
+        (!('showMemberPhotos' in data) || data.showMemberPhotos is bool) &&
         isValidId(data.ownerId) &&
         data.updatedAt is timestamp;
     }
@@ -132,10 +136,11 @@ service cloud.firestore {
 
     function isValidMember(data, messId) {
       return data.keys().hasAll(['messId', 'ownerId', 'name', 'enabled', 'isManager', 'order', 'updatedAt']) &&
-        data.keys().hasOnly(['messId', 'ownerId', 'name', 'enabled', 'isManager', 'order', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'name', 'photoUrl', 'enabled', 'isManager', 'order', 'updatedAt']) &&
         data.messId == messId &&
         isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 60000 && (data.photoUrl == '' || data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')))) &&
         data.enabled is bool &&
         data.isManager is bool &&
         data.order is number && data.order >= 0 && data.order <= 1000 &&
@@ -435,6 +440,7 @@ service cloud.firestore {
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
           'establishmentMonthlyFee', 'newMemberAdmissionFee',
+          'bazaarItemCatalog', 'bazaarItemPickerMode', 'showMemberPhotos',
           'updatedAt'
         ]);
       allow delete: if false;
@@ -481,7 +487,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           messExists(messId) &&
           isManagerUnlocked(messId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'enabled', 'isManager', 'order', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'enabled', 'isManager', 'order', 'updatedAt']);
         allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
@@ -534,7 +540,7 @@ service cloud.firestore {
         allow delete: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
       }
 
-      // Bazaar Entries (Create open for borders as pending; edit/approve/delete protected by Manager Lock)
+      // Bazaar Entries (Borders can create, edit, or delete while pending; approving or modifying approved items requires Manager Lock)
       match /bazaar/{bazaarId} {
         allow get: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -553,14 +559,22 @@ service cloud.firestore {
           incoming().monthKey == existing().monthKey &&
           incoming().createdAt == existing().createdAt &&
           messExists(messId) &&
-          isManagerUnlocked(messId) &&
+          (isManagerUnlocked(messId) || (
+            'approvalStatus' in existing() &&
+            existing().approvalStatus == 'pending' &&
+            'approvalStatus' in incoming() &&
+            incoming().approvalStatus == 'pending'
+          )) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'date', 'memberId', 'category', 'description', 'amount', 'advanceAmount', 'cashAmount', 'linkedDepositId', 'receiptImage', 'approvalStatus', 'submittedByUid'
           ]);
-        allow delete: if isValidId(messId) && isValidId(bazaarId) && messExists(messId) && isManagerUnlocked(messId);
+        allow delete: if isValidId(messId) &&
+          isValidId(bazaarId) &&
+          messExists(messId) &&
+          (isManagerUnlocked(messId) || ('approvalStatus' in existing() && existing().approvalStatus == 'pending'));
       }
 
-      // Deposits (Create open for border bazaar/home deposit as pending; edit/approve/delete protected by Manager Lock)
+      // Deposits (Borders can create, edit, or delete while pending; approving or modifying approved items requires Manager Lock)
       match /deposits/{depositId} {
         allow get: if isValidId(messId) && isValidId(depositId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -579,11 +593,19 @@ service cloud.firestore {
           incoming().monthKey == existing().monthKey &&
           incoming().createdAt == existing().createdAt &&
           messExists(messId) &&
-          isManagerUnlocked(messId) &&
+          (isManagerUnlocked(messId) || (
+            'approvalStatus' in existing() &&
+            existing().approvalStatus == 'pending' &&
+            'approvalStatus' in incoming() &&
+            incoming().approvalStatus == 'pending'
+          )) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'date', 'memberId', 'amount', 'note', 'source', 'approvalStatus', 'submittedByUid'
           ]);
-        allow delete: if isValidId(messId) && isValidId(depositId) && messExists(messId) && isManagerUnlocked(messId);
+        allow delete: if isValidId(messId) &&
+          isValidId(depositId) &&
+          messExists(messId) &&
+          (isManagerUnlocked(messId) || ('approvalStatus' in existing() && existing().approvalStatus == 'pending'));
       }
 
       // Monthly Expense Heads (Manager-protected when lock is ON)

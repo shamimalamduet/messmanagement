@@ -42,6 +42,11 @@ import {
   PushSubscriptionTarget,
 } from '../types';
 import {
+  DEFAULT_BAZAAR_CATALOG,
+  getEffectiveBazaarPickerMode,
+  sanitizeBazaarCatalog,
+} from '../utils/bazaarCatalog';
+import {
   createDefaultExpenseTemplates,
   createExpenseHeadsFromTemplates,
   createInitialState,
@@ -793,6 +798,17 @@ export function subscribeToMessData(
               !Number.isNaN(d.newMemberAdmissionFee)
                 ? Number(d.newMemberAdmissionFee)
                 : fallback.settings.newMemberAdmissionFee,
+            bazaarItemCatalog: Array.isArray(d.bazaarItemCatalog)
+              ? sanitizeBazaarCatalog(d.bazaarItemCatalog)
+              : fallback.settings.bazaarItemCatalog || DEFAULT_BAZAAR_CATALOG,
+            bazaarItemPickerMode:
+              d.bazaarItemPickerMode === 'icon' ||
+              d.bazaarItemPickerMode === 'name' ||
+              d.bazaarItemPickerMode === 'both'
+                ? d.bazaarItemPickerMode
+                : fallback.settings.bazaarItemPickerMode || 'both',
+            showMemberPhotos:
+              d.showMemberPhotos !== undefined ? Boolean(d.showMemberPhotos) : true,
           };
           emitState();
         }
@@ -811,6 +827,7 @@ export function subscribeToMessData(
           return {
             id: docSnap.id,
             name: String(d.name || 'সদস্য'),
+            photoUrl: typeof d.photoUrl === 'string' && d.photoUrl ? d.photoUrl : undefined,
             enabled: Boolean(d.enabled),
             isManager: Boolean(d.isManager),
             order: Number(d.order ?? 1),
@@ -1684,6 +1701,7 @@ export async function updateBazaarInCloud(params: {
           amount: cleanDepAmt,
           note: depNote,
           source: 'bazaar',
+          ...(params.approvalStatus ? { approvalStatus: params.approvalStatus } : {}),
           submittedByUid: params.submittedByUid,
         });
       } else {
@@ -1696,6 +1714,7 @@ export async function updateBazaarInCloud(params: {
           amount: cleanDepAmt,
           note: depNote,
           source: 'bazaar',
+          approvalStatus: params.approvalStatus === 'pending' ? 'pending' : 'approved',
           submittedByUid: params.submittedByUid,
           createdAt: serverTimestamp(),
         });
@@ -1714,6 +1733,7 @@ export async function updateBazaarInCloud(params: {
           amount: cleanDepAmt,
           note: depNote,
           source: 'bazaar',
+          approvalStatus: params.approvalStatus === 'pending' ? 'pending' : 'approved',
           submittedByUid: params.submittedByUid,
           createdAt: serverTimestamp(),
         });
@@ -1819,6 +1839,7 @@ export async function updateDepositInCloud(params: {
   amount: number;
   note?: string;
   source?: 'manual' | 'home_entry' | 'bazaar';
+  approvalStatus?: 'pending' | 'approved';
 }): Promise<void> {
   const did = safeDocId(params.depositId);
   const path = `messes/${MESS_ID}/deposits/${did}`;
@@ -1830,6 +1851,7 @@ export async function updateDepositInCloud(params: {
       note: clipStr(params.note, 200),
       source:
         params.source === 'bazaar' || params.source === 'home_entry' ? params.source : 'manual',
+      ...(params.approvalStatus ? { approvalStatus: params.approvalStatus } : {}),
       submittedByUid: params.submittedByUid,
     });
   } catch (error) {
@@ -2033,6 +2055,14 @@ function buildWorkspaceDocPayload(
       settings.portalReminderSound !== undefined ? Boolean(settings.portalReminderSound) : true,
     establishmentMonthlyFee: clampNum(settings.establishmentMonthlyFee ?? 100, 0, 1000000),
     newMemberAdmissionFee: clampNum(settings.newMemberAdmissionFee ?? 500, 0, 1000000),
+    bazaarItemCatalog: sanitizeBazaarCatalog(
+      settings.bazaarItemCatalog && settings.bazaarItemCatalog.length > 0
+        ? settings.bazaarItemCatalog
+        : DEFAULT_BAZAAR_CATALOG
+    ),
+    bazaarItemPickerMode: getEffectiveBazaarPickerMode(settings),
+    showMemberPhotos:
+      settings.showMemberPhotos !== undefined ? Boolean(settings.showMemberPhotos) : true,
     ownerId,
     updatedAt: serverTimestamp(),
   };
@@ -2175,11 +2205,18 @@ export async function upsertMemberToCloud(params: {
   const mid = safeDocId(params.member.id);
   const path = `messes/${MESS_ID}/members/${mid}`;
   try {
+    const cleanPhoto =
+      typeof params.member.photoUrl === 'string' &&
+      params.member.photoUrl.length <= 60000 &&
+      /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(params.member.photoUrl)
+        ? params.member.photoUrl
+        : '';
     const batch = writeBatch(db);
     batch.set(doc(db, 'messes', MESS_ID, 'members', mid), {
       messId: MESS_ID,
       ownerId: params.ownerId,
       name: clipStr(params.member.name, 100, 'সদস্য'),
+      photoUrl: cleanPhoto,
       enabled: Boolean(params.member.enabled),
       isManager: Boolean(params.member.isManager),
       order: clampNum(params.member.order, 0, 1000),
@@ -2207,10 +2244,17 @@ export async function setManagerMemberInCloud(params: {
     const batch = writeBatch(db);
     for (const m of params.members) {
       const mid = safeDocId(m.id);
+      const cleanPhoto =
+        typeof m.photoUrl === 'string' &&
+        m.photoUrl.length <= 60000 &&
+        /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.photoUrl)
+          ? m.photoUrl
+          : '';
       batch.set(doc(db, 'messes', MESS_ID, 'members', mid), {
         messId: MESS_ID,
         ownerId: params.ownerId,
         name: clipStr(m.name, 100, 'সদস্য'),
+        photoUrl: cleanPhoto,
         enabled: Boolean(m.enabled),
         isManager: m.id === params.managerId,
         order: clampNum(m.order, 0, 1000),

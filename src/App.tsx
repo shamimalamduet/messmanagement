@@ -1272,15 +1272,15 @@ export default function App() {
       cashAmount?: number;
       receiptImage?: string;
     }) => {
-      if (!guardManagerAction()) return;
       const existing = state.activeMonth.bazaarEntries.find((b) => b.id === entry.id);
       if (!existing) return;
+      const isPending = existing.approvalStatus === 'pending';
+      if (!isPending && !guardManagerAction()) return;
 
       const prevIsGas = existing.category === 'gas';
       const nextIsGas = entry.category === 'gas';
       const cleanDesc = nextIsGas ? 'গ্যাস সিলিন্ডার' : entry.description.trim() || 'দৈনিক বাজার';
       const totalAmt = round2(entry.amount);
-      const isPending = existing.approvalStatus === 'pending';
       const gasDelta = isPending
         ? 0
         : (nextIsGas ? totalAmt : 0) - (prevIsGas ? existing.amount : 0);
@@ -1337,6 +1337,7 @@ export default function App() {
                     amount: cashAmt,
                     note: depNote,
                     source: 'bazaar' as const,
+                    ...(isPending ? { approvalStatus: 'pending' as const } : {}),
                   }
                 : d
             );
@@ -1348,6 +1349,7 @@ export default function App() {
               amount: cashAmt,
               note: depNote,
               source: 'bazaar' as const,
+              approvalStatus: isPending ? 'pending' : 'approved',
               createdAt: nowIso,
             });
           }
@@ -1363,6 +1365,7 @@ export default function App() {
               amount: cashAmt,
               note: depNote,
               source: 'bazaar' as const,
+              approvalStatus: isPending ? 'pending' : 'approved',
               createdAt: nowIso,
             });
           }
@@ -1413,6 +1416,7 @@ export default function App() {
             nextLinkedDepositAmount: cashAmt > 0 ? cashAmt : undefined,
             nextLinkedDepositNote: depNote,
             receiptImage: entry.receiptImage,
+            ...(isPending ? { approvalStatus: 'pending' as const } : {}),
           });
           if (gasSync.changedHead) {
             await upsertExpenseHeadToCloud({
@@ -1472,10 +1476,11 @@ export default function App() {
 
   const handleDeleteBazaar = useCallback(
     (id: string) => {
-      if (!guardManagerAction()) return;
       const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
+      const isPending = target?.approvalStatus === 'pending';
+      if (!isPending && !guardManagerAction()) return;
       const isGas = target?.category === 'gas';
-      const wasApproved = target?.approvalStatus !== 'pending';
+      const wasApproved = !isPending;
       const gasSync =
         isGas && wasApproved && target
           ? applyGasExpenseDelta(state.activeMonth.expenseHeads, -target.amount)
@@ -1513,8 +1518,10 @@ export default function App() {
         })()
       );
       showToast(
-        isGas
+        isGas && wasApproved
           ? '🔥 গ্যাস সিলিন্ডার এন্ট্রি মুছে ফেলা ও মাসিক হিসাব সমন্বয় করা হয়েছে।'
+          : isGas
+          ? 'পেন্ডিং গ্যাস সিলিন্ডার এন্ট্রি মুছে ফেলা হয়েছে।'
           : 'বাজার এন্ট্রি মুছে ফেলা হয়েছে।',
         'info'
       );
@@ -1755,9 +1762,10 @@ export default function App() {
 
   const handleUpdateDeposit = useCallback(
     (entry: { id: string; date: string; memberId: string; amount: number; note?: string }) => {
-      if (!guardManagerAction()) return;
       const existing = state.activeMonth.deposits.find((d) => d.id === entry.id);
       if (!existing) return;
+      const isPending = existing.approvalStatus === 'pending';
+      if (!isPending && !guardManagerAction()) return;
 
       setState((prev) => ({
         ...prev,
@@ -1786,6 +1794,7 @@ export default function App() {
           amount: entry.amount,
           note: entry.note,
           source: existing.source,
+          ...(isPending ? { approvalStatus: 'pending' as const } : {}),
         })
       );
       showToast('✅ জমা এন্ট্রি আপডেট হয়েছে!', 'success');
@@ -1883,7 +1892,9 @@ export default function App() {
 
   const handleDeleteDeposit = useCallback(
     (id: string) => {
-      if (!guardManagerAction()) return;
+      const target = state.activeMonth.deposits.find((d) => d.id === id);
+      const isPending = target?.approvalStatus === 'pending';
+      if (!isPending && !guardManagerAction()) return;
       setState((prev) => ({
         ...prev,
         activeMonth: {
@@ -1894,7 +1905,7 @@ export default function App() {
       runCloudWrite(deleteDepositFromCloud(id));
       showToast('জমা এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
     },
-    [guardManagerAction, showToast, runCloudWrite]
+    [guardManagerAction, state.activeMonth.deposits, showToast, runCloudWrite]
   );
 
   // Copy Yesterday's Meals (for all active members skipping existing entries & active leaves)
@@ -2434,13 +2445,14 @@ export default function App() {
   );
 
   const handleAddMember = useCallback(
-    (name: string, phone?: string, admissionFee?: number) => {
+    (name: string, phone?: string, admissionFee?: number, photoUrl?: string) => {
       const maxOrder = state.members.reduce((max, m) => Math.max(max, m.order), 0);
       const nowMs = Date.now();
       const newMember: Member = {
         id: `m_${nowMs}`,
         name,
         phone: phone || '',
+        photoUrl: photoUrl || undefined,
         enabled: true,
         order: maxOrder + 1,
       };
@@ -2494,10 +2506,15 @@ export default function App() {
   );
 
   const handleUpdateMember = useCallback(
-    (id: string, name: string, phone?: string) => {
+    (id: string, name: string, phone?: string, photoUrl?: string) => {
       const existing = state.members.find((m) => m.id === id);
       if (!existing) return;
-      const updated: Member = { ...existing, name, phone: phone || '' };
+      const updated: Member = {
+        ...existing,
+        name,
+        phone: phone || '',
+        photoUrl: photoUrl !== undefined ? photoUrl || undefined : existing.photoUrl,
+      };
       setState((prev) => ({
         ...prev,
         members: prev.members.map((m) => (m.id === id ? updated : m)),
@@ -3230,6 +3247,10 @@ export default function App() {
           onToast={showToast}
           onSaveMealAndDeposit={handleSaveMealAndDeposit}
           onAddBazaar={handleAddBazaar}
+          onUpdateBazaar={handleUpdateBazaar}
+          onDeleteBazaar={handleDeleteBazaar}
+          onUpdateDeposit={handleUpdateDeposit}
+          onDeleteDeposit={handleDeleteDeposit}
           onAddMealLeave={handleAddMealLeave}
           onDeleteMealLeave={handleBorderDeleteMealLeave}
         />
@@ -3554,13 +3575,13 @@ export default function App() {
               if (!guardManagerAction()) return;
               handleDeleteExpenseTemplate(id);
             }}
-            onAddMember={(name, phone, admissionFee) => {
+            onAddMember={(name, phone, admissionFee, photoUrl) => {
               if (!guardManagerAction()) return;
-              handleAddMember(name, phone, admissionFee);
+              handleAddMember(name, phone, admissionFee, photoUrl);
             }}
-            onUpdateMember={(id, name, phone) => {
+            onUpdateMember={(id, name, phone, photoUrl) => {
               if (!guardManagerAction()) return;
-              handleUpdateMember(id, name, phone);
+              handleUpdateMember(id, name, phone, photoUrl);
             }}
             onToggleMemberEnabled={(id) => {
               if (!guardManagerAction()) return;

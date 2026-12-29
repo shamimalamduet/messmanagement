@@ -15,10 +15,12 @@ import {
   Download,
   Flame,
   Image as ImageIcon,
+  List,
   Loader2,
   LogOut,
   Mail,
   MessageCircle,
+  Pencil,
   Plus,
   RotateCcw,
   Save,
@@ -54,8 +56,14 @@ import {
   getActiveLeaveForMember,
   getBazaarDutyMember,
 } from '../utils/rosterAndMedia';
+import { BazaarItemPickerModal } from './BazaarItemPickerModal';
+import { MemberAvatar } from './MemberAvatar';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ReceiptPhotoPicker } from './ReceiptPhotoPicker';
+import {
+  getEffectiveBazaarCatalog,
+  getEffectiveBazaarPickerMode,
+} from '../utils/bazaarCatalog';
 import {
   checkIsLateEntry,
   formatBengaliDate,
@@ -142,6 +150,27 @@ interface BorderPortalViewProps {
     receiptImage?: string;
     requiresApproval?: boolean;
   }) => void;
+  onUpdateBazaar?: (entry: {
+    id: string;
+    date: string;
+    memberId: string;
+    category: 'bazaar' | 'gas';
+    description: string;
+    amount: number;
+    addToDeposit: boolean;
+    advanceAmount?: number;
+    cashAmount?: number;
+    receiptImage?: string;
+  }) => void;
+  onDeleteBazaar?: (id: string) => void;
+  onUpdateDeposit?: (entry: {
+    id: string;
+    date: string;
+    memberId: string;
+    amount: number;
+    note?: string;
+  }) => void;
+  onDeleteDeposit?: (id: string) => void;
   onAddMealLeave?: (leave: {
     memberId: string;
     startDate: string;
@@ -216,6 +245,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   onToast,
   onSaveMealAndDeposit,
   onAddBazaar,
+  onUpdateBazaar,
+  onDeleteBazaar,
+  onUpdateDeposit,
+  onDeleteDeposit,
   onAddMealLeave,
   onDeleteMealLeave,
 }) => {
@@ -336,6 +369,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const [uploadingReceipt, setUploadingReceipt] = useState<boolean>(false);
   const [bazaarSavedNotice, setBazaarSavedNotice] = useState<string | null>(null);
   const [lastBazaarWaText, setLastBazaarWaText] = useState<string | null>(null);
+  const [editingBazaarId, setEditingBazaarId] = useState<string | null>(null);
+  const [confirmDeleteBazaarId, setConfirmDeleteBazaarId] = useState<string | null>(null);
+  const [editingDepositId, setEditingDepositId] = useState<string | null>(null);
+  const [editDepositDate, setEditDepositDate] = useState<string>('');
+  const [editDepositAmount, setEditDepositAmount] = useState<string>('');
+  const [editDepositNote, setEditDepositNote] = useState<string>('');
+  const [confirmDeleteDepositId, setConfirmDeleteDepositId] = useState<string | null>(null);
+  const [showItemPicker, setShowItemPicker] = useState<boolean>(false);
+  const bazaarFormSectionRef = useRef<HTMLElement | null>(null);
+  const showMemberPhotos = settings.showMemberPhotos !== false;
+  const bazaarCatalog = useMemo(() => getEffectiveBazaarCatalog(settings), [settings]);
+  const bazaarPickerMode = getEffectiveBazaarPickerMode(settings);
 
   // Multi-day Meal-Off / Leave state
   const [leaveStartDate, setLeaveStartDate] = useState<string>(() =>
@@ -1584,10 +1629,111 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     executeBorderMealSave(payload);
   };
 
+  const cancelEditPendingBazaar = () => {
+    setEditingBazaarId(null);
+    setBazaarDate(getDhakaDateString());
+    setPaymentSource('cash');
+    setBazaarCategory('bazaar');
+    setBazaarDesc('');
+    setBazaarAmount('');
+    setBazaarReceipt('');
+  };
+
+  const startEditPendingBazaar = (item: BazaarEntry) => {
+    if (!isPendingApproval(item)) {
+      notify('এই এন্ট্রিটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর এডিট করা যাবে না।', 'error');
+      return;
+    }
+    const split = getBazaarPaymentSplit(item, depositAmountById);
+    setEditingBazaarId(item.id);
+    setConfirmDeleteBazaarId(null);
+    setBazaarDate(item.date);
+    setBazaarCategory(item.category === 'gas' ? 'gas' : 'bazaar');
+    setBazaarDesc(item.category === 'gas' ? '' : item.description);
+    setBazaarAmount(String(item.amount));
+    setPaymentSource(split.advanceAmount > 0 ? 'advance' : 'cash');
+    setBazaarReceipt(item.receiptImage || '');
+    setPortalMode('bazaar');
+    setTimeout(() => {
+      bazaarFormSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  const handleConfirmDeletePendingBazaar = (item: BazaarEntry) => {
+    if (!onDeleteBazaar) return;
+    if (!isPendingApproval(item)) {
+      setConfirmDeleteBazaarId(null);
+      notify('এই এন্ট্রিটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর ডিলিট করা যাবে না।', 'error');
+      return;
+    }
+    if (editingBazaarId === item.id) {
+      cancelEditPendingBazaar();
+    }
+    onDeleteBazaar(item.id);
+    setConfirmDeleteBazaarId(null);
+  };
+
+  const startEditPendingDeposit = (dep: DepositEntry) => {
+    if (!isPendingApproval(dep)) {
+      notify('এই জমাটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর এডিট করা যাবে না।', 'error');
+      return;
+    }
+    setEditingDepositId(dep.id);
+    setConfirmDeleteDepositId(null);
+    setEditDepositDate(dep.date);
+    setEditDepositAmount(String(dep.amount));
+    setEditDepositNote(dep.note || '');
+  };
+
+  const handleSavePendingDeposit = (dep: DepositEntry) => {
+    if (!onUpdateDeposit) return;
+    if (!isPendingApproval(dep)) {
+      setEditingDepositId(null);
+      notify('এই জমাটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর এডিট করা যাবে না।', 'error');
+      return;
+    }
+    const amt = parseBnOrEnNumber(editDepositAmount);
+    if (Number.isNaN(amt) || amt <= 0) {
+      notify('সঠিক জমার পরিমাণ লিখুন।', 'error');
+      return;
+    }
+    onUpdateDeposit({
+      id: dep.id,
+      date: editDepositDate || dep.date,
+      memberId: dep.memberId,
+      amount: round2(amt),
+      note: editDepositNote.trim() || 'বর্ডার পোর্টাল থেকে জমা',
+    });
+    setEditingDepositId(null);
+  };
+
+  const handleConfirmDeletePendingDeposit = (dep: DepositEntry) => {
+    if (!onDeleteDeposit) return;
+    if (!isPendingApproval(dep)) {
+      setConfirmDeleteDepositId(null);
+      notify('এই জমাটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর ডিলিট করা যাবে না।', 'error');
+      return;
+    }
+    if (editingDepositId === dep.id) {
+      setEditingDepositId(null);
+    }
+    onDeleteDeposit(dep.id);
+    setConfirmDeleteDepositId(null);
+  };
+
   const handleBazaarSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const amt = parseBnOrEnNumber(bazaarAmount);
     if (!memberId || Number.isNaN(amt) || amt <= 0) return;
+
+    if (editingBazaarId) {
+      const target = bazaarEntries.find((b) => b.id === editingBazaarId);
+      if (!target || !isPendingApproval(target)) {
+        cancelEditPendingBazaar();
+        notify('এই এন্ট্রিটি ইতিমধ্যে এপ্রুভ হয়ে গেছে বা মুছে ফেলা হয়েছে।', 'error');
+        return;
+      }
+    }
 
     const cleanAmt = round2(amt);
     const memberLabel = selectedMember?.name || 'সদস্য';
@@ -1610,6 +1756,26 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     const cashAmt =
       paymentSource === 'advance' ? round2(Math.max(0, cleanAmt - advAmt)) : cleanAmt;
     const isSplit = advAmt > 0 && cashAmt > 0;
+
+    if (editingBazaarId && onUpdateBazaar) {
+      onUpdateBazaar({
+        id: editingBazaarId,
+        date: bazaarDate,
+        memberId,
+        category: bazaarCategory,
+        description: cleanDesc,
+        amount: cleanAmt,
+        addToDeposit,
+        advanceAmount: advAmt,
+        cashAmount: cashAmt,
+        receiptImage: bazaarReceipt || undefined,
+      });
+      setBazaarSavedNotice(
+        `${memberLabel} — ${cleanDesc} (মোট ${formatTaka(cleanAmt)}) পেন্ডিং এন্ট্রি আপডেট হয়েছে। ম্যানেজারের এপ্রুভালের অপেক্ষায় রয়েছে।`
+      );
+      cancelEditPendingBazaar();
+      return;
+    }
 
     onAddBazaar({
       date: bazaarDate,
@@ -2261,6 +2427,9 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             >
               নাম:
             </label>
+            {selectedMember && (
+              <MemberAvatar member={selectedMember} show={showMemberPhotos} size="sm" />
+            )}
             {activeMembers.length === 0 ? (
               <p className="text-xs sm:text-sm text-slate-500">কোনো সক্রিয় বর্ডার পাওয়া যায়নি।</p>
             ) : (
@@ -2652,8 +2821,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-3 scroll-mt-4"
             >
               <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate">
-                  {selectedMember?.name || 'সদস্য'}-এর হিসাব
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 truncate flex items-center gap-2 min-w-0">
+                  {selectedMember && (
+                    <MemberAvatar member={selectedMember} show={showMemberPhotos} size="sm" />
+                  )}
+                  <span className="truncate">{selectedMember?.name || 'সদস্য'}-এর হিসাব</span>
                 </h3>
                 <span className="text-xs text-slate-500 whitespace-nowrap">
                   {formatBengaliMonth(memberMealHistory.monthKey)}
@@ -3014,7 +3186,54 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                           : 'text-slate-900'
                                       }`}
                                     >
-                                      {formatTaka(Math.round(item.amount))}
+                                      <div>{formatTaka(Math.round(item.amount))}</div>
+                                      {pendingApproval && (onUpdateBazaar || onDeleteBazaar) && (
+                                        <div className="mt-1 flex items-center justify-end gap-1">
+                                          {confirmDeleteBazaarId === item.id ? (
+                                            <>
+                                              <button
+                                                type="button"
+                                                onClick={() => handleConfirmDeletePendingBazaar(item)}
+                                                className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                              >
+                                                মুছুন
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setConfirmDeleteBazaarId(null)}
+                                                className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                                              >
+                                                না
+                                              </button>
+                                            </>
+                                          ) : (
+                                            <>
+                                              {onUpdateBazaar && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => startEditPendingBazaar(item)}
+                                                  title="এডিট করুন"
+                                                  aria-label="পেন্ডিং বাজার এডিট করুন"
+                                                  className="p-1 rounded border border-rose-200 bg-white text-slate-600 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                                                >
+                                                  <Pencil className="w-3 h-3" />
+                                                </button>
+                                              )}
+                                              {onDeleteBazaar && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setConfirmDeleteBazaarId(item.id)}
+                                                  title="ডিলিট করুন"
+                                                  aria-label="পেন্ডিং বাজার ডিলিট করুন"
+                                                  className="p-1 rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                                >
+                                                  <Trash2 className="w-3 h-3" />
+                                                </button>
+                                              )}
+                                            </>
+                                          )}
+                                        </div>
+                                      )}
                                     </td>
                                   </tr>
                                 );
@@ -3095,6 +3314,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 const pendingApproval = isPendingApproval(dep);
                                 const dateShort = formatBengaliDate(dep.date).split(',')[0];
                                 const titleText = dep.note?.trim() || 'নগদ জমা';
+                                const isEditingDep = pendingApproval && editingDepositId === dep.id;
                                 return (
                                   <tr
                                     key={dep.id}
@@ -3104,34 +3324,140 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                         : 'bg-white hover:bg-slate-50/70'
                                     }
                                   >
-                                    <td
-                                      className={`py-2 px-3 text-xs font-bn-num whitespace-nowrap align-top ${
-                                        pendingApproval ? 'text-rose-800 font-semibold' : 'text-slate-600'
-                                      }`}
-                                    >
-                                      {dateShort}
-                                    </td>
-                                    <td className="py-2 px-2 align-top min-w-[140px]">
-                                      <div
-                                        className={`font-semibold leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
-                                          pendingApproval ? 'text-rose-900' : 'text-slate-900'
-                                        }`}
-                                      >
-                                        <span>{titleText}</span>
-                                        {pendingApproval && (
-                                          <span className="text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded">
-                                            এপ্রুভাল বাকি
-                                          </span>
-                                        )}
-                                      </div>
-                                    </td>
-                                    <td
-                                      className={`py-2 px-3 text-right font-bn-num font-bold whitespace-nowrap align-top ${
-                                        pendingApproval ? 'text-rose-700' : 'text-emerald-800'
-                                      }`}
-                                    >
-                                      {formatTaka(Math.round(dep.amount))}
-                                    </td>
+                                    {isEditingDep ? (
+                                      <td colSpan={3} className="p-2.5">
+                                        <div className="space-y-2">
+                                          <div className="grid grid-cols-2 gap-2">
+                                            <input
+                                              type="date"
+                                              value={editDepositDate}
+                                              onChange={(e) => setEditDepositDate(e.target.value)}
+                                              className="w-full min-h-[34px] px-2 rounded-lg border border-rose-300 bg-white text-xs font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25"
+                                            />
+                                            <input
+                                              type="text"
+                                              inputMode="decimal"
+                                              value={editDepositAmount}
+                                              onChange={(e) =>
+                                                setEditDepositAmount(
+                                                  sanitizeBnNumberInput(e.target.value)
+                                                )
+                                              }
+                                              placeholder="টাকা"
+                                              className="w-full min-h-[34px] px-2 rounded-lg border border-rose-300 bg-white text-xs font-bold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25"
+                                            />
+                                          </div>
+                                          <input
+                                            type="text"
+                                            value={editDepositNote}
+                                            onChange={(e) => setEditDepositNote(e.target.value)}
+                                            placeholder="মন্তব্য (ঐচ্ছিক)"
+                                            className="w-full min-h-[34px] px-2 rounded-lg border border-rose-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25"
+                                          />
+                                          <div className="flex items-center justify-end gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingDepositId(null)}
+                                              className="px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+                                            >
+                                              বাতিল
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => handleSavePendingDeposit(dep)}
+                                              className="px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                                            >
+                                              <Save className="w-3 h-3" />
+                                              আপডেট
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </td>
+                                    ) : (
+                                      <>
+                                        <td
+                                          className={`py-2 px-3 text-xs font-bn-num whitespace-nowrap align-top ${
+                                            pendingApproval
+                                              ? 'text-rose-800 font-semibold'
+                                              : 'text-slate-600'
+                                          }`}
+                                        >
+                                          {dateShort}
+                                        </td>
+                                        <td className="py-2 px-2 align-top min-w-[140px]">
+                                          <div
+                                            className={`font-semibold leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                                              pendingApproval ? 'text-rose-900' : 'text-slate-900'
+                                            }`}
+                                          >
+                                            <span>{titleText}</span>
+                                            {pendingApproval && (
+                                              <span className="text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded">
+                                                এপ্রুভাল বাকি
+                                              </span>
+                                            )}
+                                          </div>
+                                        </td>
+                                        <td
+                                          className={`py-2 px-3 text-right font-bn-num font-bold whitespace-nowrap align-top ${
+                                            pendingApproval ? 'text-rose-700' : 'text-emerald-800'
+                                          }`}
+                                        >
+                                          <div>{formatTaka(Math.round(dep.amount))}</div>
+                                          {pendingApproval && (onUpdateDeposit || onDeleteDeposit) && (
+                                            <div className="mt-1 flex items-center justify-end gap-1">
+                                              {confirmDeleteDepositId === dep.id ? (
+                                                <>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() =>
+                                                      handleConfirmDeletePendingDeposit(dep)
+                                                    }
+                                                    className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                                  >
+                                                    মুছুন
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => setConfirmDeleteDepositId(null)}
+                                                    className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                                                  >
+                                                    না
+                                                  </button>
+                                                </>
+                                              ) : (
+                                                <>
+                                                  {onUpdateDeposit && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => startEditPendingDeposit(dep)}
+                                                      title="এডিট করুন"
+                                                      aria-label="পেন্ডিং জমা এডিট করুন"
+                                                      className="p-1 rounded border border-rose-200 bg-white text-slate-600 hover:text-teal-700 hover:border-teal-300 cursor-pointer"
+                                                    >
+                                                      <Pencil className="w-3 h-3" />
+                                                    </button>
+                                                  )}
+                                                  {onDeleteDeposit && (
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                        setConfirmDeleteDepositId(dep.id)
+                                                      }
+                                                      title="ডিলিট করুন"
+                                                      aria-label="পেন্ডিং জমা ডিলিট করুন"
+                                                      className="p-1 rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                                    >
+                                                      <Trash2 className="w-3 h-3" />
+                                                    </button>
+                                                  )}
+                                                </>
+                                              )}
+                                            </div>
+                                          )}
+                                        </td>
+                                      </>
+                                    )}
                                   </tr>
                                 );
                               })}
@@ -4029,10 +4355,30 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
         {/* MODE 3: BAZAAR ENTRY */}
         {portalMode === 'bazaar' && activeMembers.length > 0 && (
-          <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="pb-3 border-b border-slate-100">
-              <h2 className="text-base font-bold text-slate-900">বাজার এন্ট্রি</h2>
+          <section
+            ref={bazaarFormSectionRef}
+            className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4"
+          >
+            <div className="pb-3 border-b border-slate-100 flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-slate-900">
+                {editingBazaarId ? 'পেন্ডিং এন্ট্রি এডিট করুন' : 'বাজার এন্ট্রি'}
+              </h2>
+              {editingBazaarId && (
+                <button
+                  type="button"
+                  onClick={cancelEditPendingBazaar}
+                  className="text-xs font-semibold text-slate-600 hover:text-slate-900 px-2.5 py-1 rounded-lg border border-slate-300 bg-slate-50 cursor-pointer"
+                >
+                  বাতিল
+                </button>
+              )}
             </div>
+
+            {editingBazaarId && (
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-medium flex items-center justify-between gap-2">
+                <span>ম্যানেজার এপ্রুভ করার আগে আপনি এই এন্ট্রিটি সংশোধন করছেন।</span>
+              </div>
+            )}
 
             <form onSubmit={handleBazaarSubmit} className="space-y-3.5">
               <div>
@@ -4107,14 +4453,24 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   >
                     বাজারের বিবরণ
                   </label>
-                  <input
-                    id="portal-bazaar-desc"
-                    type="text"
-                    placeholder="যেমন: চাল, ডাল, মাছ, মুরগি, সবজি..."
-                    value={bazaarDesc}
-                    onChange={(e) => setBazaarDesc(e.target.value)}
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
-                  />
+                  <div className="flex items-stretch gap-2">
+                    <input
+                      id="portal-bazaar-desc"
+                      type="text"
+                      placeholder="যেমন: চাল, ডাল, মাছ, মুরগি, সবজি..."
+                      value={bazaarDesc}
+                      onChange={(e) => setBazaarDesc(e.target.value)}
+                      className="flex-1 min-w-0 min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowItemPicker(true)}
+                      className="min-h-[42px] px-3 rounded-xl border border-teal-200 bg-teal-50 hover:bg-teal-100 text-teal-800 text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer transition"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      তালিকা
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <p className="text-xs text-orange-800 bg-orange-50/70 border border-orange-200/80 rounded-xl px-3 py-2">
@@ -4263,8 +4619,17 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     : 'bg-teal-700 hover:bg-teal-800'
                 }`}
               >
-                <Plus className="w-4 h-4" />
-                {bazaarCategory === 'gas' ? 'গ্যাস সিলিন্ডার সেভ করুন' : 'বাজার এন্ট্রি সেভ করুন'}
+                {editingBazaarId ? (
+                  <>
+                    <Save className="w-4 h-4" />
+                    আপডেট সেভ করুন
+                  </>
+                ) : (
+                  <>
+                    <Plus className="w-4 h-4" />
+                    {bazaarCategory === 'gas' ? 'গ্যাস সিলিন্ডার সেভ করুন' : 'বাজার এন্ট্রি সেভ করুন'}
+                  </>
+                )}
               </button>
             </form>
 
@@ -4358,16 +4723,69 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             {pendingApproval && ' · ম্যানেজারের এপ্রুভাল বাকি'}
                           </div>
                         </div>
-                        <div
-                          className={`font-bn-num text-sm font-bold whitespace-nowrap shrink-0 ${
-                            pendingApproval
-                              ? 'text-rose-700'
-                              : isGasItem
-                              ? 'text-orange-800'
-                              : 'text-slate-900'
-                          }`}
-                        >
-                          {formatTaka(item.amount)}
+                        <div className="shrink-0 text-right space-y-1">
+                          <div
+                            className={`font-bn-num text-sm font-bold whitespace-nowrap ${
+                              pendingApproval
+                                ? 'text-rose-700'
+                                : isGasItem
+                                ? 'text-orange-800'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {formatTaka(item.amount)}
+                          </div>
+                          {pendingApproval && (onUpdateBazaar || onDeleteBazaar) && (
+                            <div className="flex items-center justify-end gap-1">
+                              {confirmDeleteBazaarId === item.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleConfirmDeletePendingBazaar(item)}
+                                    className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                  >
+                                    মুছুন
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteBazaarId(null)}
+                                    className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                                  >
+                                    না
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {onUpdateBazaar && (
+                                    <button
+                                      type="button"
+                                      onClick={() => startEditPendingBazaar(item)}
+                                      title="এডিট করুন"
+                                      aria-label="পেন্ডিং এন্ট্রি এডিট করুন"
+                                      className={`p-1 rounded border bg-white cursor-pointer ${
+                                        editingBazaarId === item.id
+                                          ? 'border-teal-500 text-teal-700 bg-teal-50'
+                                          : 'border-rose-200 text-slate-600 hover:text-teal-700 hover:border-teal-300'
+                                      }`}
+                                    >
+                                      <Pencil className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                  {onDeleteBazaar && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteBazaarId(item.id)}
+                                      title="ডিলিট করুন"
+                                      aria-label="পেন্ডিং এন্ট্রি ডিলিট করুন"
+                                      className="p-1 rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     );
@@ -4456,6 +4874,15 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           </div>
         </div>
       )}
+
+      <BazaarItemPickerModal
+        isOpen={showItemPicker}
+        onClose={() => setShowItemPicker(false)}
+        currentDescription={bazaarDesc}
+        items={bazaarCatalog}
+        displayMode={bazaarPickerMode}
+        onApply={(nextDesc) => setBazaarDesc(nextDesc)}
+      />
     </div>
   );
 };
