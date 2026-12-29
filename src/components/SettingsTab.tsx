@@ -130,7 +130,7 @@ interface SettingsTabProps {
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
-type SettingsCategory = 'general' | 'notifications' | 'members' | 'roster' | 'system';
+type SettingsCategory = 'general' | 'notifications' | 'members' | 'expenses' | 'roster' | 'system';
 
 const SPLIT_MODE_LABELS: Record<'equal' | 'meal_eaters' | 'custom', string> = {
   meal_eaters: 'যারা খেয়েছে',
@@ -870,11 +870,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     },
     {
       id: 'members',
-      label: 'বর্ডার ও খরচের খাত',
-      subtitle: `${toBnDigits(members.filter((m) => m.enabled).length)} জন · ${toBnDigits(
-        expenseTemplates.filter((t) => t.enabled).length
-      )} টি খাত`,
+      label: 'বর্ডার',
+      subtitle: `${toBnDigits(members.filter((m) => m.enabled).length)} জন সক্রিয়`,
       icon: Users,
+    },
+    {
+      id: 'expenses',
+      label: 'খরচের খাত',
+      subtitle: `${toBnDigits(expenseTemplates.filter((t) => t.enabled).length)} টি খাত চালু`,
+      icon: Receipt,
     },
     {
       id: 'roster',
@@ -902,7 +906,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             সেটিংস ও সিস্টেম নিয়ন্ত্রণ
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-            মেস পরিচিতি, নোটিফিকেশন, বর্ডার ও খরচের খাত, রোস্টার এবং নিরাপত্তা এক জায়গা থেকে পরিচালনা করুন
+            মেস পরিচিতি, নোটিফিকেশন, বর্ডার, খরচের খাত, রোস্টার এবং নিরাপত্তা এক জায়গা থেকে পরিচালনা করুন
           </p>
         </div>
         <div className="flex items-center gap-4 text-xs text-slate-500 font-medium tabular-nums shrink-0">
@@ -1068,7 +1072,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                     />
                     <p className="text-[11px] text-slate-500 mt-1">
-                      গ্রুপ লিংক দিলে পোর্টাল থেকে মেসেজ অটো-কপি হয়ে সরাসরি এই গ্রুপে যাবে
+                      গ্রুপ লিংক যুক্ত থাকলে পোর্টালে &ldquo;গ্রুপে টেক্সটসহ পাঠান&rdquo; বাটন দেখাবে — চাপলে পুরো মেসেজসহ WhatsApp খুলবে, শুধু গ্রুপ বেছে Send চাপুন।
                     </p>
                   </div>
                 </div>
@@ -1818,9 +1822,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
             </div>
           )}
 
-          {/* CATEGORY 3: MEMBERS & RECURRING EXPENSE HEADS */}
+          {/* CATEGORY 3: MEMBERS */}
           {activeCategory === 'members' && (
-            <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
+            <div className="bg-white border border-slate-200 rounded-2xl">
               {/* Members Management */}
               <section className="p-5 sm:p-6 space-y-4">
                 <div className="flex items-start justify-between gap-3">
@@ -2039,8 +2043,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   })}
                 </div>
               </section>
+            </div>
+          )}
 
-              {/* Recurring Monthly Expense Heads */}
+          {/* CATEGORY 4: RECURRING MONTHLY EXPENSE HEADS */}
+          {activeCategory === 'expenses' && (
+            <div className="bg-white border border-slate-200 rounded-2xl">
               <section className="p-5 sm:p-6 space-y-4">
                 <div>
                   <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">

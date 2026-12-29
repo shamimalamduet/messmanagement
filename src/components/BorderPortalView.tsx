@@ -149,7 +149,7 @@ interface BorderPortalViewProps {
 }
 
 type PortalMode = 'meal' | 'leave' | 'bazaar';
-const MORNING_QUICK_VALUES = [0.5, 1, 1.5, 2, 2.5] as const;
+const MORNING_QUICK_VALUES = [0.5, 1, 1.5, 2] as const;
 const MAIN_MEAL_QUICK_VALUES = [1, 2, 3, 4] as const;
 const LEAVE_DURATION_PRESETS = [1, 2, 3, 4, 7];
 
@@ -1713,39 +1713,35 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const hasManagerWhatsAppPhone = (settings.managerWhatsApp || '').replace(/[^\d]/g, '').length >= 10;
 
   const renderWhatsAppActions = (text: string, directLabel: string) => {
+    const prefilledPickerUrl = buildWhatsAppShareUrl(text);
     if (safeWhatsAppGroupUrl) {
       return (
-        <div className="flex flex-wrap gap-1.5">
-          <a
-            href={safeWhatsAppGroupUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => {
-              void copyTextToClipboard(text).then((ok) => {
-                notify(
-                  ok
-                    ? '📋 মেসেজ কপি হয়েছে — WhatsApp গ্রুপে Paste করে পাঠান।'
-                    : 'WhatsApp গ্রুপ খোলা হচ্ছে।',
-                  'success'
-                );
-              });
-            }}
-            className="flex-1 min-w-[160px] min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
-          >
-            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>WhatsApp গ্রুপে পাঠান (অটো-কপি)</span>
-          </a>
-          {hasManagerWhatsAppPhone && (
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap gap-1.5">
             <a
-              href={buildWhatsAppShareUrl(text, settings.managerWhatsApp)}
+              href={prefilledPickerUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+              className="flex-1 min-w-[175px] min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
             >
               <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-              <span>ম্যানেজারের নম্বরে</span>
+              <span>গ্রুপে টেক্সটসহ পাঠান</span>
             </a>
-          )}
+            {hasManagerWhatsAppPhone && (
+              <a
+                href={buildWhatsAppShareUrl(text, settings.managerWhatsApp)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                <span>ম্যানেজারের নম্বরে</span>
+              </a>
+            )}
+          </div>
+          <p className="text-[11px] leading-snug text-emerald-800/80">
+            <strong>“গ্রুপে টেক্সটসহ পাঠান”</strong> চাপলে পুরো মেসেজসহ WhatsApp খুলবে — শুধু আপনার মেস গ্রুপটি সিলেক্ট করে Send চাপুন।
+          </p>
         </div>
       );
     }
@@ -2464,7 +2460,6 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       },
                     ] as const
                   ).map((field) => {
-                    const isFiveButtons = field.quickValues.length === 5;
                     const currentNum = field.value === '' ? null : parseBnOrEnNumber(field.value);
                     const savedNum =
                       field.saved !== null && field.saved !== undefined && field.saved > 0
@@ -2505,11 +2500,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           className="w-[46px] sm:w-20 shrink-0 min-h-[36px] sm:min-h-[40px] px-1 sm:px-2 rounded-lg border-2 border-slate-300 bg-white text-sm sm:text-lg font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                         />
 
-                        <div
-                          className={`flex-1 min-w-0 grid ${
-                            isFiveButtons ? 'grid-cols-5 gap-1 sm:gap-1.5' : 'grid-cols-4 gap-1 sm:gap-1.5'
-                          }`}
-                        >
+                        <div className="flex-1 min-w-0 grid grid-cols-4 gap-1 sm:gap-1.5">
                           {field.quickValues.map((qv) => {
                             const selected =
                               field.value !== '' && parseBnOrEnNumber(field.value) === qv;
@@ -2520,11 +2511,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 onClick={() =>
                                   field.setter(selected ? '' : toBnDigits(String(qv)))
                                 }
-                                className={`min-h-[36px] sm:min-h-[40px] px-0.5 sm:px-1.5 rounded-lg font-bold font-bn-num border border-b-2 shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
-                                  isFiveButtons
-                                    ? 'text-[11px] sm:text-sm'
-                                    : 'text-xs sm:text-sm'
-                                } ${
+                                className={`min-h-[36px] sm:min-h-[40px] px-0.5 sm:px-1.5 rounded-lg text-xs sm:text-sm font-bold font-bn-num border border-b-2 shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
                                   selected
                                     ? 'bg-teal-700 text-white border-teal-800 border-b-teal-950 shadow-sm'
                                     : 'bg-gradient-to-b from-white to-slate-50 text-slate-800 border-slate-300 border-b-slate-400 hover:from-teal-50 hover:to-teal-50/70 hover:text-teal-900 hover:border-teal-400 hover:border-b-teal-600'
