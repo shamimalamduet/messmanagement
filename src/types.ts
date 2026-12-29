@@ -122,6 +122,7 @@ export interface AppSettings {
   messName: string;
   managerEmails: string; // comma-separated
   managerWhatsApp: string;
+  managerWhatsAppGroupUrl?: string;
   /** Cut-off times in 24h HH:mm format, e.g. ["08:30", "10:00", "17:00"] */
   cutoffTimes: string[];
   /** Primary daily meal submission deadline (default "10:00") */

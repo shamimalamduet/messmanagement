@@ -81,6 +81,7 @@ import {
   ensureNotificationAudioUnlocked,
   formatUpdateLogSentence,
   playReminderChime,
+  sanitizeWhatsAppGroupUrl,
   showNativeAppNotification,
 } from '../utils/exports';
 import {
@@ -1708,6 +1709,59 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const latestLogsToShow = dayLogs.slice(-4).reverse();
 
+  const safeWhatsAppGroupUrl = sanitizeWhatsAppGroupUrl(settings.managerWhatsAppGroupUrl);
+  const hasManagerWhatsAppPhone = (settings.managerWhatsApp || '').replace(/[^\d]/g, '').length >= 10;
+
+  const renderWhatsAppActions = (text: string, directLabel: string) => {
+    if (safeWhatsAppGroupUrl) {
+      return (
+        <div className="flex flex-wrap gap-1.5">
+          <a
+            href={safeWhatsAppGroupUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => {
+              void copyTextToClipboard(text).then((ok) => {
+                notify(
+                  ok
+                    ? '📋 মেসেজ কপি হয়েছে — WhatsApp গ্রুপে Paste করে পাঠান।'
+                    : 'WhatsApp গ্রুপ খোলা হচ্ছে।',
+                  'success'
+                );
+              });
+            }}
+            className="flex-1 min-w-[160px] min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+          >
+            <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>WhatsApp গ্রুপে পাঠান (অটো-কপি)</span>
+          </a>
+          {hasManagerWhatsAppPhone && (
+            <a
+              href={buildWhatsAppShareUrl(text, settings.managerWhatsApp)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-emerald-600 bg-white hover:bg-emerald-50 text-emerald-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition"
+            >
+              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+              <span>ম্যানেজারের নম্বরে</span>
+            </a>
+          )}
+        </div>
+      );
+    }
+    return (
+      <a
+        href={buildWhatsAppShareUrl(text, settings.managerWhatsApp)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
+      >
+        <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+        <span>{directLabel}</span>
+      </a>
+    );
+  };
+
   const memberQuickSummary = selectedMember ? (
     <div className="space-y-2.5 pt-2.5 border-t border-slate-100">
       {/* Row 1: Meals, Bazaar Cost (separate), Cash Deposit (separate) */}
@@ -1818,16 +1872,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   return (
     <div className="min-h-screen bg-[#F6F8FB] text-slate-900 flex flex-col overflow-x-clip">
       {/* Minimal Distraction-Free Header */}
-      <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-2.5 sm:py-3">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2 sm:gap-3">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-base sm:text-lg font-bold text-slate-900 truncate">
+      <header className="bg-white border-b border-slate-200 px-3 sm:px-4 py-1.5 sm:py-2.5">
+        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1 flex items-baseline gap-1.5">
+            <h1 className="text-sm sm:text-lg font-bold text-slate-900 truncate">
               {settings.messName}
             </h1>
-            <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 truncate">বর্ডার এন্ট্রি পোর্টাল</p>
+            <p className="text-[10.5px] sm:text-xs text-slate-500 truncate hidden xs:inline sm:inline">
+              · পোর্টাল
+            </p>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => {
@@ -1835,7 +1891,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 markAllPortalPushesRead();
               }}
               aria-label="পোর্টাল নোটিফিকেশন"
-              className={`relative min-h-[34px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
+              className={`relative min-h-[32px] px-2 py-1 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition ${
                 portalBellOpen
                   ? 'border-sky-600 bg-sky-600 text-white'
                   : unreadPushCount > 0 || notifPermission === 'default'
@@ -1865,7 +1921,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               <button
                 type="button"
                 onClick={handleExitToManager}
-                className="min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
+                className="min-h-[32px] px-2.5 py-1 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] sm:text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition"
               >
                 ম্যানেজার প্যানেল
               </button>
@@ -1874,7 +1930,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 type="button"
                 onClick={onSignOut}
                 title={userEmail || 'সাইন আউট'}
-                className="min-h-[34px] px-2.5 sm:px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition"
+                className="min-h-[32px] px-2 py-1 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition"
               >
                 <LogOut className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">সাইন আউট</span>
@@ -1885,39 +1941,32 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       </header>
 
       {/* Main Centered Fresh Interface */}
-      <main className="flex-1 w-full max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-5 space-y-3.5 sm:space-y-4">
-        {/* Floating / Background Notification One-Tap Permission Banner */}
+      <main className="flex-1 w-full max-w-2xl mx-auto px-2.5 sm:px-4 py-2 sm:py-3.5 space-y-2 sm:space-y-3">
+        {/* Compact One-Tap Notification Permission Bar */}
         {notifPermission === 'default' && !dismissedPermissionPrompt && (
-          <section className="rounded-2xl border border-sky-200 bg-sky-50/90 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-xs">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <div className="p-2 rounded-xl bg-sky-100 text-sky-700 shrink-0">
-                <BellRing className="w-4 h-4" />
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs sm:text-sm font-bold text-slate-900">
-                  অ্যাপ পুরোপুরি বন্ধ থাকলেও রিয়েল-টাইম নোটিফিকেশন পান
-                </p>
-                <p className="text-[11px] sm:text-xs text-slate-600 mt-0.5 leading-relaxed">
-                  সকাল {configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')} ও ম্যানেজারের জরুরি মেসেজ অ্যাপ বন্ধ থাকা অবস্থাতেও সাথে সাথে পেতে অনুমতি চালু করুন।
-                </p>
-              </div>
+          <section className="rounded-xl border border-sky-200 bg-sky-50/90 px-2.5 py-1.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <BellRing className="w-3.5 h-3.5 text-sky-700 shrink-0" />
+              <p className="text-[11px] sm:text-xs font-semibold text-slate-800 truncate">
+                অ্যাপ বন্ধ থাকলেও অ্যালার্ট পান ({configuredPortalTimes.map((t) => formatTime12Bn(t)).join(', ')})
+              </p>
             </div>
-            <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 disabled={subscribingPush}
                 onClick={() => void handleRequestPortalNotifications()}
-                className="min-h-[34px] px-3 py-1.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white text-xs font-semibold whitespace-nowrap transition disabled:opacity-60"
+                className="min-h-[28px] px-2.5 py-1 rounded-lg bg-sky-700 hover:bg-sky-800 text-white text-[11px] font-semibold whitespace-nowrap transition disabled:opacity-60"
               >
-                {subscribingPush ? 'চালু হচ্ছে...' : 'রিয়েল-টাইম পুশ চালু করুন'}
+                {subscribingPush ? 'চালু হচ্ছে...' : 'পুশ চালু'}
               </button>
               <button
                 type="button"
                 onClick={() => setDismissedPermissionPrompt(true)}
                 aria-label="বন্ধ করুন"
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-sky-100 hover:text-slate-700 transition"
+                className="p-1 rounded-md text-slate-400 hover:bg-sky-100 hover:text-slate-700 transition"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           </section>
@@ -2098,11 +2147,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         )}
 
         {/* Clean 3-Option Segmented Mode Switch: Meal Entry, Meal Off (Leave), Bazaar Entry */}
-        <div className="bg-white border border-slate-200 rounded-2xl p-1 grid grid-cols-3 gap-1">
+        <div className="bg-white border border-slate-200 rounded-xl p-0.5 grid grid-cols-3 gap-0.5">
           <button
             type="button"
             onClick={() => setPortalMode('meal')}
-            className={`min-h-[40px] px-1.5 sm:px-3 py-2 rounded-xl text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
+            className={`min-h-[34px] px-1.5 sm:px-3 py-1 rounded-lg text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
               portalMode === 'meal'
                 ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -2115,7 +2164,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           <button
             type="button"
             onClick={() => setPortalMode('leave')}
-            className={`min-h-[40px] px-1.5 sm:px-3 py-2 rounded-xl text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
+            className={`min-h-[34px] px-1.5 sm:px-3 py-1 rounded-lg text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
               portalMode === 'leave'
                 ? 'bg-amber-600 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -2131,7 +2180,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           <button
             type="button"
             onClick={() => setPortalMode('bazaar')}
-            className={`min-h-[40px] px-1.5 sm:px-3 py-2 rounded-xl text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
+            className={`min-h-[34px] px-1.5 sm:px-3 py-1 rounded-lg text-[11.5px] sm:text-sm font-semibold flex items-center justify-center gap-1 sm:gap-1.5 transition cursor-pointer ${
               portalMode === 'bazaar'
                 ? 'bg-teal-700 text-white shadow-xs'
                 : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
@@ -2144,10 +2193,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
         {/* Quiet Single-Line Bazaar Duty Strip */}
         {dutyToday.isScheduled && dutyToday.member && (
-          <div className="px-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-slate-600">
-            <div className="flex items-center gap-1.5 min-w-0">
+          <div className="px-2 py-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] sm:text-xs text-slate-600">
+            <div className="flex items-center gap-1 min-w-0">
               <ShoppingBasket
-                className={`w-3.5 h-3.5 shrink-0 ${
+                className={`w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0 ${
                   dutyToday.isAlternateActing ? 'text-amber-600' : 'text-teal-700'
                 }`}
               />
@@ -2180,46 +2229,48 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         )}
 
         {/* Shared Member Selection Card */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-4 space-y-3">
-          <label
-            htmlFor="border-member-select"
-            className="block text-xs font-semibold text-slate-600"
-          >
-            আপনার নাম
-          </label>
-          {activeMembers.length === 0 ? (
-            <p className="text-sm text-slate-500">কোনো সক্রিয় বর্ডার পাওয়া যায়নি।</p>
-          ) : (
-            <select
-              id="border-member-select"
-              value={memberId}
-              onChange={(e) => {
-                setMemberId(e.target.value);
-                persistBorderMember(e.target.value);
-                setLastSavedNotice(null);
-                setBazaarSavedNotice(null);
-                setLeaveSavedNotice(null);
-                setConfirmCancelLeaveId(null);
-              }}
-              className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+        <section className="bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 sm:p-3.5 space-y-2">
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="border-member-select"
+              className="text-xs font-semibold text-slate-600 shrink-0 whitespace-nowrap"
             >
-              {activeMembers.map((m) => {
-                const entry = dayMeals[m.id];
-                const hasEntry = Boolean(
-                  entry &&
-                    ((entry.morning !== null && entry.morning > 0) ||
-                      (entry.noon !== null && entry.noon > 0) ||
-                      (entry.night !== null && entry.night > 0))
-                );
-                const onLeave = Boolean(getActiveLeaveForMember(mealLeaves, m.id, date));
-                return (
-                  <option key={m.id} value={m.id}>
-                    {m.name} {onLeave ? '[ছুটি]' : ''} {hasEntry ? '✓' : ''}
-                  </option>
-                );
-              })}
-            </select>
-          )}
+              নাম:
+            </label>
+            {activeMembers.length === 0 ? (
+              <p className="text-xs sm:text-sm text-slate-500">কোনো সক্রিয় বর্ডার পাওয়া যায়নি।</p>
+            ) : (
+              <select
+                id="border-member-select"
+                value={memberId}
+                onChange={(e) => {
+                  setMemberId(e.target.value);
+                  persistBorderMember(e.target.value);
+                  setLastSavedNotice(null);
+                  setBazaarSavedNotice(null);
+                  setLeaveSavedNotice(null);
+                  setConfirmCancelLeaveId(null);
+                }}
+                className="flex-1 min-w-0 min-h-[36px] sm:min-h-[40px] px-2.5 sm:px-3 rounded-lg border border-slate-300 bg-white text-sm sm:text-base font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+              >
+                {activeMembers.map((m) => {
+                  const entry = dayMeals[m.id];
+                  const hasEntry = Boolean(
+                    entry &&
+                      ((entry.morning !== null && entry.morning > 0) ||
+                        (entry.noon !== null && entry.noon > 0) ||
+                        (entry.night !== null && entry.night > 0))
+                  );
+                  const onLeave = Boolean(getActiveLeaveForMember(mealLeaves, m.id, date));
+                  return (
+                    <option key={m.id} value={m.id}>
+                      {m.name} {onLeave ? '[ছুটি]' : ''} {hasEntry ? '✓' : ''}
+                    </option>
+                  );
+                })}
+              </select>
+            )}
+          </div>
 
           {portalMode !== 'meal' && memberQuickSummary}
         </section>
@@ -2227,47 +2278,55 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
         {/* MODE 1: MEAL ENTRY + LIVE ALL-BORDERS REPORT */}
         {portalMode === 'meal' && activeMembers.length > 0 && (
           <>
-            <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900">দৈনিক মিল এন্ট্রি</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    সময়সীমা: {formatTime12Bn(settings.morningDeadline || '10:00')}
-                  </p>
+            <section className="bg-white border border-slate-200 rounded-xl sm:rounded-2xl p-2.5 sm:p-4 space-y-2 sm:space-y-3">
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <h2 className="text-sm sm:text-base font-bold text-slate-900 whitespace-nowrap">
+                    দৈনিক মিল এন্ট্রি
+                  </h2>
+                  <span className="text-[11px] sm:text-xs text-slate-500 truncate">
+                    · শেষ: {formatTime12Bn(settings.morningDeadline || '10:00')}
+                  </span>
                 </div>
                 {hasMealInput && (
                   <button
                     type="button"
                     onClick={clearMealInputs}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-medium text-slate-500 hover:text-slate-800 px-1.5 py-0.5 rounded-lg hover:bg-slate-100 cursor-pointer shrink-0"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                     মুছুন
                   </button>
                 )}
               </div>
 
               {date === todayDhaka && lateStatus.isLate && (
-                <p className="text-xs text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-xl px-3 py-2 font-medium">
+                <p className="text-[11px] sm:text-xs text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2 py-1 font-medium leading-tight">
                   সময়সীমা ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) পার হয়েছে — এটি লেট এন্ট্রি হিসেবে যুক্ত হবে।
                 </p>
               )}
 
-              <form onSubmit={handleMealSubmit} className="space-y-4">
+              <form onSubmit={handleMealSubmit} className="space-y-1.5 sm:space-y-2.5">
                 {/* Date Picker with Quick Prev/Next/Today */}
                 <div>
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1.5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
                     <label
                       htmlFor="border-meal-date"
-                      className="block text-xs font-semibold text-slate-600"
+                      className="text-[11px] sm:text-xs font-semibold text-slate-600 truncate"
                     >
                       তারিখ
+                      {dateMode !== 'any' && (
+                        <span className="font-normal text-slate-400">
+                          {' '}
+                          ({dateMode === 'today_only' ? 'শুধু আজ' : 'আজ ও কাল'})
+                        </span>
+                      )}
                     </label>
-                    <span className="text-xs font-medium text-teal-700 truncate">
+                    <span className="text-[11px] sm:text-xs font-medium text-teal-700 truncate">
                       {formatBengaliDate(date)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-1.5 w-full">
+                  <div className="flex items-center gap-1 sm:gap-1.5 w-full">
                     <button
                       type="button"
                       disabled={!isDateAllowed(shiftDateString(date, -1))}
@@ -2276,12 +2335,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         if (isDateAllowed(prev)) setDate(prev);
                       }}
                       aria-label="পূর্বের দিন"
-                      className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
+                      className="min-h-[34px] sm:min-h-[38px] min-w-[32px] sm:min-w-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
                     >
                       <ChevronLeft className="w-4 h-4" />
                     </button>
                     <div className="relative flex-1 min-w-0">
-                      <Calendar className="w-4 h-4 text-slate-400 absolute left-2.5 sm:left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <Calendar className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         id="border-meal-date"
                         type="date"
@@ -2296,7 +2355,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           }
                           setDate(e.target.value);
                         }}
-                        className="w-full min-w-0 min-h-[40px] pl-8 sm:pl-9 pr-2 sm:pr-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                        className="w-full min-w-0 min-h-[34px] sm:min-h-[38px] pl-8 pr-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-semibold font-bn-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
                       />
                     </div>
                     <button
@@ -2307,7 +2366,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         if (isDateAllowed(next)) setDate(next);
                       }}
                       aria-label="পরের দিন"
-                      className="min-h-[40px] min-w-[36px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
+                      className="min-h-[34px] sm:min-h-[38px] min-w-[32px] sm:min-w-[36px] flex items-center justify-center rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 transition"
                     >
                       <ChevronRight className="w-4 h-4" />
                     </button>
@@ -2315,23 +2374,16 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setDate(todayDhaka)}
-                        className="min-h-[40px] px-2.5 sm:px-3 rounded-xl border border-teal-300 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
+                        className="min-h-[34px] sm:min-h-[38px] px-2.5 rounded-lg border border-teal-300 bg-teal-50 hover:bg-teal-100 text-[11px] sm:text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0 transition"
                       >
                         আজ
                       </button>
                     )}
                   </div>
-                  {dateMode !== 'any' && (
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      {dateMode === 'today_only'
-                        ? 'শুধুমাত্র আজকের তারিখে মিল এন্ট্রি অনুমোদিত।'
-                        : 'ভুল এড়াতে শুধুমাত্র আজ ও আগামীকালের তারিখে এন্ট্রি অনুমোদিত।'}
-                    </p>
-                  )}
                 </div>
 
                 {selectedMemberLeave && (
-                  <div className="px-3 py-2 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                  <div className="px-2.5 py-1.5 rounded-lg bg-amber-50/80 border border-amber-200/80 text-[11px] sm:text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
                     <span>
                       {formatBengaliDate(selectedMemberLeave.startDate).split(',')[0]} —{' '}
                       {formatBengaliDate(selectedMemberLeave.endDate).split(',')[0]} পর্যন্ত মিল অফ রয়েছে
@@ -2348,8 +2400,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 )}
 
                 {yesterdayMemberMeal && (
-                  <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-slate-500 px-0.5">
-                    <span className="font-bn-num">
+                  <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-500 px-0.5">
+                    <span className="font-bn-num truncate">
                       গতকাল: স {formatMealNum(yesterdayMemberMeal.morning)} · দু{' '}
                       {formatMealNum(yesterdayMemberMeal.noon)} · রা{' '}
                       {formatMealNum(yesterdayMemberMeal.night)}
@@ -2374,15 +2426,15 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                         );
                         notify('গতকালের মিল বসানো হয়েছে।', 'info');
                       }}
-                      className="font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                      className="font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <CopyPlus className="w-3.5 h-3.5" />
+                      <CopyPlus className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                       গতকালের মিল বসান
                     </button>
                   </div>
                 )}
 
-                {/* 3 Meal Slots with Enlarged Input Box & Tactile Quick-Tap Buttons on One Line */}
+                {/* 3 Compact Inline Meal Rows (label + input + quick buttons on one line) */}
                 <div className="divide-y divide-slate-100 border-t border-slate-100">
                   {(
                     [
@@ -2423,114 +2475,116 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       (currentNum ?? 0) !== (savedNum ?? 0) &&
                       savedNum !== null;
                     return (
-                      <div key={field.key} className="py-3 first:pt-3.5 last:pb-1 space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
+                      <div
+                        key={field.key}
+                        className="py-1.5 sm:py-2 first:pt-2 last:pb-1 flex items-center gap-1 sm:gap-2"
+                      >
+                        <div className="w-[38px] sm:w-12 shrink-0 leading-tight">
                           <label
                             htmlFor={`portal-${field.key}`}
-                            className="text-sm font-semibold text-slate-800"
+                            className="block text-xs sm:text-sm font-semibold text-slate-800"
                           >
                             {field.label}
                           </label>
                           {isChangedFromSaved && (
-                            <span className="text-[11px] font-bn-num text-slate-400">
-                              আগে: {formatMealNum(field.saved)}
+                            <span className="block text-[9.5px] sm:text-[10.5px] font-bn-num text-slate-400">
+                              আগে:{formatMealNum(field.saved)}
                             </span>
                           )}
                         </div>
 
-                        <div className="flex items-center gap-1.5 sm:gap-2">
-                          <input
-                            id={`portal-${field.key}`}
-                            type="text"
-                            inputMode="decimal"
-                            placeholder="—"
-                            value={field.value}
-                            onChange={(e) =>
-                              field.setter(sanitizeBnNumberInput(e.target.value, true))
-                            }
-                            className="w-[68px] sm:w-28 shrink-0 min-h-[42px] sm:min-h-[44px] px-1.5 sm:px-2.5 rounded-xl border-2 border-slate-300 bg-white text-base sm:text-xl font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
-                          />
+                        <input
+                          id={`portal-${field.key}`}
+                          type="text"
+                          inputMode="decimal"
+                          placeholder="—"
+                          value={field.value}
+                          onChange={(e) =>
+                            field.setter(sanitizeBnNumberInput(e.target.value, true))
+                          }
+                          className="w-[46px] sm:w-20 shrink-0 min-h-[36px] sm:min-h-[40px] px-1 sm:px-2 rounded-lg border-2 border-slate-300 bg-white text-sm sm:text-lg font-bold font-bn-num text-slate-900 text-center shadow-inner placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                        />
 
-                          <div
-                            className={`flex-1 min-w-0 grid ${
-                              isFiveButtons ? 'grid-cols-5 gap-1 sm:gap-1.5' : 'grid-cols-4 gap-1 sm:gap-2'
-                            }`}
-                          >
-                            {field.quickValues.map((qv) => {
-                              const selected =
-                                field.value !== '' && parseBnOrEnNumber(field.value) === qv;
-                              return (
-                                <button
-                                  key={qv}
-                                  type="button"
-                                  onClick={() =>
-                                    field.setter(selected ? '' : toBnDigits(String(qv)))
-                                  }
-                                  className={`min-h-[42px] sm:min-h-[44px] px-0.5 sm:px-2 rounded-xl font-bold font-bn-num border border-b-[3px] shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
-                                    isFiveButtons
-                                      ? 'text-[11.5px] sm:text-sm'
-                                      : 'text-xs sm:text-base'
-                                  } ${
-                                    selected
-                                      ? 'bg-teal-700 text-white border-teal-800 border-b-teal-950 shadow-sm'
-                                      : 'bg-gradient-to-b from-white to-slate-50 text-slate-800 border-slate-300 border-b-slate-400 hover:from-teal-50 hover:to-teal-50/70 hover:text-teal-900 hover:border-teal-400 hover:border-b-teal-600'
-                                  }`}
-                                >
-                                  {toBnDigits(String(qv))}
-                                </button>
-                              );
-                            })}
-                          </div>
+                        <div
+                          className={`flex-1 min-w-0 grid ${
+                            isFiveButtons ? 'grid-cols-5 gap-1 sm:gap-1.5' : 'grid-cols-4 gap-1 sm:gap-1.5'
+                          }`}
+                        >
+                          {field.quickValues.map((qv) => {
+                            const selected =
+                              field.value !== '' && parseBnOrEnNumber(field.value) === qv;
+                            return (
+                              <button
+                                key={qv}
+                                type="button"
+                                onClick={() =>
+                                  field.setter(selected ? '' : toBnDigits(String(qv)))
+                                }
+                                className={`min-h-[36px] sm:min-h-[40px] px-0.5 sm:px-1.5 rounded-lg font-bold font-bn-num border border-b-2 shadow-xs transition-all active:translate-y-[1px] active:border-b active:shadow-none cursor-pointer select-none ${
+                                  isFiveButtons
+                                    ? 'text-[11px] sm:text-sm'
+                                    : 'text-xs sm:text-sm'
+                                } ${
+                                  selected
+                                    ? 'bg-teal-700 text-white border-teal-800 border-b-teal-950 shadow-sm'
+                                    : 'bg-gradient-to-b from-white to-slate-50 text-slate-800 border-slate-300 border-b-slate-400 hover:from-teal-50 hover:to-teal-50/70 hover:text-teal-900 hover:border-teal-400 hover:border-b-teal-600'
+                                }`}
+                              >
+                                {toBnDigits(String(qv))}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Optional Daily Deposit (clean inline row) */}
-                <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="portal-deposit"
-                    className="text-xs sm:text-sm font-medium text-slate-700 min-w-0"
-                  >
-                    টাকা জমা <span className="text-slate-400">(ঐচ্ছিক)</span>
-                  </label>
-                  <div className="relative w-32 sm:w-44 shrink-0">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-semibold text-slate-400 pointer-events-none">
-                      ৳
-                    </span>
+                {/* Combined Update-Report Checkbox + Optional Daily Deposit Row */}
+                <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] sm:text-xs text-slate-600 cursor-pointer select-none min-w-0">
                     <input
-                      id="portal-deposit"
-                      type="text"
-                      inputMode="decimal"
-                      placeholder="০"
-                      value={depositInput}
-                      onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
-                      className="w-full min-h-[40px] pl-7 pr-3 rounded-xl border border-slate-300 bg-white text-sm sm:text-base font-bold font-bn-num text-slate-900 text-right placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                      type="checkbox"
+                      checked={markAsUpdateReport}
+                      onChange={(e) => setMarkAsUpdateReport(e.target.checked)}
+                      className="h-3.5 w-3.5 sm:h-4 sm:w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 shrink-0"
                     />
+                    <span className="truncate">
+                      আপডেট রিপোর্ট
+                      {hasExistingMealEntry && (
+                        <span className="text-slate-400 hidden sm:inline"> · পূর্বের মিল থাকায় চালু</span>
+                      )}
+                    </span>
+                  </label>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label
+                      htmlFor="portal-deposit"
+                      className="text-[11px] sm:text-xs font-medium text-slate-600 whitespace-nowrap"
+                    >
+                      জমা:
+                    </label>
+                    <div className="relative w-24 sm:w-32">
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-xs sm:text-sm font-semibold text-slate-400 pointer-events-none">
+                        ৳
+                      </span>
+                      <input
+                        id="portal-deposit"
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="০"
+                        value={depositInput}
+                        onChange={(e) => setDepositInput(sanitizeBnNumberInput(e.target.value, true))}
+                        className="w-full min-h-[34px] sm:min-h-[38px] pl-5 pr-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm font-bold font-bn-num text-slate-900 text-right placeholder:font-normal placeholder:text-slate-300 focus:outline-none focus:ring-2 focus:ring-teal-500/25 focus:border-teal-600"
+                      />
+                    </div>
                   </div>
                 </div>
-
-                {/* Quiet Update Report Checkbox */}
-                <label className="flex items-center gap-2 text-xs text-slate-600 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={markAsUpdateReport}
-                    onChange={(e) => setMarkAsUpdateReport(e.target.checked)}
-                    className="h-4 w-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-                  />
-                  <span>
-                    আপডেট রিপোর্টে যুক্ত করুন
-                    {hasExistingMealEntry && (
-                      <span className="text-slate-400"> · পূর্বের মিল থাকায় চালু</span>
-                    )}
-                  </span>
-                </label>
 
                 <button
                   type="submit"
                   disabled={!canSubmitMeal}
-                  className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
+                  className="w-full min-h-[40px] sm:min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed font-semibold text-sm sm:text-base flex items-center justify-center gap-2 transition active:scale-[0.99] cursor-pointer"
                 >
                   <Save className="w-4 h-4" />
                   {hasExistingMealEntry
@@ -2541,27 +2595,18 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 </button>
               </form>
 
-              {memberQuickSummary}
-
               {lastSavedNotice && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium space-y-2.5">
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium space-y-2">
                   <div className="flex items-start gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                     <span>{lastSavedNotice}</span>
                   </div>
-                  {lastMealWaText && (
-                    <a
-                      href={buildWhatsAppShareUrl(lastMealWaText, settings.managerWhatsApp)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="w-full min-h-[38px] px-3 py-2 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      ম্যানেজারকে WhatsApp-এ নিশ্চিতকরণ পাঠান
-                    </a>
-                  )}
+                  {lastMealWaText &&
+                    renderWhatsAppActions(lastMealWaText, 'ম্যানেজারকে WhatsApp-এ নিশ্চিতকরণ পাঠান')}
                 </div>
               )}
+
+              {memberQuickSummary}
 
               {lateEmailInfo && settings.managerEmails.trim() !== '' && (
                 <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 space-y-2.5">
@@ -3775,17 +3820,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>{leaveSavedNotice}</span>
                 </div>
-                {lastLeaveWaText && (
-                  <a
-                    href={buildWhatsAppShareUrl(lastLeaveWaText, settings.managerWhatsApp)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    ম্যানেজারকে WhatsApp-এ জানান
-                  </a>
-                )}
+                {lastLeaveWaText &&
+                  renderWhatsAppActions(lastLeaveWaText, 'ম্যানেজারকে WhatsApp-এ জানান')}
               </div>
             )}
 
@@ -4159,17 +4195,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>{bazaarSavedNotice}</span>
                 </div>
-                {lastBazaarWaText && (
-                  <a
-                    href={buildWhatsAppShareUrl(lastBazaarWaText, settings.managerWhatsApp)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="w-full min-h-[36px] px-3 py-1.5 rounded-lg bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    ম্যানেজারকে WhatsApp-এ বাজারের তথ্য পাঠান
-                  </a>
-                )}
+                {lastBazaarWaText &&
+                  renderWhatsAppActions(
+                    lastBazaarWaText,
+                    'ম্যানেজারকে WhatsApp-এ বাজারের তথ্য পাঠান'
+                  )}
               </div>
             )}
 

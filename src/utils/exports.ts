@@ -167,6 +167,34 @@ export function buildWhatsAppShareUrl(text: string, phoneNumber?: string): strin
   return `https://wa.me/?text=${encoded}`;
 }
 
+export function sanitizeWhatsAppGroupUrl(raw?: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(withScheme);
+    const host = u.hostname.toLowerCase();
+    if (
+      host !== 'chat.whatsapp.com' &&
+      host !== 'wa.me' &&
+      host !== 'api.whatsapp.com'
+    ) {
+      return '';
+    }
+    const clean = `https://${host}${u.pathname}${u.search}`;
+    if (
+      !/^https:\/\/(chat\.whatsapp\.com|wa\.me|api\.whatsapp\.com)\/[A-Za-z0-9_\-?=&/%.+]+$/.test(
+        clean
+      )
+    ) {
+      return '';
+    }
+    return clean.slice(0, 300);
+  } catch {
+    return '';
+  }
+}
+
 export function buildMailtoUrl(
   emails: string,
   subject: string,

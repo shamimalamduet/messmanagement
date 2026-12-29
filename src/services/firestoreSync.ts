@@ -46,6 +46,7 @@ import {
   createExpenseHeadsFromTemplates,
   createInitialState,
 } from '../data/initialState';
+import { sanitizeWhatsAppGroupUrl } from '../utils/exports';
 
 // ---------------------------------------------------------------------------
 // Schema-Synchronized Payload Sanitizers (matching firebase-blueprint.json)
@@ -228,6 +229,7 @@ export async function migrateStateToCloud(
       ownerId,
       managerEmails: clipStr(seed.settings.managerEmails, 300),
       managerWhatsApp: clipStr(seed.settings.managerWhatsApp, 40),
+      managerWhatsAppGroupUrl: sanitizeWhatsAppGroupUrl(seed.settings.managerWhatsAppGroupUrl),
       updatedAt: serverTimestamp(),
     },
   });
@@ -490,7 +492,7 @@ export function subscribeToMessData(
     ...fallback.settings,
     activeMonthKey: fallback.activeMonth.monthKey,
   };
-  let privateConfig = { managerEmails: '', managerWhatsApp: '' };
+  let privateConfig = { managerEmails: '', managerWhatsApp: '', managerWhatsAppGroupUrl: '' };
   let publicMembers: Member[] = [];
   let phoneByMemberId: Record<string, string> = {};
   let expenseTemplates: DefaultExpenseTemplate[] = createDefaultExpenseTemplates();
@@ -656,6 +658,7 @@ export function subscribeToMessData(
         ...workspaceSettings,
         managerEmails: privateConfig.managerEmails,
         managerWhatsApp: privateConfig.managerWhatsApp,
+        managerWhatsAppGroupUrl: privateConfig.managerWhatsAppGroupUrl,
       },
       notifications: allNotifications.slice(0, 60),
       portalPushes: allPortalPushes.slice(0, 30),
@@ -936,6 +939,9 @@ export function subscribeToMessData(
           privateConfig = {
             managerEmails: String(d.managerEmails || ''),
             managerWhatsApp: String(d.managerWhatsApp || ''),
+            managerWhatsAppGroupUrl: sanitizeWhatsAppGroupUrl(
+              String(d.managerWhatsAppGroupUrl || '')
+            ),
           };
           emitState();
         }
@@ -1992,6 +1998,7 @@ export async function saveWorkspaceSettingsToCloud(params: {
       ownerId: params.ownerId,
       managerEmails: clipStr(params.settings.managerEmails, 300),
       managerWhatsApp: clipStr(params.settings.managerWhatsApp, 40),
+      managerWhatsAppGroupUrl: sanitizeWhatsAppGroupUrl(params.settings.managerWhatsAppGroupUrl),
       updatedAt: serverTimestamp(),
     });
     await batch.commit();

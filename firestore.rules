@@ -116,11 +116,17 @@ service cloud.firestore {
 
     function isValidManagerPrivate(data, messId) {
       return data.keys().hasAll(['messId', 'ownerId', 'managerEmails', 'managerWhatsApp', 'updatedAt']) &&
-        data.keys().hasOnly(['messId', 'ownerId', 'managerEmails', 'managerWhatsApp', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'managerEmails', 'managerWhatsApp', 'managerWhatsAppGroupUrl', 'updatedAt']) &&
         data.messId == messId &&
         isValidId(data.ownerId) &&
         data.managerEmails is string && data.managerEmails.size() <= 300 &&
         data.managerWhatsApp is string && data.managerWhatsApp.size() <= 40 &&
+        (!('managerWhatsAppGroupUrl' in data) || (
+          data.managerWhatsAppGroupUrl is string &&
+          data.managerWhatsAppGroupUrl.size() <= 300 &&
+          (data.managerWhatsAppGroupUrl == '' ||
+            data.managerWhatsAppGroupUrl.matches('^https://(chat\\.whatsapp\\.com|wa\\.me|api\\.whatsapp\\.com)/[A-Za-z0-9_\\-?=&/%.+]+$'))
+        )) &&
         data.updatedAt is timestamp;
     }
 
@@ -450,7 +456,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           messExists(messId) &&
           isManagerUnlocked(messId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['managerEmails', 'managerWhatsApp', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['managerEmails', 'managerWhatsApp', 'managerWhatsAppGroupUrl', 'updatedAt']);
         allow delete: if isValidId(messId) && isValidId(docId) && messExists(messId) && isManagerUnlocked(messId);
       }
 

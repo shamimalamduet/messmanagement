@@ -148,6 +148,10 @@
           "type": "string",
           "maxLength": 40
         },
+        "managerWhatsAppGroupUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"

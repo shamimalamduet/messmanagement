@@ -158,6 +158,7 @@ export function createInitialState(): AppState {
       messName: 'মেসখাতা',
       managerEmails: '',
       managerWhatsApp: '',
+      managerWhatsAppGroupUrl: '',
       cutoffTimes: ['08:30', '10:00', '17:00'],
       morningDeadline: '10:00',
       emailOnLateUpdate: true,

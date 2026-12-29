@@ -71,6 +71,7 @@ import {
   exportMonthlyExcel,
   getBorderPortalUrl,
   playReminderChime,
+  sanitizeWhatsAppGroupUrl,
 } from '../utils/exports';
 import { formatAlignedKeyValueBlock, wrapCodeBlock } from '../utils/textTable';
 import {
@@ -197,6 +198,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [messName, setMessName] = useState(settings.messName);
   const [managerEmails, setManagerEmails] = useState(settings.managerEmails);
   const [managerWhatsApp, setManagerWhatsApp] = useState(settings.managerWhatsApp);
+  const [managerWhatsAppGroupUrl, setManagerWhatsAppGroupUrl] = useState(
+    settings.managerWhatsAppGroupUrl || ''
+  );
   const [cutoffStr, setCutoffStr] = useState(settings.cutoffTimes.join(', '));
   const [morningDeadline, setMorningDeadline] = useState(settings.morningDeadline || '10:00');
   const [scheduledStr, setScheduledStr] = useState(settings.scheduledReportTimes.join(', '));
@@ -322,6 +326,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setMessName(settings.messName);
     setManagerEmails(settings.managerEmails);
     setManagerWhatsApp(settings.managerWhatsApp);
+    setManagerWhatsAppGroupUrl(settings.managerWhatsAppGroupUrl || '');
     setCutoffStr(settings.cutoffTimes.join(', '));
     setMorningDeadline(settings.morningDeadline || '10:00');
     setScheduledStr(settings.scheduledReportTimes.join(', '));
@@ -473,6 +478,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       messName.trim() !== settings.messName.trim() ||
       managerEmails.trim() !== settings.managerEmails.trim() ||
       managerWhatsApp.trim() !== settings.managerWhatsApp.trim() ||
+      managerWhatsAppGroupUrl.trim() !== (settings.managerWhatsAppGroupUrl || '').trim() ||
       parsedCutoff !== origCutoff ||
       morningDeadline !== (settings.morningDeadline || '10:00') ||
       parsedScheduled !== origScheduled ||
@@ -508,6 +514,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     messName,
     managerEmails,
     managerWhatsApp,
+    managerWhatsAppGroupUrl,
     cutoffStr,
     morningDeadline,
     scheduledStr,
@@ -543,10 +550,20 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       onRequireManagerLogin?.();
       return;
     }
+    const rawGroupUrl = managerWhatsAppGroupUrl.trim();
+    const cleanGroupUrl = sanitizeWhatsAppGroupUrl(rawGroupUrl);
+    if (rawGroupUrl && !cleanGroupUrl) {
+      onToast(
+        'সঠিক WhatsApp গ্রুপ লিংক দিন (যেমন: https://chat.whatsapp.com/...)।',
+        'error'
+      );
+      return;
+    }
     onUpdateSettings({
       messName: messName.trim() || 'মেসখাতা',
       managerEmails: managerEmails.trim(),
       managerWhatsApp: managerWhatsApp.trim(),
+      managerWhatsAppGroupUrl: cleanGroupUrl,
       cutoffTimes: parseTimesList(cutoffStr, ['08:30', '10:00', '17:00']),
       morningDeadline: /^\d{1,2}:\d{2}$/.test(morningDeadline) ? morningDeadline : '10:00',
       emailOnLateUpdate,
@@ -1003,7 +1020,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                       মেস / হলের নাম
@@ -1029,7 +1046,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1">
-                      <MessageCircle className="w-3.5 h-3.5 text-slate-400" /> ম্যানেজার WhatsApp
+                      <MessageCircle className="w-3.5 h-3.5 text-slate-400" /> ম্যানেজার WhatsApp নম্বর
                     </label>
                     <input
                       type="text"
@@ -1038,6 +1055,21 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       placeholder="8801XXXXXXXXX"
                       className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5 flex items-center gap-1">
+                      <Link2 className="w-3.5 h-3.5 text-slate-400" /> WhatsApp গ্রুপ URL (ঐচ্ছিক)
+                    </label>
+                    <input
+                      type="url"
+                      value={managerWhatsAppGroupUrl}
+                      onChange={(e) => setManagerWhatsAppGroupUrl(e.target.value)}
+                      placeholder="https://chat.whatsapp.com/..."
+                      className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600"
+                    />
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      গ্রুপ লিংক দিলে পোর্টাল থেকে মেসেজ অটো-কপি হয়ে সরাসরি এই গ্রুপে যাবে
+                    </p>
                   </div>
                 </div>
               </section>
