@@ -1125,7 +1125,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   return (
     <div className="space-y-6 print-container">
       {/* Top Navigation Bar: Month Selector + Clean 3-Mode View Switcher */}
-      <div className="no-print bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
+      <div className="no-print bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2 sm:gap-2.5 w-full lg:w-auto">
           <div className="inline-flex items-center gap-2 text-sm font-semibold text-slate-800 shrink-0">
             <Archive className="w-4 h-4 text-teal-700" />
@@ -1138,7 +1138,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               if (viewMode === 'archive_vault') setViewMode('pdf_sheet');
             }}
             aria-label="মাস ও আর্কাইভ নির্বাচন"
-            className="flex-1 sm:flex-none min-w-0 max-w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+            className="flex-1 sm:flex-none min-w-0 max-w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
           >
             <option value="ACTIVE">
               চলতি মাস — {formatBengaliMonth(activeMonth.monthKey)} ({activeMonth.monthKey})
@@ -1153,7 +1153,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
             <button
               type="button"
               onClick={() => setSelectedMonthKey('ACTIVE')}
-              className="min-h-[38px] px-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100 whitespace-nowrap transition"
+              className="min-h-[40px] px-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs font-semibold hover:bg-amber-100 whitespace-nowrap transition"
             >
               চলতি মাসে ফিরুন
             </button>
@@ -1161,7 +1161,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
         </div>
 
         {/* Clean 3-Mode View Switcher */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full lg:w-fit overflow-x-auto">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-xl w-full lg:w-fit overflow-x-auto no-scrollbar scroll-touch snap-x">
           <button
             type="button"
             onClick={() => setViewMode('pdf_sheet')}
@@ -1248,7 +1248,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 <button
                   type="button"
                   onClick={handleExcelExport}
-                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
                   <FileSpreadsheet className="w-4 h-4 shrink-0" />
                   <span className="truncate">Excel</span>
@@ -1257,7 +1257,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 <button
                   type="button"
                   onClick={handleCsvExport}
-                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
                   <Download className="w-4 h-4 shrink-0" />
                   <span className="truncate">CSV</span>
@@ -1267,7 +1267,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   type="button"
                   onClick={handlePrintPdf}
                   disabled={exportingPdf || capturingPage !== null || sharingPageWa !== null}
-                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
                   {exportingPdf ? (
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1281,7 +1281,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   type="button"
                   onClick={() => void handleShareBothPagesWhatsApp()}
                   disabled={exportingPdf || capturingPage !== null || sharingPageWa !== null}
-                  className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
+                  className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer"
                 >
                   {sharingPageWa === 'both' ? (
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1296,55 +1296,55 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
           </div>
 
           {/* Executive Financial KPI Row (Top of Official PDF Sheet Tab) */}
-          <div className="no-print grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="no-print grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3">
             {/* Focal KPI: Meal Rate (Strictly Bazaar Cost ÷ Total Meals) */}
-            <div className="col-span-2 lg:col-span-1 bg-slate-900 border border-slate-900 rounded-2xl p-4 sm:p-5 text-white flex flex-col justify-between">
+            <div className="col-span-2 lg:col-span-1 bg-slate-900 border border-slate-900 rounded-2xl p-3.5 sm:p-5 text-white flex flex-col justify-between">
               <div className="text-xs font-medium text-slate-300">
                 মিল রেট (শুধু বাজার ÷ মিল)
               </div>
-              <div className="mt-2 text-3xl font-bold font-mono-num tracking-tight">
+              <div className="mt-1.5 sm:mt-2 text-2xl sm:text-3xl font-bold font-mono-num tracking-tight">
                 ৳{toBnDigits(calc.mealRate.toFixed(2))}
               </div>
-              <div className="mt-1.5 text-xs text-slate-300 tabular-nums">
+              <div className="mt-1 sm:mt-1.5 text-xs text-slate-300 tabular-nums">
                 মোট মিল: {toBnMeal(calc.grandMeals)} ({toBnDigits(calc.mealEatersCount)} জন) · ফিক্সড বিল বাদে
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 min-w-0">
               <div className="text-xs font-medium text-slate-500">মোট বাজার খরচ</div>
-              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono-num">
+              <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono-num truncate">
                 {formatTaka(Math.round(calc.totalBazaarCost))}
               </div>
-              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+              <div className="mt-1 text-[11px] sm:text-xs text-slate-500 tabular-nums">
                 {toBnDigits(targetMonthData.bazaarEntries.length)} টি বাজার এন্ট্রি
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 min-w-0">
               <div className="text-xs font-medium text-slate-500">গ্যাস ও ফিক্সড বিল</div>
-              <div className="mt-2 text-2xl font-bold text-amber-700 font-mono-num">
+              <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-bold text-amber-700 font-mono-num truncate">
                 {formatTaka(Math.round(calc.totalFixedExpenses))}
               </div>
-              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+              <div className="mt-1 text-[11px] sm:text-xs text-slate-500 tabular-nums">
                 {toBnDigits(calc.expenseHeadCalcs.length)} টি খরচের খাত
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 min-w-0">
               <div className="text-xs font-medium text-slate-500">সর্বমোট মাসিক খরচ</div>
-              <div className="mt-2 text-2xl font-bold text-slate-900 font-mono-num">
+              <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-bold text-slate-900 font-mono-num truncate">
                 {formatTaka(Math.round(calc.grandTotalCost))}
               </div>
-              <div className="mt-1 text-xs text-slate-500">বাজার + গ্যাস + ফিক্সড</div>
+              <div className="mt-1 text-[11px] sm:text-xs text-slate-500">বাজার + গ্যাস + ফিক্সড</div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+            <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 min-w-0">
               <div className="text-xs font-medium text-slate-500">মোট জমা (বাজার+এডভান্স)</div>
-              <div className="mt-2 text-2xl font-bold text-teal-700 font-mono-num">
+              <div className="mt-1.5 sm:mt-2 text-xl sm:text-2xl font-bold text-teal-700 font-mono-num truncate">
                 {formatTaka(Math.round(calc.grandTotalCredit))}
               </div>
-              <div className="mt-1 text-xs text-slate-500 tabular-nums">
-                ফান্ড ব্যালেন্স: {formatTaka(Math.round(calc.messNetBalance))}
+              <div className="mt-1 text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
+                ফান্ড: {formatTaka(Math.round(calc.messNetBalance))}
               </div>
             </div>
           </div>

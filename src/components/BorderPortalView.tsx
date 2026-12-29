@@ -2837,7 +2837,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('meal')}
-                  className={`py-2 px-1 text-[11px] sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`min-h-[42px] py-2 px-1 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
                     memberHistoryTab === 'meal'
                       ? 'border-teal-700 text-teal-800'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -2849,7 +2849,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('bazaar')}
-                  className={`py-2 px-1 text-[11px] sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`min-h-[42px] py-2 px-1 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
                     memberHistoryTab === 'bazaar'
                       ? 'border-amber-600 text-amber-800'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -2861,7 +2861,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('deposit')}
-                  className={`py-2 px-1 text-[11px] sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`min-h-[42px] py-2 px-1 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
                     memberHistoryTab === 'deposit'
                       ? 'border-emerald-700 text-emerald-800'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -2873,7 +2873,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setMemberHistoryTab('summary')}
-                  className={`py-2 px-1 text-[11px] sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
+                  className={`min-h-[42px] py-2 px-1 text-xs sm:text-sm font-semibold border-b-2 transition inline-flex items-center justify-center gap-1 cursor-pointer ${
                     memberHistoryTab === 'summary'
                       ? 'border-slate-800 text-slate-900'
                       : 'border-transparent text-slate-500 hover:text-slate-800'
@@ -4736,20 +4736,20 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             {formatTaka(item.amount)}
                           </div>
                           {pendingApproval && (onUpdateBazaar || onDeleteBazaar) && (
-                            <div className="flex items-center justify-end gap-1">
+                            <div className="flex items-center justify-end gap-1.5">
                               {confirmDeleteBazaarId === item.id ? (
                                 <>
                                   <button
                                     type="button"
                                     onClick={() => handleConfirmDeletePendingBazaar(item)}
-                                    className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-700 text-white text-[10px] font-bold cursor-pointer"
+                                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
                                   >
                                     মুছুন
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteBazaarId(null)}
-                                    className="px-1.5 py-0.5 rounded bg-white border border-slate-300 text-slate-700 text-[10px] font-semibold cursor-pointer"
+                                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
                                   >
                                     না
                                   </button>
@@ -4762,13 +4762,13 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                       onClick={() => startEditPendingBazaar(item)}
                                       title="এডিট করুন"
                                       aria-label="পেন্ডিং এন্ট্রি এডিট করুন"
-                                      className={`p-1 rounded border bg-white cursor-pointer ${
+                                      className={`min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg border bg-white cursor-pointer ${
                                         editingBazaarId === item.id
                                           ? 'border-teal-500 text-teal-700 bg-teal-50'
                                           : 'border-rose-200 text-slate-600 hover:text-teal-700 hover:border-teal-300'
                                       }`}
                                     >
-                                      <Pencil className="w-3 h-3" />
+                                      <Pencil className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                   {onDeleteBazaar && (
@@ -4777,9 +4777,9 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                       onClick={() => setConfirmDeleteBazaarId(item.id)}
                                       title="ডিলিট করুন"
                                       aria-label="পেন্ডিং এন্ট্রি ডিলিট করুন"
-                                      className="p-1 rounded border border-rose-200 bg-white text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                      className="min-w-[32px] min-h-[32px] inline-flex items-center justify-center rounded-lg border border-rose-200 bg-white text-rose-600 hover:bg-rose-100 cursor-pointer"
                                     >
-                                      <Trash2 className="w-3 h-3" />
+                                      <Trash2 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
                                 </>

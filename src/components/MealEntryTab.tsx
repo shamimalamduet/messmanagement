@@ -736,7 +736,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   return (
     <div className="space-y-5">
       {/* Top Context & Action Bar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 sm:gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500">
             <span className="inline-flex items-center gap-1.5 text-teal-700 font-semibold">
@@ -781,7 +781,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
             <button
               type="button"
               onClick={() => handleOpenEntryModal()}
-              className="min-h-[42px] px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 shadow-xs"
+              className="min-h-[44px] px-3 sm:px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 shadow-xs"
             >
               <Plus className="w-4 h-4 shrink-0" />
               <span className="truncate">মিল এন্ট্রি</span>
@@ -798,7 +798,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                   setConfirmCopyOpen(true);
                 }}
                 title="গতকালের সকল সক্রিয় বর্ডারের মিল কপি করুন (ছুটির সদস্য বাদে)"
-                className="min-h-[42px] px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
+                className="min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
               >
                 <CopyPlus className="w-4 h-4 text-teal-700 shrink-0" />
                 <span className="truncate">গতকাল কপি</span>
@@ -809,7 +809,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               <button
                 type="button"
                 onClick={handleOpenLeaveModal}
-                className="min-h-[42px] px-2.5 sm:px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
+                className="min-h-[44px] px-2.5 sm:px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95"
               >
                 <CalendarOff className="w-4 h-4 text-amber-700 shrink-0" />
                 <span className="truncate">
@@ -821,7 +821,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
             <button
               type="button"
               onClick={handleCopyBorderLink}
-              className={`min-h-[42px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
+              className={`min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 ${
                 borderLinkCopied
                   ? 'bg-emerald-600 border-emerald-600 text-white'
                   : 'bg-teal-50 border-teal-200 text-teal-800 hover:bg-teal-100'
@@ -841,7 +841,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               type="button"
               onClick={() => onChangeDate(shiftDateString(selectedDate, -1))}
               aria-label="পূর্বের দিন"
-              className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:scale-95 transition shrink-0"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:scale-95 transition shrink-0"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -853,7 +853,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
                 value={selectedDate}
                 onChange={(e) => e.target.value && onChangeDate(e.target.value)}
                 aria-label="তারিখ নির্বাচন"
-                className="w-full min-w-0 min-h-[42px] pl-9 pr-2.5 sm:pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 tabular-nums"
+                className="w-full min-w-0 min-h-[44px] pl-9 pr-2.5 sm:pr-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-600 tabular-nums"
               />
             </div>
 
@@ -861,7 +861,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               type="button"
               onClick={() => onChangeDate(shiftDateString(selectedDate, 1))}
               aria-label="পরের দিন"
-              className="min-h-[42px] min-w-[40px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:scale-95 transition shrink-0"
+              className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 active:scale-95 transition shrink-0"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -870,7 +870,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               <button
                 type="button"
                 onClick={() => onChangeDate(todayDhaka)}
-                className="min-h-[42px] px-3 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 whitespace-nowrap shrink-0 transition"
+                className="min-h-[44px] px-3 rounded-xl border border-teal-200 bg-teal-50 text-teal-800 text-xs font-semibold hover:bg-teal-100 whitespace-nowrap shrink-0 transition"
               >
                 আজ
               </button>

@@ -1182,7 +1182,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('bazaar')}
-          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
+          className={`min-h-[46px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'bazaar'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -1201,7 +1201,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('deposits')}
-          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
+          className={`min-h-[46px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'deposits'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -1220,7 +1220,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('fund')}
-          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
+          className={`min-h-[46px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'fund'
               ? 'bg-amber-600 text-white'
               : 'text-slate-700 hover:bg-amber-50 hover:text-amber-900'
@@ -1232,7 +1232,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         <button
           type="button"
           onClick={() => setSubView('roster')}
-          className={`min-h-[44px] px-1.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-[11px] sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
+          className={`min-h-[46px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
             subView === 'roster'
               ? 'bg-teal-700 text-white'
               : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
@@ -1245,8 +1245,8 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
       {/* SUBVIEW 1: Daily Bazaar & Gas Cylinder Entry */}
       {subView === 'bazaar' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6">
             <h3 className="text-lg font-bold text-slate-900">আজকের বাজার এন্ট্রি</h3>
             <p className="text-xs text-slate-600 mt-1">
               মিল রেট শুধুমাত্র বাজার খরচের উপর নির্ভর করে; গ্যাস সিলিন্ডার সিলেক্ট করলে দাম সরাসরি মাসিক সামারির মোট খরচের হিসাবে যুক্ত হবে।
@@ -1575,22 +1575,22 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
               {/* Search & Filter Row */}
               {sortedBazaar.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
-                  <div className="sm:col-span-5 relative">
+                <div className="grid grid-cols-2 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
+                  <div className="col-span-2 sm:col-span-5 relative">
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
                       value={bazaarSearch}
                       onChange={(e) => setBazaarSearch(e.target.value)}
                       placeholder="খুঁজুন (বিবরণ, নাম, টাকা)..."
-                      className="w-full min-h-[36px] pl-8 pr-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="w-full min-h-[42px] sm:min-h-[38px] pl-8 pr-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                   </div>
                   <div className="sm:col-span-4">
                     <select
                       value={bazaarMemberFilter}
                       onChange={(e) => setBazaarMemberFilter(e.target.value)}
-                      className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
+                      className="w-full min-h-[42px] sm:min-h-[38px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
                     >
                       <option value="ALL">সব সদস্য</option>
                       {activeMembers.map((m) => (
@@ -1608,7 +1608,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                           e.target.value as 'ALL' | 'bazaar' | 'gas' | 'pocket' | 'advance' | 'pending'
                         )
                       }
-                      className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
+                      className="w-full min-h-[42px] sm:min-h-[38px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
                     >
                       <option value="ALL">সব ধরন</option>
                       <option value="pending">এপ্রুভাল বাকি</option>
@@ -1647,7 +1647,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   type="button"
                   onClick={handleDownloadBazaarPng}
                   disabled={downloadingBazaarPng}
-                  className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                  className="min-h-[42px] px-3 sm:px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {downloadingBazaarPng ? (
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1660,7 +1660,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   type="button"
                   onClick={handleShareBazaarWhatsApp}
                   disabled={sharingBazaarWa}
-                  className="min-h-[38px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
+                  className="min-h-[42px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#16A34A] hover:bg-[#15803D] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer"
                 >
                   {sharingBazaarWa ? (
                     <Loader2 className="w-4 h-4 animate-spin shrink-0" />
@@ -1710,15 +1710,15 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   : 'আপনার সার্চ বা ফিল্টারের সাথে মিল পাওয়া যায়নি।'}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
+              <div className="overflow-x-auto scroll-touch">
+                <table className="w-full min-w-[540px] text-sm text-left">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
-                      <th className="py-3 px-4">তারিখ</th>
-                      <th className="py-3 px-3">সদস্য</th>
-                      <th className="py-3 px-3">বিবরণ ও উৎস</th>
-                      <th className="py-3 px-3 text-right">টাকা</th>
-                      <th className="py-3 px-3 text-right">অ্যাকশন</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-4">তারিখ</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3">সদস্য</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3">বিবরণ ও উৎস</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3 text-right">টাকা</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3 text-right">অ্যাকশন</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1836,7 +1836,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                                       ? 'এপ্রুভ করতে ম্যানেজার লগইন করুন'
                                       : 'চূড়ান্ত হিসেবে এপ্রুভ করুন'
                                   }
-                                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
+                                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   এপ্রুভ
@@ -1884,7 +1884,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
       {/* SUBVIEW 2: Member Deposits Ledger */}
       {subView === 'deposits' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
+          <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6">
             <h3 className="text-lg font-bold text-slate-900">সদস্যের এডভান্স ও টাকা জমা</h3>
             <p className="text-xs text-slate-600 mt-1">
               কোনো বর্ডার মেসে এডভান্স বা নগদ টাকা জমা দিলে এখানে এন্ট্রি দিন — পরবর্তীতে এই টাকা দিয়ে বাজার করতে পারবেন।
@@ -1958,7 +1958,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           </section>
 
           <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-            <div className="p-5 border-b border-slate-100 space-y-3">
+            <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">চলতি মাসের শুধু জমা তালিকা</h3>
@@ -1989,14 +1989,14 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                       value={depSearch}
                       onChange={(e) => setDepSearch(e.target.value)}
                       placeholder="খুঁজুন (নাম, মন্তব্য, টাকা)..."
-                      className="w-full min-h-[36px] pl-8 pr-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="w-full min-h-[42px] sm:min-h-[38px] pl-8 pr-3 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-sm sm:text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                   </div>
                   <div className="sm:col-span-5">
                     <select
                       value={depMemberFilter}
                       onChange={(e) => setDepMemberFilter(e.target.value)}
-                      className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
+                      className="w-full min-h-[42px] sm:min-h-[38px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
                     >
                       <option value="ALL">সব সদস্য</option>
                       {activeMembers.map((m) => (
@@ -2097,15 +2097,15 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   : 'আপনার সার্চ বা ফিল্টারের সাথে মিল পাওয়া যায়নি।'}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm text-left">
+              <div className="overflow-x-auto scroll-touch">
+                <table className="w-full min-w-[500px] text-sm text-left">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
-                      <th className="py-3 px-4">তারিখ</th>
-                      <th className="py-3 px-3">সদস্য</th>
-                      <th className="py-3 px-3">মন্তব্য</th>
-                      <th className="py-3 px-3 text-right">টাকা</th>
-                      <th className="py-3 px-3 text-right">অ্যাকশন</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-4">তারিখ</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3">সদস্য</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3">মন্তব্য</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3 text-right">টাকা</th>
+                      <th className="py-2.5 sm:py-3 px-2.5 sm:px-3 text-right">অ্যাকশন</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -2179,7 +2179,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                                       ? 'এপ্রুভ করতে ম্যানেজার লগইন করুন'
                                       : 'চূড়ান্ত হিসেবে এপ্রুভ করুন'
                                   }
-                                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
+                                  className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
                                   এপ্রুভ

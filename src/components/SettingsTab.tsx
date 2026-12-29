@@ -1031,32 +1031,35 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   return (
     <div className="space-y-5">
       {/* Clean Page Header */}
-      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-1">
+      <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-2.5 sm:gap-3 pb-0.5 sm:pb-1">
         <div>
-          <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+          <h2 className="text-lg sm:text-2xl font-bold tracking-tight text-slate-900">
             সেটিংস ও সিস্টেম নিয়ন্ত্রণ
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
             মেস পরিচিতি, নোটিফিকেশন, বর্ডার, খরচের খাত, রোস্টার এবং নিরাপত্তা এক জায়গা থেকে পরিচালনা করুন
           </p>
         </div>
-        <div className="flex items-center gap-4 text-xs text-slate-500 font-medium tabular-nums shrink-0">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 font-medium tabular-nums shrink-0">
           <span>
             সক্রিয় বর্ডার: <strong className="text-slate-900">{toBnDigits(activeMemberCount)}</strong>
           </span>
-          <span className="text-slate-300">|</span>
+          <span className="text-slate-300 hidden sm:inline">|</span>
           <span>
             খরচের খাত: <strong className="text-slate-900">{toBnDigits(activeTemplateCount)}</strong>
           </span>
-          <span className="text-slate-300">|</span>
+          <span className="text-slate-300 hidden sm:inline">|</span>
           <span>
             মাস: <strong className="text-slate-900">{formatBengaliMonth(activeMonth.monthKey)}</strong>
           </span>
         </div>
       </header>
 
-      {/* Mobile Category Tabs */}
-      <nav aria-label="সেটিংস ক্যাটাগরি" className="lg:hidden flex gap-1.5 overflow-x-auto pb-1">
+      {/* Mobile Category Tabs (Edge-to-edge swipeable) */}
+      <nav
+        aria-label="সেটিংস ক্যাটাগরি"
+        className="lg:hidden flex gap-1.5 overflow-x-auto no-scrollbar scroll-touch snap-x snap-mandatory -mx-2.5 px-2.5 pb-1"
+      >
         {CATEGORIES.map((cat) => {
           const Icon = cat.icon;
           const isActive = activeCategory === cat.id;
@@ -1065,9 +1068,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               key={cat.id}
               type="button"
               onClick={() => setActiveCategory(cat.id)}
-              className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer ${
+              className={`snap-start min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer ${
                 isActive
-                  ? 'bg-teal-700 text-white'
+                  ? 'bg-teal-700 text-white shadow-xs'
                   : 'bg-white border border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
@@ -1147,7 +1150,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {activeCategory === 'general' && (
             <div className="bg-white border border-slate-200 rounded-2xl divide-y divide-slate-100">
               {/* Mess & Manager Profile */}
-              <section className="p-5 sm:p-6 space-y-4">
+              <section className="p-4 sm:p-6 space-y-4">
                 <div>
                   <h3 className="text-base font-bold text-slate-900">মেস ও ম্যানেজার পরিচিতি</h3>
                   <p className="text-xs text-slate-500 mt-0.5">
@@ -1957,7 +1960,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           {activeCategory === 'members' && (
             <div className="bg-white border border-slate-200 rounded-2xl">
               {/* Members Management */}
-              <section className="p-5 sm:p-6 space-y-4">
+              <section className="p-4 sm:p-6 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
@@ -2028,18 +2031,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       placeholder="নতুন মেম্বারের নাম..."
                       value={newMemberName}
                       onChange={(e) => setNewMemberName(e.target.value)}
-                      className="flex-1 min-w-0 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="flex-1 min-w-0 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                     <input
                       type="text"
                       placeholder="মোবাইল নম্বর (ঐচ্ছিক)"
                       value={newMemberPhone}
                       onChange={(e) => setNewMemberPhone(e.target.value)}
-                      className="sm:w-44 min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="sm:w-44 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                     <button
                       type="submit"
-                      className="sm:w-auto min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer shrink-0"
+                      className="sm:w-auto min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition cursor-pointer shrink-0"
                     >
                       <Plus className="w-4 h-4" />
                       যুক্ত করুন
@@ -2123,14 +2126,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                               type="text"
                               value={editName}
                               onChange={(e) => setEditName(e.target.value)}
-                              className="flex-1 min-w-[140px] min-h-[38px] px-2.5 rounded-lg border border-teal-500 text-sm"
+                              className="w-full sm:flex-1 sm:min-w-[140px] min-h-[42px] px-2.5 rounded-lg border border-teal-500 text-sm"
                             />
                             <input
                               type="text"
                               value={editPhone}
                               placeholder="ফোন"
                               onChange={(e) => setEditPhone(e.target.value)}
-                              className="w-32 min-h-[38px] px-2.5 rounded-lg border border-slate-300 text-xs font-mono-num"
+                              className="flex-1 sm:flex-none sm:w-32 min-w-0 min-h-[42px] px-2.5 rounded-lg border border-slate-300 text-sm font-mono-num"
                             />
                             <button
                               type="button"
@@ -2695,14 +2698,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                         key={opt.id}
                         type="button"
                         onClick={() => setItemPickerMode(opt.id)}
-                        className={`min-h-[48px] px-2.5 py-2 rounded-xl border text-center transition cursor-pointer ${
+                        className={`min-h-[50px] px-1.5 sm:px-2.5 py-2 rounded-xl border text-center transition cursor-pointer ${
                           itemPickerMode === opt.id
                             ? 'bg-teal-50 border-teal-600 text-teal-900 ring-1 ring-teal-600'
                             : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                         }`}
                       >
                         <div className="text-sm font-bold leading-none mb-1">{opt.sample}</div>
-                        <div className="text-[11px] font-semibold">{opt.label}</div>
+                        <div className="text-[11px] font-semibold leading-tight">{opt.label}</div>
                       </button>
                     ))}
                   </div>
@@ -2715,7 +2718,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       type="button"
                       onClick={() => setShowNewIconPicker((prev) => !prev)}
                       title="আইকন নির্বাচন করুন"
-                      className="min-w-[46px] min-h-[40px] px-2 rounded-lg border border-slate-300 bg-white hover:border-teal-500 text-lg flex items-center justify-center cursor-pointer shrink-0"
+                      className="min-w-[46px] min-h-[44px] px-2 rounded-lg border border-slate-300 bg-white hover:border-teal-500 text-lg flex items-center justify-center cursor-pointer shrink-0"
                     >
                       {newItemIcon || '🛍️'}
                     </button>
@@ -2730,12 +2733,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                           handleAddCatalogItem();
                         }
                       }}
-                      className="flex-1 min-w-0 min-h-[40px] px-3 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/25"
+                      className="flex-1 min-w-0 min-h-[44px] px-3 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-teal-500/25"
                     />
                     <button
                       type="button"
                       onClick={handleAddCatalogItem}
-                      className="min-h-[40px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      className="min-h-[44px] px-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
                     >
                       <Plus className="w-4 h-4" />
                       যোগ
@@ -2847,9 +2850,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                                 type="button"
                                 onClick={() => startEditCatalogItem(item)}
                                 title="এডিট"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 cursor-pointer"
+                                aria-label={`${item.name} এডিট`}
+                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-teal-700 hover:bg-teal-50 cursor-pointer"
                               >
-                                <Edit3 className="w-3.5 h-3.5" />
+                                <Edit3 className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
@@ -2857,9 +2861,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                                   setCatalogItems((prev) => prev.filter((it) => it.id !== item.id))
                                 }
                                 title="মুছুন"
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                aria-label={`${item.name} মুছুন`}
+                                className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
                           </div>
@@ -3273,6 +3278,34 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 className="flex-1 min-h-[44px] px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition"
               >
                 আর্কাইভ ও রিসেট করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Sticky Unsaved Changes Bar (sits cleanly above bottom nav) */}
+      {hasUnsavedChanges && (
+        <div className="no-print lg:hidden fixed bottom-[calc(4.15rem+env(safe-area-inset-bottom))] left-2.5 right-2.5 z-30">
+          <div className="bg-amber-50/98 backdrop-blur-md border border-amber-300 rounded-2xl px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2.5">
+            <span className="text-xs font-bold text-amber-950 truncate">
+              অসংরক্ষিত পরিবর্তন রয়েছে
+            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={syncDraftsFromSettings}
+                className="min-h-[38px] px-3 rounded-xl border border-amber-300 bg-white text-xs font-semibold text-slate-700 cursor-pointer"
+              >
+                বাতিল
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAllSettings}
+                className="min-h-[38px] px-3.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                সেভ করুন
               </button>
             </div>
           </div>

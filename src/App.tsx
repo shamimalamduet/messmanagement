@@ -3352,12 +3352,12 @@ export default function App() {
           </div>
         </div>
 
-        {/* Mobile Compact Top App Bar (52px height) */}
-        <div className="flex md:hidden h-[52px] px-3 items-center justify-between gap-2">
+        {/* Mobile Compact Top App Bar (54px height) */}
+        <div className="flex md:hidden h-[54px] px-3 items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setActiveTab('entry')}
-            className="min-w-0 flex-1 text-left text-base font-bold tracking-tight text-slate-900 truncate"
+            className="min-w-0 flex-1 text-left text-base font-bold tracking-tight text-slate-900 truncate py-1"
           >
             {state.settings.messName}
           </button>
@@ -3368,7 +3368,7 @@ export default function App() {
                 type="button"
                 onClick={() => setShowManagerLoginModal(true)}
                 aria-label="ম্যানেজার আনলক"
-                className="min-h-[38px] min-w-[38px] px-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 inline-flex items-center justify-center"
+                className="min-h-[40px] min-w-[40px] px-2 rounded-xl border border-amber-300 bg-amber-50 text-amber-800 inline-flex items-center justify-center active:scale-95 transition"
               >
                 <Lock className="w-4 h-4" />
               </button>
@@ -3377,7 +3377,7 @@ export default function App() {
               type="button"
               onClick={() => setNotifOpen(true)}
               aria-label="নোটিফিকেশন"
-              className="min-h-[38px] min-w-[38px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+              className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 active:scale-95 transition"
             >
               <Bell className="w-4 h-4" />
               {unreadCount > 0 && (
@@ -3391,7 +3391,7 @@ export default function App() {
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 w-full max-w-7xl mx-auto px-3 sm:px-6 pt-4 sm:pt-5 pb-24 md:pb-12 overflow-x-clip">
+      <main className="flex-1 w-full max-w-7xl mx-auto px-2.5 sm:px-6 pt-3 sm:pt-5 pb-24 md:pb-12 overflow-x-clip">
         {isManagerLocked && (
           <div className="no-print mb-4 px-3.5 sm:px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
             <span className="inline-flex items-start sm:items-center gap-1.5 font-medium leading-relaxed">
@@ -3613,9 +3613,9 @@ export default function App() {
       {/* Fixed Mobile Bottom Navigation Bar (4 Tabs, Thumb-Zone Friendly) */}
       <nav
         aria-label="মোবাইল নেভিগেশন"
-        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+        className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-2px_12px_rgba(15,23,42,0.05)] pb-safe"
       >
-        <div className="grid grid-cols-4 h-[58px]">
+        <div className="grid grid-cols-4 h-[60px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -3624,12 +3624,18 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] transition-colors ${
+                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] active:bg-slate-100/70 transition-colors cursor-pointer ${
                   isActive ? 'text-teal-700' : 'text-slate-500 hover:text-slate-900'
                 }`}
               >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-teal-700"
+                  />
+                )}
                 <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
-                <span className="text-xs font-semibold leading-none whitespace-nowrap">
+                <span className={`text-[11px] leading-none whitespace-nowrap ${isActive ? 'font-bold' : 'font-semibold'}`}>
                   {item.mobileLabel}
                 </span>
               </button>
@@ -3686,7 +3692,7 @@ export default function App() {
             if (e.target === e.currentTarget) setShowManagerLoginModal(false);
           }}
         >
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-6 space-y-4 shadow-2xl">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 sm:p-6 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
@@ -3701,7 +3707,7 @@ export default function App() {
                 type="button"
                 onClick={() => setShowManagerLoginModal(false)}
                 aria-label="বন্ধ করুন"
-                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100"
+                className="p-2 rounded-lg text-slate-400 hover:bg-slate-100"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3709,7 +3715,7 @@ export default function App() {
             <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
               এডিট, ডিলিট, মাস রিসেট, ব্যাকআপ রিস্টোর ও সেটিংস পরিবর্তনের জন্য অনুমোদিত ম্যানেজার
               Google অ্যাকাউন্ট (
-              <strong className="font-mono-num text-slate-900">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>)
+              <strong className="font-mono-num text-slate-900 break-all">{BOOTSTRAPPED_ADMIN_EMAIL}</strong>)
               দিয়ে সাইন ইন করুন।
             </p>
             {authUser?.email && !isAuthenticatedAdmin && (
@@ -3722,7 +3728,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setShowManagerLoginModal(false)}
-                className="flex-1 min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700"
+                className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs sm:text-sm font-semibold text-slate-700"
               >
                 বাতিল
               </button>
@@ -3730,7 +3736,7 @@ export default function App() {
                 type="button"
                 disabled={authLoading}
                 onClick={() => void handleSignInWithGoogle()}
-                className="flex-[1.6] min-h-[42px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2"
+                className="flex-[1.6] min-h-[44px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-60 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2"
               >
                 {authLoading ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -3751,7 +3757,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed bottom-20 md:bottom-6 right-4 left-4 md:left-auto md:max-w-sm z-50 flex justify-center md:justify-end pointer-events-none"
+          className="no-print fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-6 right-3 left-3 md:left-auto md:max-w-sm z-50 flex justify-center md:justify-end pointer-events-none"
         >
           <div
             className={`pointer-events-auto px-4 py-3 rounded-xl shadow-lg border text-sm font-semibold flex items-center gap-2 ${
