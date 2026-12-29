@@ -181,7 +181,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'messId', 'ownerId', 'monthKey', 'date', 'memberId', 'category',
           'description', 'amount', 'advanceAmount', 'cashAmount',
-          'linkedDepositId', 'receiptImage', 'submittedByUid', 'createdAt'
+          'linkedDepositId', 'receiptImage', 'approvalStatus', 'submittedByUid', 'createdAt'
         ]) &&
         data.messId == messId &&
         isValidId(data.ownerId) &&
@@ -195,6 +195,7 @@ service cloud.firestore {
         (!('cashAmount' in data) || (data.cashAmount is number && data.cashAmount >= 0 && data.cashAmount <= 10000000)) &&
         data.linkedDepositId is string && data.linkedDepositId.size() <= 128 &&
         (!('receiptImage' in data) || (data.receiptImage is string && data.receiptImage.size() <= 180000)) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved']) &&
         isValidId(data.submittedByUid) &&
         data.createdAt is timestamp;
     }
@@ -206,7 +207,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'messId', 'ownerId', 'monthKey', 'date', 'memberId',
-          'amount', 'note', 'source', 'submittedByUid', 'createdAt'
+          'amount', 'note', 'source', 'approvalStatus', 'submittedByUid', 'createdAt'
         ]) &&
         data.messId == messId &&
         isValidId(data.ownerId) &&
@@ -216,6 +217,7 @@ service cloud.firestore {
         data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
         data.note is string && data.note.size() <= 200 &&
         data.source in ['home_entry', 'bazaar', 'manual'] &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved']) &&
         isValidId(data.submittedByUid) &&
         data.createdAt is timestamp;
     }
@@ -532,7 +534,7 @@ service cloud.firestore {
         allow delete: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
       }
 
-      // Bazaar Entries (Create open for borders; edit/delete protected by Manager Lock)
+      // Bazaar Entries (Create open for borders as pending; edit/approve/delete protected by Manager Lock)
       match /bazaar/{bazaarId} {
         allow get: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -541,7 +543,8 @@ service cloud.firestore {
           isValidBazaar(incoming(), messId) &&
           incoming().createdAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          (isManagerUnlocked(messId) || ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending'));
         allow update: if isValidId(messId) &&
           isValidId(bazaarId) &&
           isValidBazaar(incoming(), messId) &&
@@ -552,12 +555,12 @@ service cloud.firestore {
           messExists(messId) &&
           isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'date', 'memberId', 'category', 'description', 'amount', 'advanceAmount', 'cashAmount', 'linkedDepositId', 'receiptImage', 'submittedByUid'
+            'date', 'memberId', 'category', 'description', 'amount', 'advanceAmount', 'cashAmount', 'linkedDepositId', 'receiptImage', 'approvalStatus', 'submittedByUid'
           ]);
         allow delete: if isValidId(messId) && isValidId(bazaarId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
-      // Deposits (Create open for border bazaar/home deposit; edit/delete protected by Manager Lock)
+      // Deposits (Create open for border bazaar/home deposit as pending; edit/approve/delete protected by Manager Lock)
       match /deposits/{depositId} {
         allow get: if isValidId(messId) && isValidId(depositId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -566,7 +569,8 @@ service cloud.firestore {
           isValidDeposit(incoming(), messId) &&
           incoming().createdAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          (isManagerUnlocked(messId) || ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending'));
         allow update: if isValidId(messId) &&
           isValidId(depositId) &&
           isValidDeposit(incoming(), messId) &&
@@ -577,7 +581,7 @@ service cloud.firestore {
           messExists(messId) &&
           isManagerUnlocked(messId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'date', 'memberId', 'amount', 'note', 'source', 'submittedByUid'
+            'date', 'memberId', 'amount', 'note', 'source', 'approvalStatus', 'submittedByUid'
           ]);
         allow delete: if isValidId(messId) && isValidId(depositId) && messExists(messId) && isManagerUnlocked(messId);
       }

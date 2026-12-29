@@ -32,6 +32,8 @@ import {
   addDepositToCloud,
   addFundTransactionToCloud,
   addMealLeaveToCloud,
+  approveBazaarInCloud,
+  approveDepositInCloud,
   archiveAndResetMonthInCloud,
   clearAllNotificationsInCloud,
   collectMonthlyEstablishmentBatchToCloud,
@@ -667,6 +669,7 @@ export default function App() {
       depositNote?: string;
       forceUpdateLog?: boolean;
       isExistingEdit?: boolean;
+      requireDepositApproval?: boolean;
     }) => {
       const member = state.members.find((m) => m.id === payload.memberId);
       if (!member) return { saved: false, shouldOfferEmail: false };
@@ -858,6 +861,8 @@ export default function App() {
           nextLogsByDate[payload.date] = [...prevLogs, createdUpdateLog];
         }
 
+        const depositApprovalStatus: 'pending' | 'approved' =
+          payload.requireDepositApproval ? 'pending' : 'approved';
         const nextDeposits = hasDeposit
           ? [
               ...prev.activeMonth.deposits,
@@ -868,6 +873,7 @@ export default function App() {
                 amount: payload.depositAmount!,
                 note: payload.depositNote || 'দৈনিক জমা',
                 source: 'home_entry' as const,
+                approvalStatus: depositApprovalStatus,
                 createdAt: nowIso,
               },
             ]
@@ -886,6 +892,17 @@ export default function App() {
             shouldOfferEmail,
             relatedDate: payload.date,
           });
+        } else if (hasDeposit && payload.requireDepositApproval) {
+          nextNotifications.unshift({
+            id: `notif_dep_${nowMs}`,
+            title: '💰 নতুন নগদ জমা (এপ্রুভালের অপেক্ষায়)',
+            message: `${member.name} — ৳${toBnDigits(payload.depositAmount!)} (${payload.depositNote || 'দৈনিক জমা'})`,
+            date: payload.date,
+            time: nowDhakaTime,
+            type: 'bazaar',
+            read: false,
+            relatedDate: payload.date,
+          });
         }
 
         return {
@@ -900,6 +917,20 @@ export default function App() {
           notifications: nextNotifications.slice(0, 60),
         };
       });
+
+      const pendingDepNotification =
+        !createdUpdateLog && hasDeposit && payload.requireDepositApproval
+          ? {
+              id: `notif_dep_${nowMs}`,
+              title: '💰 নতুন নগদ জমা (এপ্রুভালের অপেক্ষায়)',
+              message: `${member.name} — ৳${toBnDigits(payload.depositAmount!)} (${payload.depositNote || 'দৈনিক জমা'})`,
+              date: payload.date,
+              time: nowDhakaTime,
+              type: 'bazaar' as const,
+              shouldOfferEmail: false,
+              relatedDate: payload.date,
+            }
+          : undefined;
 
       // Persist to Firestore in real time
       runCloudWrite(
@@ -923,6 +954,7 @@ export default function App() {
                   id: depositId,
                   amount: payload.depositAmount!,
                   note: payload.depositNote || 'দৈনিক জমা',
+                  approvalStatus: payload.requireDepositApproval ? 'pending' : 'approved',
                 }
               : undefined,
             updateLog: createdUpdateLog,
@@ -937,7 +969,7 @@ export default function App() {
                   shouldOfferEmail,
                   relatedDate: payload.date,
                 }
-              : undefined,
+              : pendingDepNotification,
           });
         })()
       );
@@ -954,11 +986,31 @@ export default function App() {
           url: '/',
         });
       }
+      if (hasDeposit && payload.requireDepositApproval) {
+        void sendBackendWebPush({
+          target: 'manager',
+          title: `💰 নতুন জমা (এপ্রুভাল বাকি) — ${state.settings.messName}`,
+          message: `${member.name} — ৳${toBnDigits(payload.depositAmount!)}`,
+          silent: !state.settings.reminderSound,
+          tag: `messkhata_mgr_dep_${depositId}`,
+          url: '/',
+        });
+      }
 
       if (hasMealSubmission && hasDeposit) {
-        showToast('✅ মিল এবং টাকা জমা সফলভাবে সেভ হয়েছে!', 'success');
+        showToast(
+          payload.requireDepositApproval
+            ? '✅ মিল সেভ হয়েছে; নগদ জমা ম্যানেজারের এপ্রুভালের জন্য পাঠানো হয়েছে!'
+            : '✅ মিল এবং টাকা জমা সফলভাবে সেভ হয়েছে!',
+          'success'
+        );
       } else if (hasDeposit) {
-        showToast('✅ আজকের টাকা জমা সফলভাবে সেভ হয়েছে!', 'success');
+        showToast(
+          payload.requireDepositApproval
+            ? '⏳ টাকা জমা ম্যানেজারের এপ্রুভালের জন্য পাঠানো হয়েছে!'
+            : '✅ আজকের টাকা জমা সফলভাবে সেভ হয়েছে!',
+          'success'
+        );
       } else if (lateCheck.isLate) {
         showToast('⏰ লেট এন্ট্রি হিসেবে মিল সেভ ও আপডেট রিপোর্টে যুক্ত হয়েছে!', 'info');
       } else {
@@ -994,7 +1046,11 @@ export default function App() {
       advanceAmount?: number;
       cashAmount?: number;
       receiptImage?: string;
+      requiresApproval?: boolean;
     }) => {
+      const approvalStatus: 'pending' | 'approved' = entry.requiresApproval
+        ? 'pending'
+        : 'approved';
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
       const nowDhakaTime = getDhakaTimeString();
@@ -1057,14 +1113,17 @@ export default function App() {
           ? entryMonthKey
           : state.activeMonth.monthKey;
 
-      const gasSync = isGas
-        ? applyGasExpenseDelta(state.activeMonth.expenseHeads, totalAmt)
-        : { nextHeads: state.activeMonth.expenseHeads, changedHead: null, order: 0 };
+      const gasSync =
+        isGas && approvalStatus === 'approved'
+          ? applyGasExpenseDelta(state.activeMonth.expenseHeads, totalAmt)
+          : { nextHeads: state.activeMonth.expenseHeads, changedHead: null, order: 0 };
 
       setState((prev) => {
-        const innerGas = isGas
-          ? applyGasExpenseDelta(prev.activeMonth.expenseHeads, totalAmt)
-          : { nextHeads: prev.activeMonth.expenseHeads };
+        const innerGas =
+          isGas && approvalStatus === 'approved'
+            ? applyGasExpenseDelta(prev.activeMonth.expenseHeads, totalAmt)
+            : { nextHeads: prev.activeMonth.expenseHeads };
+        const pendingSuffix = approvalStatus === 'pending' ? ' (এপ্রুভালের অপেক্ষায়)' : '';
         return {
           ...prev,
           activeMonth: {
@@ -1084,6 +1143,7 @@ export default function App() {
                 cashAmount: cashAmt,
                 linkedDepositId,
                 receiptImage: entry.receiptImage,
+                approvalStatus,
                 createdAt: nowIso,
               },
             ],
@@ -1098,6 +1158,7 @@ export default function App() {
                       amount: cashAmt,
                       note: depNote,
                       source: 'bazaar',
+                      approvalStatus,
                       createdAt: nowIso,
                     },
                   ]
@@ -1106,10 +1167,12 @@ export default function App() {
           notifications: [
             {
               id: `notif_${nowMs}`,
-              title: isGas ? '🔥 নতুন গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 নতুন বাজার এন্ট্রি',
+              title: isGas
+                ? `🔥 নতুন গ্যাস সিলিন্ডার এন্ট্রি${pendingSuffix}`
+                : `🛒 নতুন বাজার এন্ট্রি${pendingSuffix}`,
               message: isSplit
-                ? `${memberName} — ${cleanDesc} (মোট ৳${toBnDigits(totalAmt)}: এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)})`
-                : `${memberName} — ${cleanDesc} (৳${toBnDigits(totalAmt)})`,
+                ? `${memberName} — ${cleanDesc} (মোট ৳${toBnDigits(totalAmt)}: এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)})${pendingSuffix}`
+                : `${memberName} — ${cleanDesc} (৳${toBnDigits(totalAmt)})${pendingSuffix}`,
               date: entry.date,
               time: nowDhakaTime,
               type: 'bazaar' as const,
@@ -1142,6 +1205,7 @@ export default function App() {
             linkedDepositAmount: cashAmt > 0 ? cashAmt : undefined,
             linkedDepositNote: depNote,
             receiptImage: entry.receiptImage,
+            approvalStatus,
             dhakaTime: nowDhakaTime,
           });
           if (gasSync.changedHead) {
@@ -1155,14 +1219,29 @@ export default function App() {
         })()
       );
 
+      if (approvalStatus === 'pending') {
+        void sendBackendWebPush({
+          target: 'manager',
+          title: isGas
+            ? `🔥 নতুন গ্যাস এন্ট্রি (এপ্রুভাল বাকি) — ${state.settings.messName}`
+            : `🛒 নতুন বাজার এন্ট্রি (এপ্রুভাল বাকি) — ${state.settings.messName}`,
+          message: `${memberName} — ${cleanDesc} (৳${toBnDigits(totalAmt)})`,
+          silent: !state.settings.reminderSound,
+          tag: `messkhata_mgr_baz_${bazaarId}`,
+          url: '/',
+        });
+      }
+
       showToast(
-        isSplit
-          ? `✅ মোট ৳${toBnDigits(totalAmt)} সংরক্ষিত — এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)} (জমায় যুক্ত)!`
-          : isGas
-            ? '🔥 গ্যাস সিলিন্ডার যুক্ত ও মাসিক খরচের হিসাবে আপডেট হয়েছে!'
-            : cashAmt > 0
-              ? '✅ বাজার এন্ট্রি (নগদ · জমায় যুক্ত) সংরক্ষিত হয়েছে!'
-              : `✅ বাজার এন্ট্রি (এ্যাডভান্স থেকে ৳${toBnDigits(advAmt)}) সংরক্ষিত হয়েছে!`,
+        approvalStatus === 'pending'
+          ? `⏳ ${isGas ? 'গ্যাস সিলিন্ডার' : 'বাজার'} এন্ট্রি (৳${toBnDigits(totalAmt)}) ম্যানেজারের এপ্রুভালের জন্য পাঠানো হয়েছে!`
+          : isSplit
+            ? `✅ মোট ৳${toBnDigits(totalAmt)} সংরক্ষিত — এ্যাডভান্স ৳${toBnDigits(advAmt)} + নগদ ৳${toBnDigits(cashAmt)} (জমায় যুক্ত)!`
+            : isGas
+              ? '🔥 গ্যাস সিলিন্ডার যুক্ত ও মাসিক খরচের হিসাবে আপডেট হয়েছে!'
+              : cashAmt > 0
+                ? '✅ বাজার এন্ট্রি (নগদ · জমায় যুক্ত) সংরক্ষিত হয়েছে!'
+                : `✅ বাজার এন্ট্রি (এ্যাডভান্স থেকে ৳${toBnDigits(advAmt)}) সংরক্ষিত হয়েছে!`,
         'success'
       );
     },
@@ -1201,7 +1280,10 @@ export default function App() {
       const nextIsGas = entry.category === 'gas';
       const cleanDesc = nextIsGas ? 'গ্যাস সিলিন্ডার' : entry.description.trim() || 'দৈনিক বাজার';
       const totalAmt = round2(entry.amount);
-      const gasDelta = (nextIsGas ? totalAmt : 0) - (prevIsGas ? existing.amount : 0);
+      const isPending = existing.approvalStatus === 'pending';
+      const gasDelta = isPending
+        ? 0
+        : (nextIsGas ? totalAmt : 0) - (prevIsGas ? existing.amount : 0);
 
       let advAmt = 0;
       let cashAmt = totalAmt;
@@ -1393,14 +1475,15 @@ export default function App() {
       if (!guardManagerAction()) return;
       const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
       const isGas = target?.category === 'gas';
+      const wasApproved = target?.approvalStatus !== 'pending';
       const gasSync =
-        isGas && target
+        isGas && wasApproved && target
           ? applyGasExpenseDelta(state.activeMonth.expenseHeads, -target.amount)
           : { nextHeads: state.activeMonth.expenseHeads, changedHead: null, order: 0 };
 
       setState((prev) => {
         const innerGas =
-          isGas && target
+          isGas && wasApproved && target
             ? applyGasExpenseDelta(prev.activeMonth.expenseHeads, -target.amount)
             : { nextHeads: prev.activeMonth.expenseHeads };
         return {
@@ -1708,6 +1791,94 @@ export default function App() {
       showToast('✅ জমা এন্ট্রি আপডেট হয়েছে!', 'success');
     },
     [guardManagerAction, state.activeMonth.deposits, authUser?.uid, runCloudWrite, showToast]
+  );
+
+  const handleApproveBazaar = useCallback(
+    (id: string) => {
+      if (!guardManagerAction()) return;
+      const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
+      if (!target || target.approvalStatus !== 'pending') return;
+
+      const isGas = target.category === 'gas';
+      const gasSync = isGas
+        ? applyGasExpenseDelta(state.activeMonth.expenseHeads, target.amount)
+        : { nextHeads: state.activeMonth.expenseHeads, changedHead: null, order: 0 };
+
+      setState((prev) => {
+        const innerGas = isGas
+          ? applyGasExpenseDelta(prev.activeMonth.expenseHeads, target.amount)
+          : { nextHeads: prev.activeMonth.expenseHeads };
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            expenseHeads: innerGas.nextHeads,
+            bazaarEntries: prev.activeMonth.bazaarEntries.map((b) =>
+              b.id === id ? { ...b, approvalStatus: 'approved' as const } : b
+            ),
+            deposits: target.linkedDepositId
+              ? prev.activeMonth.deposits.map((d) =>
+                  d.id === target.linkedDepositId
+                    ? { ...d, approvalStatus: 'approved' as const }
+                    : d
+                )
+              : prev.activeMonth.deposits,
+          },
+        };
+      });
+
+      runCloudWrite(
+        (async () => {
+          await approveBazaarInCloud(id, target.linkedDepositId);
+          if (gasSync.changedHead) {
+            await upsertExpenseHeadToCloud({
+              ownerId: ownerIdRef.current,
+              monthKey: state.activeMonth.monthKey,
+              head: gasSync.changedHead,
+              order: gasSync.order,
+            });
+          }
+        })()
+      );
+
+      showToast(
+        isGas
+          ? '✅ গ্যাস সিলিন্ডার এন্ট্রি এপ্রুভ ও মাসিক ফিক্সড বিলে যুক্ত হয়েছে!'
+          : '✅ বাজার এন্ট্রি এপ্রুভ ও চূড়ান্ত হিসাবে যুক্ত হয়েছে!',
+        'success'
+      );
+    },
+    [
+      guardManagerAction,
+      state.activeMonth.bazaarEntries,
+      state.activeMonth.expenseHeads,
+      state.activeMonth.monthKey,
+      applyGasExpenseDelta,
+      runCloudWrite,
+      showToast,
+    ]
+  );
+
+  const handleApproveDeposit = useCallback(
+    (id: string) => {
+      if (!guardManagerAction()) return;
+      const target = state.activeMonth.deposits.find((d) => d.id === id);
+      if (!target || target.approvalStatus !== 'pending') return;
+
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          deposits: prev.activeMonth.deposits.map((d) =>
+            d.id === id ? { ...d, approvalStatus: 'approved' as const } : d
+          ),
+        },
+      }));
+
+      runCloudWrite(approveDepositInCloud(id));
+      showToast('✅ নগদ জমা এপ্রুভ ও চূড়ান্ত হিসাবে যুক্ত হয়েছে!', 'success');
+    },
+    [guardManagerAction, state.activeMonth.deposits, runCloudWrite, showToast]
   );
 
   const handleDeleteDeposit = useCallback(
@@ -3286,9 +3457,11 @@ export default function App() {
             onAddBazaar={handleAddBazaar}
             onUpdateBazaar={handleUpdateBazaar}
             onDeleteBazaar={handleDeleteBazaar}
+            onApproveBazaar={handleApproveBazaar}
             onAddDeposit={handleAddDeposit}
             onUpdateDeposit={handleUpdateDeposit}
             onDeleteDeposit={handleDeleteDeposit}
+            onApproveDeposit={handleApproveDeposit}
             onSaveBazaarRoster={handleSaveBazaarRoster}
             onAddMealLeave={handleAddMealLeave}
             onDeleteMealLeave={handleDeleteMealLeave}

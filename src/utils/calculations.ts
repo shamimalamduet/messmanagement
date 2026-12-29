@@ -20,6 +20,13 @@ export interface MemberAdvanceBalanceInfo {
   available: number;
 }
 
+/** Returns true if a bazaar/gas or deposit entry is still awaiting manager approval. */
+export function isPendingApproval(entry?: {
+  approvalStatus?: 'pending' | 'approved';
+}): boolean {
+  return entry?.approvalStatus === 'pending';
+}
+
 /** Identifies whether a deposit record was auto-generated from a gas cylinder purchase (not pure bazaar). */
 export function isGasLinkedDeposit(
   dep: Pick<DepositEntry, 'id' | 'source' | 'note'>,
@@ -73,6 +80,7 @@ export function getMemberAdvanceBalances(
   const depositedByMember: Record<string, number> = {};
 
   for (const dep of deposits || []) {
+    if (isPendingApproval(dep)) continue;
     const amt = Math.max(0, Number(dep.amount) || 0);
     depositAmountById.set(dep.id, amt);
     if (dep.source !== 'bazaar') {
@@ -82,6 +90,7 @@ export function getMemberAdvanceBalances(
 
   const usedByMember: Record<string, number> = {};
   for (const b of bazaarEntries || []) {
+    if (isPendingApproval(b)) continue;
     if (excludeBazaarId && b.id === excludeBazaarId) continue;
     const split = getBazaarPaymentSplit(b, depositAmountById);
     if (split.advanceAmount > 0) {
@@ -295,10 +304,17 @@ export function calculateMonthlySummary(
     if (dayHasData) loggedDates.add(dateStr);
   }
 
-  const pureBazaarEntries = (monthData.bazaarEntries || []).filter(
+  const approvedBazaarEntries = (monthData.bazaarEntries || []).filter(
+    (item) => !isPendingApproval(item)
+  );
+  const approvedDeposits = (monthData.deposits || []).filter(
+    (dep) => !isPendingApproval(dep)
+  );
+
+  const pureBazaarEntries = approvedBazaarEntries.filter(
     (item) => item.category !== 'gas'
   );
-  const gasBazaarEntries = (monthData.bazaarEntries || []).filter(
+  const gasBazaarEntries = approvedBazaarEntries.filter(
     (item) => item.category === 'gas'
   );
   const gasLinkedDepositIds = new Set(
@@ -311,7 +327,7 @@ export function calculateMonthlySummary(
   const gasCreditAgg: Record<string, number> = {};
   const advanceDepositAgg: Record<string, number> = {};
 
-  for (const dep of monthData.deposits || []) {
+  for (const dep of approvedDeposits) {
     const amt = Number(dep.amount) || 0;
     depositAgg[dep.memberId] = (depositAgg[dep.memberId] || 0) + amt;
     if (dep.source === 'bazaar') {
@@ -332,7 +348,7 @@ export function calculateMonthlySummary(
   }
 
   const depositAmountById = new Map<string, number>();
-  for (const dep of monthData.deposits || []) {
+  for (const dep of approvedDeposits) {
     depositAmountById.set(dep.id, Math.max(0, Number(dep.amount) || 0));
   }
 
@@ -684,7 +700,7 @@ export function buildMonthlyPdfSheetData(
   // Page 2: Bazaar Grid (each member's pure bazaar entries sorted chronologically; gas goes to Fixed Expense table)
   const bazaarByMember: Record<string, BazaarEntry[]> = {};
   const sortedBazaar = [...(monthData.bazaarEntries || [])]
-    .filter((item) => item.category !== 'gas')
+    .filter((item) => item.category !== 'gas' && !isPendingApproval(item))
     .sort((a, b) => a.date.localeCompare(b.date));
   for (const item of sortedBazaar) {
     if (!bazaarByMember[item.memberId]) {

@@ -362,6 +362,11 @@
           "maxLength": 180000,
           "description": "Optional compressed JPEG/WebP receipt memo data URL"
         },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved"],
+          "description": "Manager approval status; pending entries await approval before counting in final totals"
+        },
         "submittedByUid": {
           "type": "string",
           "minLength": 1,
@@ -431,6 +436,11 @@
         "source": {
           "type": "string",
           "enum": ["home_entry", "bazaar", "manual"]
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["pending", "approved"],
+          "description": "Manager approval status; pending entries await approval before counting in final totals"
         },
         "submittedByUid": {
           "type": "string",

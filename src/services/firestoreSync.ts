@@ -887,6 +887,7 @@ export function subscribeToMessData(
                 typeof d.receiptImage === 'string' && d.receiptImage.length > 0
                   ? d.receiptImage
                   : undefined,
+              approvalStatus: d.approvalStatus === 'pending' ? 'pending' : 'approved',
               createdAt: tsToIso(d.createdAt),
             },
           };
@@ -992,6 +993,7 @@ export function subscribeToMessData(
               note: d.note ? String(d.note) : undefined,
               source:
                 d.source === 'bazaar' || d.source === 'home_entry' ? d.source : 'manual',
+              approvalStatus: d.approvalStatus === 'pending' ? 'pending' : 'approved',
               createdAt: tsToIso(d.createdAt),
             },
           };
@@ -1310,7 +1312,12 @@ export async function saveMealAndDepositToCloud(params: {
   night: number | null;
   isLate: boolean;
   hasMealSubmission: boolean;
-  deposit?: { id: string; amount: number; note: string };
+  deposit?: {
+    id: string;
+    amount: number;
+    note: string;
+    approvalStatus?: 'pending' | 'approved';
+  };
   updateLog?: MealUpdateLog;
   notification?: {
     id: string;
@@ -1364,6 +1371,7 @@ export async function saveMealAndDepositToCloud(params: {
         amount: clampNum(params.deposit.amount, 0.01, 10000000),
         note: clipStr(params.deposit.note, 200),
         source: 'home_entry',
+        approvalStatus: params.deposit.approvalStatus === 'pending' ? 'pending' : 'approved',
         submittedByUid: params.submittedByUid,
         createdAt: serverTimestamp(),
       });
@@ -1505,6 +1513,7 @@ export async function addBazaarToCloud(params: {
   linkedDepositAmount?: number;
   linkedDepositNote?: string;
   receiptImage?: string;
+  approvalStatus?: 'pending' | 'approved';
   dhakaTime: string;
 }): Promise<void> {
   const path = `messes/${MESS_ID}/bazaar/${params.bazaarId}`;
@@ -1533,6 +1542,8 @@ export async function addBazaarToCloud(params: {
       10000000
     );
 
+    const approvalStatus: 'pending' | 'approved' =
+      params.approvalStatus === 'pending' ? 'pending' : 'approved';
     const bazaarDocPayload: Record<string, unknown> = {
       messId: MESS_ID,
       ownerId: params.ownerId,
@@ -1545,6 +1556,7 @@ export async function addBazaarToCloud(params: {
       advanceAmount: cleanAdvAmt,
       cashAmount: cleanCashAmt,
       linkedDepositId: depId,
+      approvalStatus,
       submittedByUid: params.submittedByUid,
       createdAt: serverTimestamp(),
     };
@@ -1565,17 +1577,22 @@ export async function addBazaarToCloud(params: {
         amount: cleanDepAmt,
         note: clipStr(params.linkedDepositNote || defaultNote, 200),
         source: 'bazaar',
+        approvalStatus,
         submittedByUid: params.submittedByUid,
         createdAt: serverTimestamp(),
       });
     }
 
     const notifId = safeDocId(`notif_baz_${Date.now()}`);
+    const pendingSuffix = approvalStatus === 'pending' ? ' (এপ্রুভালের অপেক্ষায়)' : '';
     batch.set(doc(db, 'messes', MESS_ID, 'notifications', notifId), {
       messId: MESS_ID,
       ownerId: params.ownerId,
-      title: category === 'gas' ? '🔥 নতুন গ্যাস সিলিন্ডার এন্ট্রি' : '🛒 নতুন বাজার এন্ট্রি',
-      message: clipStr(`${params.memberName} — ${cleanDesc} (৳${cleanAmt})`, 500),
+      title:
+        category === 'gas'
+          ? `🔥 নতুন গ্যাস সিলিন্ডার এন্ট্রি${pendingSuffix}`
+          : `🛒 নতুন বাজার এন্ট্রি${pendingSuffix}`,
+      message: clipStr(`${params.memberName} — ${cleanDesc} (৳${cleanAmt})${pendingSuffix}`, 500),
       date: clipStr(params.date, 20),
       time: clipStr(params.dhakaTime, 20),
       type: 'bazaar',
@@ -1609,6 +1626,7 @@ export async function updateBazaarInCloud(params: {
   nextLinkedDepositAmount?: number;
   nextLinkedDepositNote?: string;
   receiptImage?: string; // undefined = remove/empty
+  approvalStatus?: 'pending' | 'approved';
 }): Promise<void> {
   const bid = safeDocId(params.bazaarId);
   const path = `messes/${MESS_ID}/bazaar/${bid}`;
@@ -1647,6 +1665,7 @@ export async function updateBazaarInCloud(params: {
       linkedDepositId: nextDepId,
       receiptImage:
         params.receiptImage && params.receiptImage.length <= 178000 ? params.receiptImage : '',
+      ...(params.approvalStatus ? { approvalStatus: params.approvalStatus } : {}),
       submittedByUid: params.submittedByUid,
     };
 
@@ -1724,6 +1743,42 @@ export async function deleteBazaarFromCloud(
   }
 }
 
+export async function approveBazaarInCloud(
+  bazaarId: string,
+  linkedDepositId?: string
+): Promise<void> {
+  const bid = safeDocId(bazaarId);
+  const path = `messes/${MESS_ID}/bazaar/${bid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'messes', MESS_ID, 'bazaar', bid), {
+      approvalStatus: 'approved',
+    });
+    if (linkedDepositId) {
+      const depRef = doc(db, 'messes', MESS_ID, 'deposits', safeDocId(linkedDepositId));
+      const depSnap = await getDoc(depRef);
+      if (depSnap.exists()) {
+        batch.update(depRef, { approvalStatus: 'approved' });
+      }
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function approveDepositInCloud(depositId: string): Promise<void> {
+  const did = safeDocId(depositId);
+  const path = `messes/${MESS_ID}/deposits/${did}`;
+  try {
+    await updateDoc(doc(db, 'messes', MESS_ID, 'deposits', did), {
+      approvalStatus: 'approved',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function addDepositToCloud(params: {
   ownerId: string;
   submittedByUid: string;
@@ -1733,6 +1788,7 @@ export async function addDepositToCloud(params: {
   memberId: string;
   amount: number;
   note?: string;
+  approvalStatus?: 'pending' | 'approved';
 }): Promise<void> {
   const did = safeDocId(params.depositId);
   const path = `messes/${MESS_ID}/deposits/${did}`;
@@ -1746,6 +1802,7 @@ export async function addDepositToCloud(params: {
       amount: clampNum(params.amount, 0.01, 10000000),
       note: clipStr(params.note, 200),
       source: 'manual',
+      approvalStatus: params.approvalStatus === 'pending' ? 'pending' : 'approved',
       submittedByUid: params.submittedByUid,
       createdAt: serverTimestamp(),
     });

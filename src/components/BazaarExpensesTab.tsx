@@ -37,6 +37,7 @@ import {
   getBazaarPaymentSplit,
   getMemberAdvanceBalances,
   isGasLinkedDeposit,
+  isPendingApproval,
   round2,
 } from '../utils/calculations';
 import { BazaarRosterCalendar } from './BazaarRosterCalendar';
@@ -97,6 +98,7 @@ interface BazaarExpensesTabProps {
     receiptImage?: string;
   }) => void;
   onDeleteBazaar: (id: string) => void;
+  onApproveBazaar?: (id: string) => void;
   onAddDeposit: (entry: {
     date: string;
     memberId: string;
@@ -111,6 +113,7 @@ interface BazaarExpensesTabProps {
     note?: string;
   }) => void;
   onDeleteDeposit: (id: string) => void;
+  onApproveDeposit?: (id: string) => void;
   onSaveBazaarRoster?: (nextRoster: BazaarRosterConfig) => void;
   onAddMealLeave?: (leave: {
     memberId: string;
@@ -180,9 +183,11 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   onAddBazaar,
   onUpdateBazaar,
   onDeleteBazaar,
+  onApproveBazaar,
   onAddDeposit,
   onUpdateDeposit,
   onDeleteDeposit,
+  onApproveDeposit,
   onSaveBazaarRoster,
   onAddMealLeave,
   onDeleteMealLeave,
@@ -265,7 +270,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   const [bazaarSearch, setBazaarSearch] = useState('');
   const [bazaarMemberFilter, setBazaarMemberFilter] = useState('ALL');
   const [bazaarTypeFilter, setBazaarTypeFilter] = useState<
-    'ALL' | 'bazaar' | 'gas' | 'pocket' | 'advance'
+    'ALL' | 'bazaar' | 'gas' | 'pocket' | 'advance' | 'pending'
   >('ALL');
 
   const [depSearch, setDepSearch] = useState('');
@@ -741,6 +746,15 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     [activeMonth.bazaarEntries]
   );
 
+  const pendingBazaarCount = useMemo(
+    () => sortedBazaar.filter((item) => isPendingApproval(item)).length,
+    [sortedBazaar]
+  );
+
+  const approvedPureBazaarEntries = useMemo(
+    () => sortedBazaar.filter((item) => item.category !== 'gas' && !isPendingApproval(item)),
+    [sortedBazaar]
+  );
   const pureBazaarEntries = useMemo(
     () => sortedBazaar.filter((item) => item.category !== 'gas'),
     [sortedBazaar]
@@ -759,6 +773,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
       if (bazaarTypeFilter === 'gas' && item.category !== 'gas') return false;
       if (bazaarTypeFilter === 'pocket' && split.cashAmount <= 0) return false;
       if (bazaarTypeFilter === 'advance' && split.advanceAmount <= 0) return false;
+      if (bazaarTypeFilter === 'pending' && !isPendingApproval(item)) return false;
       if (!q) return true;
       const mName = (memberNameMap.get(item.memberId) || '').toLowerCase();
       const desc = (item.description || '').toLowerCase();
@@ -796,6 +811,16 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     [sortedDeposits]
   );
 
+  const pendingDepositCount = useMemo(
+    () => pureDeposits.filter((dep) => isPendingApproval(dep)).length,
+    [pureDeposits]
+  );
+
+  const approvedPureDeposits: DepositEntry[] = useMemo(
+    () => pureDeposits.filter((dep) => !isPendingApproval(dep)),
+    [pureDeposits]
+  );
+
   const filteredDeposits = useMemo(() => {
     const q = depSearch.trim().toLowerCase();
     return pureDeposits.filter((dep) => {
@@ -817,7 +842,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
   const buildBazaarPayload = () => ({
     monthKey: activeMonth.monthKey,
-    entries: pureBazaarEntries,
+    entries: approvedPureBazaarEntries,
     memberNameMap,
     totalBazaarCost: monthlyCalc.totalBazaarCost,
     mealRate: monthlyCalc.mealRate,
@@ -827,7 +852,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
 
   const buildDepositPayload = () => ({
     monthKey: activeMonth.monthKey,
-    entries: pureDeposits,
+    entries: approvedPureDeposits,
     memberNameMap,
     totalDeposits: monthlyCalc.grandTotalAdvanceDeposit,
     totalAdvanceDeposit: monthlyCalc.grandTotalAdvanceDeposit,
@@ -1148,7 +1173,14 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           }`}
         >
           <ShoppingBasket className="w-4 h-4 shrink-0" />
-          <span className="truncate max-w-full">দৈনিক বাজার</span>
+          <span className="truncate max-w-full inline-flex items-center gap-1">
+            দৈনিক বাজার
+            {pendingBazaarCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono-num">
+                {toBnDigits(pendingBazaarCount)}
+              </span>
+            )}
+          </span>
         </button>
         <button
           type="button"
@@ -1160,7 +1192,14 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
           }`}
         >
           <Wallet className="w-4 h-4 shrink-0" />
-          <span className="truncate max-w-full">শুধু জমা</span>
+          <span className="truncate max-w-full inline-flex items-center gap-1">
+            শুধু জমা
+            {pendingDepositCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold font-mono-num">
+                {toBnDigits(pendingDepositCount)}
+              </span>
+            )}
+          </span>
         </button>
         <button
           type="button"
@@ -1488,6 +1527,11 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <p className="text-xs text-slate-600 mt-0.5">
                     {toBnDigits(pureBazaarEntries.length)} টি বাজার
                     {gasEntries.length > 0 && ` + ${toBnDigits(gasEntries.length)} টি গ্যাস সিলিন্ডার`}
+                    {pendingBazaarCount > 0 && (
+                      <span className="ml-1.5 font-bold text-rose-700">
+                        · {toBnDigits(pendingBazaarCount)} টি এপ্রুভালের অপেক্ষায়
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div className="text-right">
@@ -1535,12 +1579,13 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                       value={bazaarTypeFilter}
                       onChange={(e) =>
                         setBazaarTypeFilter(
-                          e.target.value as 'ALL' | 'bazaar' | 'gas' | 'pocket' | 'advance'
+                          e.target.value as 'ALL' | 'bazaar' | 'gas' | 'pocket' | 'advance' | 'pending'
                         )
                       }
                       className="w-full min-h-[36px] px-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white text-xs text-slate-800 focus:outline-none"
                     >
                       <option value="ALL">সব ধরন</option>
+                      <option value="pending">এপ্রুভাল বাকি</option>
                       <option value="bazaar">শুধু বাজার</option>
                       <option value="gas">গ্যাস সিলিন্ডার</option>
                       <option value="pocket">নগদ (নিজস্ব)</option>
@@ -1653,19 +1698,43 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <tbody className="divide-y divide-slate-100">
                     {filteredBazaar.map((item) => {
                       const isGas = item.category === 'gas';
+                      const isPending = isPendingApproval(item);
                       const split = getBazaarPaymentSplit(item, depositAmountById);
                       return (
                         <tr
                           key={item.id}
-                          className={isGas ? 'bg-amber-50/35 hover:bg-amber-50/70' : 'hover:bg-slate-50'}
+                          className={
+                            isPending
+                              ? 'bg-rose-50 hover:bg-rose-100/80 border-l-4 border-l-rose-500'
+                              : isGas
+                              ? 'bg-amber-50/35 hover:bg-amber-50/70'
+                              : 'hover:bg-slate-50'
+                          }
                         >
-                          <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
+                          <td
+                            className={`py-3 px-4 text-xs font-medium whitespace-nowrap ${
+                              isPending ? 'text-rose-800' : 'text-slate-700'
+                            }`}
+                          >
                             {formatBengaliDate(item.date).split(',')[0]}
                           </td>
-                          <td className="py-3 px-3 font-semibold text-slate-900">
-                            {memberNameMap.get(item.memberId) || item.memberId}
+                          <td
+                            className={`py-3 px-3 font-semibold ${
+                              isPending ? 'text-rose-950' : 'text-slate-900'
+                            }`}
+                          >
+                            <div>{memberNameMap.get(item.memberId) || item.memberId}</div>
+                            {isPending && (
+                              <span className="inline-block mt-0.5 text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded-md">
+                                এপ্রুভাল বাকি
+                              </span>
+                            )}
                           </td>
-                          <td className="py-3 px-3 text-slate-700">
+                          <td
+                            className={`py-3 px-3 ${
+                              isPending ? 'text-rose-900' : 'text-slate-700'
+                            }`}
+                          >
                             <div className="flex flex-wrap items-center gap-1.5">
                               {isGas ? (
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-100 border border-amber-200 px-2 py-0.5 rounded-md">
@@ -1702,20 +1771,43 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                                   {formatTaka(split.cashAmount)} (জমায় যুক্ত)
                                 </span>
                               ) : split.cashAmount > 0 ? (
-                                <span className="text-teal-700">নগদ (জমায় যুক্ত)</span>
+                                <span className={isPending ? 'text-rose-700' : 'text-teal-700'}>
+                                  নগদ (জমায় যুক্ত)
+                                </span>
                               ) : (
-                                <span className="text-sky-700">এ্যাডভান্স থেকে</span>
+                                <span className={isPending ? 'text-rose-700' : 'text-sky-700'}>
+                                  এ্যাডভান্স থেকে
+                                </span>
                               )}
                               {isGas && (
                                 <span className="text-amber-700">· ফিক্সড বিলে যুক্ত</span>
                               )}
                             </div>
                           </td>
-                          <td className="py-3 px-3 text-right font-mono-num font-bold text-slate-900 whitespace-nowrap">
+                          <td
+                            className={`py-3 px-3 text-right font-mono-num font-bold whitespace-nowrap ${
+                              isPending ? 'text-rose-700' : 'text-slate-900'
+                            }`}
+                          >
                             {formatTaka(item.amount)}
                           </td>
                           <td className="py-3 px-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center justify-end gap-1">
+                              {isPending && onApproveBazaar && (
+                                <button
+                                  type="button"
+                                  onClick={() => onApproveBazaar(item.id)}
+                                  title={
+                                    isManagerLocked
+                                      ? 'এপ্রুভ করতে ম্যানেজার লগইন করুন'
+                                      : 'চূড়ান্ত হিসেবে এপ্রুভ করুন'
+                                  }
+                                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  এপ্রুভ
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => openBazaarEditor(item)}
@@ -1838,6 +1930,11 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                   <h3 className="text-lg font-bold text-slate-900">চলতি মাসের শুধু জমা তালিকা</h3>
                   <p className="text-xs text-slate-600 mt-0.5">
                     মোট {toBnDigits(pureDeposits.length)} টি নগদ / এডভান্স জমা
+                    {pendingDepositCount > 0 && (
+                      <span className="ml-1.5 font-bold text-rose-700">
+                        · {toBnDigits(pendingDepositCount)} টি এপ্রুভালের অপেক্ষায়
+                      </span>
+                    )}
                   </p>
                 </div>
                 <div className="text-right">
@@ -1978,55 +2075,105 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {filteredDeposits.map((dep) => (
-                      <tr key={dep.id} className="hover:bg-slate-50">
-                        <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
-                          {formatBengaliDate(dep.date).split(',')[0]}
-                        </td>
-                        <td className="py-3 px-3 font-semibold text-slate-900">
-                          {memberNameMap.get(dep.memberId) || dep.memberId}
-                        </td>
-                        <td className="py-3 px-3 text-xs text-slate-700">
-                          <div>{dep.note || 'নগদ জমা'}</div>
-                          <span className="text-[11px] text-sky-700 font-semibold">
-                            এডভান্স / নগদ জমা
-                          </span>
-                        </td>
-                        <td className="py-3 px-3 text-right font-mono-num font-bold text-emerald-700 whitespace-nowrap">
-                          {formatTaka(dep.amount)}
-                        </td>
-                        <td className="py-3 px-3 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openDepositEditor(dep)}
-                              title={isManagerLocked ? 'এডিট করতে ম্যানেজার লগইন করুন' : 'এডিট করুন'}
-                              aria-label="জমা এডিট করুন"
-                              className="p-2 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition cursor-pointer"
+                    {filteredDeposits.map((dep) => {
+                      const isPending = isPendingApproval(dep);
+                      return (
+                        <tr
+                          key={dep.id}
+                          className={
+                            isPending
+                              ? 'bg-rose-50 hover:bg-rose-100/80 border-l-4 border-l-rose-500'
+                              : 'hover:bg-slate-50'
+                          }
+                        >
+                          <td
+                            className={`py-3 px-4 text-xs font-medium whitespace-nowrap ${
+                              isPending ? 'text-rose-800' : 'text-slate-700'
+                            }`}
+                          >
+                            {formatBengaliDate(dep.date).split(',')[0]}
+                          </td>
+                          <td
+                            className={`py-3 px-3 font-semibold ${
+                              isPending ? 'text-rose-950' : 'text-slate-900'
+                            }`}
+                          >
+                            <div>{memberNameMap.get(dep.memberId) || dep.memberId}</div>
+                            {isPending && (
+                              <span className="inline-block mt-0.5 text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-300 px-1.5 py-0.5 rounded-md">
+                                এপ্রুভাল বাকি
+                              </span>
+                            )}
+                          </td>
+                          <td
+                            className={`py-3 px-3 text-xs ${
+                              isPending ? 'text-rose-900' : 'text-slate-700'
+                            }`}
+                          >
+                            <div>{dep.note || 'নগদ জমা'}</div>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                isPending ? 'text-rose-700' : 'text-sky-700'
+                              }`}
                             >
-                              {isManagerLocked ? (
-                                <Lock className="w-3.5 h-3.5" />
-                              ) : (
-                                <Pencil className="w-4 h-4" />
+                              এডভান্স / নগদ জমা
+                            </span>
+                          </td>
+                          <td
+                            className={`py-3 px-3 text-right font-mono-num font-bold whitespace-nowrap ${
+                              isPending ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
+                            {formatTaka(dep.amount)}
+                          </td>
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              {isPending && onApproveDeposit && (
+                                <button
+                                  type="button"
+                                  onClick={() => onApproveDeposit(dep.id)}
+                                  title={
+                                    isManagerLocked
+                                      ? 'এপ্রুভ করতে ম্যানেজার লগইন করুন'
+                                      : 'চূড়ান্ত হিসেবে এপ্রুভ করুন'
+                                  }
+                                  className="min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1 shadow-xs transition cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  এপ্রুভ
+                                </button>
                               )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                guardManagerAction(() =>
-                                  setPendingDeleteItem({ kind: 'deposit', entry: dep })
-                                )
-                              }
-                              title={isManagerLocked ? 'ডিলিট করতে ম্যানেজার লগইন করুন' : 'মুছুন'}
-                              aria-label="জমা মুছুন"
-                              className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                              <button
+                                type="button"
+                                onClick={() => openDepositEditor(dep)}
+                                title={isManagerLocked ? 'এডিট করতে ম্যানেজার লগইন করুন' : 'এডিট করুন'}
+                                aria-label="জমা এডিট করুন"
+                                className="p-2 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition cursor-pointer"
+                              >
+                                {isManagerLocked ? (
+                                  <Lock className="w-3.5 h-3.5" />
+                                ) : (
+                                  <Pencil className="w-4 h-4" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  guardManagerAction(() =>
+                                    setPendingDeleteItem({ kind: 'deposit', entry: dep })
+                                  )
+                                }
+                                title={isManagerLocked ? 'ডিলিট করতে ম্যানেজার লগইন করুন' : 'মুছুন'}
+                                aria-label="জমা মুছুন"
+                                className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

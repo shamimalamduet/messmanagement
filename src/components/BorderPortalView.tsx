@@ -47,6 +47,7 @@ import {
   getBazaarPaymentSplit,
   getMemberAdvanceBalances,
   isGasLinkedDeposit,
+  isPendingApproval,
   round2,
 } from '../utils/calculations';
 import {
@@ -123,6 +124,7 @@ interface BorderPortalViewProps {
     depositNote?: string;
     forceUpdateLog?: boolean;
     isExistingEdit?: boolean;
+    requireDepositApproval?: boolean;
   }) => {
     saved: boolean;
     shouldOfferEmail: boolean;
@@ -138,6 +140,7 @@ interface BorderPortalViewProps {
     advanceAmount?: number;
     cashAmount?: number;
     receiptImage?: string;
+    requiresApproval?: boolean;
   }) => void;
   onAddMealLeave?: (leave: {
     memberId: string;
@@ -1074,7 +1077,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const memberFinanceSummary = useMemo(() => {
     const gasLinkedDepositIds = new Set(
       bazaarEntries
-        .filter((b) => b.category === 'gas')
+        .filter((b) => b.category === 'gas' && !isPendingApproval(b))
         .map((g) => g.linkedDepositId)
         .filter((id): id is string => Boolean(id))
     );
@@ -1089,8 +1092,13 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     let gasBazaarCount = 0;
     let bazaarAdvanceUsed = 0;
     let bazaarOwnPocket = 0;
+    let pendingBazaarCount = 0;
 
     for (const item of bazaarList) {
+      if (isPendingApproval(item)) {
+        pendingBazaarCount += 1;
+        continue;
+      }
       const amt = Math.max(0, Number(item.amount) || 0);
       const split = getBazaarPaymentSplit(item, depositAmountById);
       bazaarAdvanceUsed += split.advanceAmount;
@@ -1118,13 +1126,24 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       });
 
     let advanceDepositTotal = 0;
+    let approvedCashDepositCount = 0;
+    let pendingDepositCount = 0;
     let bazaarCreditTotal = 0;
     let gasCreditTotal = 0;
     for (const dep of depositList) {
+      if (isPendingApproval(dep)) {
+        if (dep.kind === 'advance') pendingDepositCount += 1;
+        continue;
+      }
       const amt = Math.max(0, Number(dep.amount) || 0);
-      if (dep.kind === 'advance') advanceDepositTotal += amt;
-      else if (dep.kind === 'bazaar') bazaarCreditTotal += amt;
-      else gasCreditTotal += amt;
+      if (dep.kind === 'advance') {
+        advanceDepositTotal += amt;
+        approvedCashDepositCount += 1;
+      } else if (dep.kind === 'bazaar') {
+        bazaarCreditTotal += amt;
+      } else {
+        gasCreditTotal += amt;
+      }
     }
 
     const cashDepositList = depositList.filter((dep) => dep.kind === 'advance');
@@ -1135,11 +1154,14 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       pureBazaarCount,
       gasBazaarTotal: round2(gasBazaarTotal),
       gasBazaarCount,
+      pendingBazaarCount,
       totalBazaarPlusGas: round2(pureBazaarTotal + gasBazaarTotal),
       bazaarAdvanceUsed: round2(bazaarAdvanceUsed),
       bazaarOwnPocket: round2(bazaarOwnPocket),
       depositList,
       cashDepositList,
+      approvedCashDepositCount,
+      pendingDepositCount,
       advanceDepositTotal: round2(advanceDepositTotal),
       bazaarCreditTotal: round2(bazaarCreditTotal),
       gasCreditTotal: round2(gasCreditTotal),
@@ -1441,6 +1463,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       depositNote: 'বর্ডার পোর্টাল থেকে জমা',
       forceUpdateLog: markAsUpdateReport,
       isExistingEdit: hasExistingMealEntry,
+      requireDepositApproval: true,
     });
 
     if (res.saved) {
@@ -1470,7 +1493,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       setLastSavedNotice(
         `${memberLabel} — ${formatBengaliDate(date)} তারিখের ${
           wasMarkedUpdate ? 'আপডেট ' : ''
-        }এন্ট্রি সংরক্ষিত হয়েছে।`
+        }এন্ট্রি সংরক্ষিত হয়েছে।${
+          vals.depositAmount && vals.depositAmount > 0
+            ? ' (নগদ জমা ম্যানেজারের এপ্রুভালের অপেক্ষায়)'
+            : ''
+        }`
       );
       setLastMealWaText(
         [
@@ -1594,6 +1621,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       advanceAmount: advAmt,
       cashAmount: cashAmt,
       receiptImage: bazaarReceipt || undefined,
+      requiresApproval: true,
     });
 
     const sourceLabel = isSplit
@@ -1603,7 +1631,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       : 'এ্যাডভান্স থেকে';
 
     setBazaarSavedNotice(
-      `${memberLabel} — ${cleanDesc} (মোট ${formatTaka(cleanAmt)} · ${sourceLabel}) এন্ট্রি যুক্ত হয়েছে।`
+      `${memberLabel} — ${cleanDesc} (মোট ${formatTaka(cleanAmt)} · ${sourceLabel}) এন্ট্রি পাঠানো হয়েছে। ম্যানেজারের এপ্রুভালের অপেক্ষায় রয়েছে।`
     );
     setLastBazaarWaText(
       [
@@ -2912,18 +2940,39 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               {memberFinanceSummary.bazaarList.map((item) => {
                                 const split = getBazaarPaymentSplit(item, depositAmountById);
                                 const isGasItem = item.category === 'gas';
+                                const pendingApproval = isPendingApproval(item);
                                 const dateShort = formatBengaliDate(item.date).split(',')[0];
                                 return (
-                                  <tr key={item.id} className="bg-white hover:bg-slate-50/70">
-                                    <td className="py-2 px-3 text-xs font-bn-num text-slate-600 whitespace-nowrap align-top">
+                                  <tr
+                                    key={item.id}
+                                    className={
+                                      pendingApproval
+                                        ? 'bg-rose-50 hover:bg-rose-100/70 border-l-4 border-l-rose-500'
+                                        : 'bg-white hover:bg-slate-50/70'
+                                    }
+                                  >
+                                    <td
+                                      className={`py-2 px-3 text-xs font-bn-num whitespace-nowrap align-top ${
+                                        pendingApproval ? 'text-rose-800 font-semibold' : 'text-slate-600'
+                                      }`}
+                                    >
                                       {dateShort}
                                     </td>
                                     <td className="py-2 px-2 align-top min-w-[140px]">
-                                      <div className="font-semibold text-slate-900 leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                                      <div
+                                        className={`font-semibold leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                                          pendingApproval ? 'text-rose-900' : 'text-slate-900'
+                                        }`}
+                                      >
                                         <span>{item.description}</span>
                                         {isGasItem && (
                                           <span className="text-[11px] font-medium text-orange-700">
                                             · গ্যাস
+                                          </span>
+                                        )}
+                                        {pendingApproval && (
+                                          <span className="text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded">
+                                            এপ্রুভাল বাকি
                                           </span>
                                         )}
                                         {item.receiptImage && (
@@ -2942,7 +2991,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                           </button>
                                         )}
                                       </div>
-                                      <div className="text-[11px] mt-0.5 font-bn-num text-slate-500">
+                                      <div
+                                        className={`text-[11px] mt-0.5 font-bn-num ${
+                                          pendingApproval ? 'text-rose-700' : 'text-slate-500'
+                                        }`}
+                                      >
                                         {split.isSplit
                                           ? `এ্যাডভান্স ${formatTaka(Math.round(split.advanceAmount))} + নগদ ${formatTaka(Math.round(split.cashAmount))}`
                                           : split.cashAmount > 0
@@ -2954,7 +3007,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                     </td>
                                     <td
                                       className={`py-2 px-3 text-right font-bn-num font-bold whitespace-nowrap align-top ${
-                                        isGasItem ? 'text-orange-800' : 'text-slate-900'
+                                        pendingApproval
+                                          ? 'text-rose-700'
+                                          : isGasItem
+                                          ? 'text-orange-800'
+                                          : 'text-slate-900'
                                       }`}
                                     >
                                       {formatTaka(Math.round(item.amount))}
@@ -2967,6 +3024,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                               <tr className="bg-slate-50 border-t border-slate-200 text-slate-900">
                                 <td colSpan={2} className="py-2 px-3 text-xs">
                                   মোট বাজার ({toBnDigits(memberFinanceSummary.pureBazaarCount)} বার)
+                                  {memberFinanceSummary.pendingBazaarCount > 0 && (
+                                    <span className="ml-1.5 text-[10px] font-semibold text-rose-700">
+                                      ({toBnDigits(memberFinanceSummary.pendingBazaarCount)}টি এপ্রুভাল বাকি)
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-2 px-3 text-right font-bn-num whitespace-nowrap">
                                   {formatTaka(Math.round(memberFinanceSummary.pureBazaarTotal))}
@@ -3030,19 +3092,44 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                               {memberFinanceSummary.cashDepositList.map((dep) => {
+                                const pendingApproval = isPendingApproval(dep);
                                 const dateShort = formatBengaliDate(dep.date).split(',')[0];
                                 const titleText = dep.note?.trim() || 'নগদ জমা';
                                 return (
-                                  <tr key={dep.id} className="bg-white hover:bg-slate-50/70">
-                                    <td className="py-2 px-3 text-xs font-bn-num text-slate-600 whitespace-nowrap align-top">
+                                  <tr
+                                    key={dep.id}
+                                    className={
+                                      pendingApproval
+                                        ? 'bg-rose-50 hover:bg-rose-100/70 border-l-4 border-l-rose-500'
+                                        : 'bg-white hover:bg-slate-50/70'
+                                    }
+                                  >
+                                    <td
+                                      className={`py-2 px-3 text-xs font-bn-num whitespace-nowrap align-top ${
+                                        pendingApproval ? 'text-rose-800 font-semibold' : 'text-slate-600'
+                                      }`}
+                                    >
                                       {dateShort}
                                     </td>
                                     <td className="py-2 px-2 align-top min-w-[140px]">
-                                      <div className="font-semibold text-slate-900 leading-snug">
-                                        {titleText}
+                                      <div
+                                        className={`font-semibold leading-snug flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                                          pendingApproval ? 'text-rose-900' : 'text-slate-900'
+                                        }`}
+                                      >
+                                        <span>{titleText}</span>
+                                        {pendingApproval && (
+                                          <span className="text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded">
+                                            এপ্রুভাল বাকি
+                                          </span>
+                                        )}
                                       </div>
                                     </td>
-                                    <td className="py-2 px-3 text-right font-bn-num font-bold text-emerald-800 whitespace-nowrap align-top">
+                                    <td
+                                      className={`py-2 px-3 text-right font-bn-num font-bold whitespace-nowrap align-top ${
+                                        pendingApproval ? 'text-rose-700' : 'text-emerald-800'
+                                      }`}
+                                    >
                                       {formatTaka(Math.round(dep.amount))}
                                     </td>
                                   </tr>
@@ -3052,7 +3139,12 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                             <tfoot className="text-xs sm:text-sm font-bold">
                               <tr className="bg-emerald-50/70 border-t border-slate-200 text-emerald-950">
                                 <td colSpan={2} className="py-2 px-3 text-xs">
-                                  মোট শুধু জমা ({toBnDigits(memberFinanceSummary.cashDepositList.length)} বার)
+                                  মোট শুধু জমা ({toBnDigits(memberFinanceSummary.approvedCashDepositCount)} বার)
+                                  {memberFinanceSummary.pendingDepositCount > 0 && (
+                                    <span className="ml-1.5 text-[10px] font-semibold text-rose-700">
+                                      ({toBnDigits(memberFinanceSummary.pendingDepositCount)}টি এপ্রুভাল বাকি)
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="py-2 px-3 text-right font-bn-num whitespace-nowrap">
                                   {formatTaka(Math.round(memberFinanceSummary.advanceDepositTotal))}

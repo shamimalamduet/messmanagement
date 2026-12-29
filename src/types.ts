@@ -48,6 +48,8 @@ export interface BazaarEntry {
   cashAmount?: number;
   linkedDepositId?: string;
   receiptImage?: string; // Compressed JPEG/WebP data URL (<= 160KB)
+  /** Manager approval workflow: 'pending' entries are excluded from final totals until approved. */
+  approvalStatus?: 'pending' | 'approved';
   createdAt: string;
 }
 
@@ -115,6 +117,8 @@ export interface DepositEntry {
   amount: number;
   note?: string;
   source?: 'manual' | 'home_entry' | 'bazaar';
+  /** Manager approval workflow: 'pending' entries are excluded from final totals until approved. */
+  approvalStatus?: 'pending' | 'approved';
   createdAt: string;
 }
 
