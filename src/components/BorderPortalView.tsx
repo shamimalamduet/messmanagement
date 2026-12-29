@@ -4286,37 +4286,67 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
             {memberRecentBazaar.length > 0 && (
               <div className="pt-3 border-t border-slate-100 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-slate-600">সাম্প্রতিক এন্ট্রি</h3>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="text-xs font-semibold text-slate-600">সাম্প্রতিক এন্ট্রি</h3>
+                    {memberFinanceSummary.pendingBazaarCount > 0 && (
+                      <span className="text-[10px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded font-bn-num whitespace-nowrap">
+                        {toBnDigits(memberFinanceSummary.pendingBazaarCount)}টি পেন্ডিং
+                      </span>
+                    )}
+                  </div>
                   {memberFinanceSummary.bazaarList.length > 5 && (
                     <button
                       type="button"
                       onClick={() => jumpToMemberHistory('bazaar')}
-                      className="text-xs font-semibold text-teal-700 hover:text-teal-900 cursor-pointer"
+                      className="text-xs font-semibold text-teal-700 hover:text-teal-900 cursor-pointer shrink-0"
                     >
                       সব দেখুন
                     </button>
                   )}
                 </div>
-                <div className="divide-y divide-slate-100 text-xs sm:text-sm">
+                <div className="space-y-1.5 text-xs sm:text-sm">
                   {memberRecentBazaar.map((item) => {
                     const split = getBazaarPaymentSplit(item, depositAmountById);
                     const isGasItem = item.category === 'gas';
+                    const pendingApproval = isPendingApproval(item);
                     return (
                       <div
                         key={item.id}
-                        className="py-2 flex items-center justify-between gap-2"
+                        className={`py-2 px-2.5 rounded-xl flex items-center justify-between gap-2 border ${
+                          pendingApproval
+                            ? 'bg-rose-50 border-rose-200 border-l-4 border-l-rose-500'
+                            : 'bg-white border-slate-100'
+                        }`}
                       >
                         <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 truncate">
-                            {item.description}
+                          <div
+                            className={`font-semibold flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                              pendingApproval ? 'text-rose-900' : 'text-slate-900'
+                            }`}
+                          >
+                            <span className="truncate">{item.description}</span>
                             {isGasItem && (
-                              <span className="text-[11px] font-medium text-orange-700">
-                                {' '}
+                              <span className="text-[11px] font-medium text-orange-700 shrink-0">
                                 · গ্যাস
                               </span>
                             )}
+                            {pendingApproval ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded shrink-0">
+                                <Clock className="w-2.5 h-2.5" />
+                                পেন্ডিং
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded shrink-0">
+                                <Check className="w-2.5 h-2.5" />
+                                এপ্রুভড
+                              </span>
+                            )}
                           </div>
-                          <div className="text-[11px] text-slate-500 font-bn-num">
+                          <div
+                            className={`text-[11px] font-bn-num ${
+                              pendingApproval ? 'text-rose-700' : 'text-slate-500'
+                            }`}
+                          >
                             {formatBengaliDate(item.date).split(',')[0]} ·{' '}
                             {split.isSplit
                               ? `এ্যাডভান্স ${formatTaka(split.advanceAmount)} + নগদ ${formatTaka(split.cashAmount)}`
@@ -4325,11 +4355,16 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                                 ? 'গ্যাস জমা'
                                 : 'নিজ পকেট'
                               : 'এ্যাডভান্স থেকে'}
+                            {pendingApproval && ' · ম্যানেজারের এপ্রুভাল বাকি'}
                           </div>
                         </div>
                         <div
-                          className={`font-bn-num text-sm font-bold whitespace-nowrap ${
-                            isGasItem ? 'text-orange-800' : 'text-slate-900'
+                          className={`font-bn-num text-sm font-bold whitespace-nowrap shrink-0 ${
+                            pendingApproval
+                              ? 'text-rose-700'
+                              : isGasItem
+                              ? 'text-orange-800'
+                              : 'text-slate-900'
                           }`}
                         >
                           {formatTaka(item.amount)}
