@@ -30,7 +30,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { AppSettings, FundTransaction, Member, MonthData, MonthlyArchive } from '../types';
+import {
+  AppSettings,
+  FundTransaction,
+  HouseRentPayment,
+  Member,
+  MonthData,
+  MonthlyArchive,
+} from '../types';
 import { MonthlyAnalyticsCharts } from './MonthlyAnalyticsCharts';
 import { MemberAvatar } from './MemberAvatar';
 import {
@@ -79,6 +86,7 @@ interface MonthlySummaryTabProps {
   archives: Record<string, MonthlyArchive>;
   members: Member[];
   fundTransactions?: FundTransaction[];
+  houseRentPayments?: HouseRentPayment[];
   settings: AppSettings;
   onUpdateExpenseHeadAmount: (headId: string, amount: number) => void;
   onAddExpenseHead: (
@@ -152,13 +160,23 @@ function formatCompactBnDate(isoDate: string): string {
   return toBnDigits(`${parts[2]}/${parts[1]}/${parts[0].slice(2)}`);
 }
 
-function downloadArchiveJson(monthData: MonthData, membersSnapshot: Member[], label: string): void {
+function downloadArchiveJson(
+  monthData: MonthData,
+  membersSnapshot: Member[],
+  label: string,
+  extra?: {
+    fundTransactions?: FundTransaction[];
+    houseRentPayments?: HouseRentPayment[];
+  }
+): void {
   const payload = {
     type: 'monthly_meal_archive_proof',
     exportedAt: new Date().toISOString(),
     monthKey: monthData.monthKey,
     membersSnapshot,
     monthData,
+    fundTransactions: extra?.fundTransactions ?? [],
+    houseRentPayments: extra?.houseRentPayments ?? [],
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -176,6 +194,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   archives,
   members,
   fundTransactions = [],
+  houseRentPayments = [],
   settings,
   onUpdateExpenseHeadAmount,
   onAddExpenseHead,
@@ -730,7 +749,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
       exportMonthlyExcel(activeCalc, activeMonth, members, settings.messName);
     }
     if (downloadJsonBeforeReset) {
-      downloadArchiveJson(activeMonth, members, activeMonth.monthKey);
+      downloadArchiveJson(activeMonth, members, activeMonth.monthKey, {
+        fundTransactions,
+        houseRentPayments,
+      });
     }
     const cleanNext =
       resetModalMode === 'reset_current'
@@ -1339,9 +1361,17 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
           </div>
           <button
             type="button"
-            onClick={() =>
-              downloadArchiveJson(targetMonthData, targetMembers, calc.monthKey)
-            }
+            onClick={() => {
+              const arch = selectedMonthKey !== 'ACTIVE' ? archives[selectedMonthKey] : undefined;
+              downloadArchiveJson(targetMonthData, targetMembers, calc.monthKey, {
+                fundTransactions:
+                  arch?.fundTransactionsSnapshot ??
+                  fundTransactions.filter((t) => t.monthKey === calc.monthKey),
+                houseRentPayments:
+                  arch?.houseRentPaymentsSnapshot ??
+                  houseRentPayments.filter((p) => p.monthKey === calc.monthKey),
+              });
+            }}
             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-800 hover:bg-amber-900 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-center transition"
           >
             <FileJson className="w-4 h-4" />
@@ -4214,7 +4244,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          downloadArchiveJson(arch, arch.membersSnapshot, key);
+                          downloadArchiveJson(arch, arch.membersSnapshot, key, {
+                            fundTransactions: arch.fundTransactionsSnapshot ?? [],
+                            houseRentPayments: arch.houseRentPaymentsSnapshot ?? [],
+                          });
                           onToast(`💾 ${archLabel} JSON ব্যাকআপ ডাউনলোড হয়েছে!`, 'success');
                         }}
                         className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition"
@@ -4584,7 +4617,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
               onClick={() => {
                 const arch = archives[pendingDeleteArchiveKey];
                 const lbl = getArchiveDisplayLabel(pendingDeleteArchiveKey, arch);
-                downloadArchiveJson(arch, arch.membersSnapshot, pendingDeleteArchiveKey);
+                downloadArchiveJson(arch, arch.membersSnapshot, pendingDeleteArchiveKey, {
+                  fundTransactions: arch.fundTransactionsSnapshot ?? [],
+                  houseRentPayments: arch.houseRentPaymentsSnapshot ?? [],
+                });
                 onToast(`💾 ${lbl} JSON ব্যাকআপ ডাউনলোড হয়েছে!`, 'success');
               }}
               className="w-full min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition"

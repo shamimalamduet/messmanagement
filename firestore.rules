@@ -58,6 +58,12 @@ service cloud.firestore {
         isBootstrappedAdmin();
     }
 
+    // Allows meal submissions from the Border Portal unless the manager turns the portal module off.
+    function isPortalMealEntryOpen(messId) {
+      return !('borderPortalEnabled' in messDoc(messId)) ||
+        messDoc(messId).borderPortalEnabled == true;
+    }
+
     function isOptionalMealVal(val) {
       return val == null || (val is number && val >= 0 && val <= 50);
     }
@@ -80,7 +86,7 @@ service cloud.firestore {
           'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
           'reminderTimes', 'reminderSound', 'reminderTitle', 'reminderMessage', 'autoPngOnScheduledReport',
-          'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
+          'warnFutureDateEntry', 'borderPortalDateMode', 'borderPortalEnabled', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
           'establishmentMonthlyFee', 'newMemberAdmissionFee',
@@ -101,6 +107,7 @@ service cloud.firestore {
         data.autoPngOnScheduledReport is bool &&
         (!('warnFutureDateEntry' in data) || data.warnFutureDateEntry is bool) &&
         (!('borderPortalDateMode' in data) || data.borderPortalDateMode in ['today_tomorrow', 'today_only', 'any']) &&
+        (!('borderPortalEnabled' in data) || data.borderPortalEnabled is bool) &&
         (!('managerLockEnabled' in data) || data.managerLockEnabled is bool) &&
         (!('paymentInfo' in data) || (data.paymentInfo is map && data.paymentInfo.size() <= 6)) &&
         (!('bazaarRoster' in data) || (data.bazaarRoster is map && data.bazaarRoster.size() <= 10)) &&
@@ -458,7 +465,7 @@ service cloud.firestore {
           'messName', 'activeMonthKey', 'cutoffTimes', 'morningDeadline',
           'emailOnLateUpdate', 'scheduledReportTimes', 'reminderEnabled',
           'reminderTimes', 'reminderSound', 'reminderTitle', 'reminderMessage', 'autoPngOnScheduledReport',
-          'warnFutureDateEntry', 'borderPortalDateMode', 'managerLockEnabled',
+          'warnFutureDateEntry', 'borderPortalDateMode', 'borderPortalEnabled', 'managerLockEnabled',
           'paymentInfo', 'bazaarRoster',
           'portalReminderEnabled', 'portalReminderTimes', 'portalReminderTitle', 'portalReminderMessage', 'portalReminderSound',
           'establishmentMonthlyFee', 'newMemberAdmissionFee',
@@ -536,7 +543,7 @@ service cloud.firestore {
         allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
-      // Daily Meals (Borders can always self-enter & update)
+      // Daily Meals (Borders can self-enter & update when portal module is enabled; admin always allowed)
       match /meals/{mealDocId} {
         allow get: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -545,7 +552,8 @@ service cloud.firestore {
           isValidMeal(incoming(), messId) &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
-          incoming().ownerId == messOwnerId(messId);
+          incoming().ownerId == messOwnerId(messId) &&
+          (isPortalMealEntryOpen(messId) || isBootstrappedAdmin());
         allow update: if isValidId(messId) &&
           isValidId(mealDocId) &&
           isValidMeal(incoming(), messId) &&
@@ -556,10 +564,12 @@ service cloud.firestore {
           incoming().memberId == existing().memberId &&
           incoming().updatedAt == request.time &&
           messExists(messId) &&
+          (isPortalMealEntryOpen(messId) || isBootstrappedAdmin()) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'morning', 'noon', 'night', 'isLate', 'submittedByUid', 'updatedAt'
           ]);
-        allow delete: if isValidId(messId) && isValidId(mealDocId) && messExists(messId);
+        allow delete: if isValidId(messId) && isValidId(mealDocId) && messExists(messId) &&
+          (isPortalMealEntryOpen(messId) || isBootstrappedAdmin());
       }
 
       // Bazaar Entries (Borders can create, edit, or delete while pending; approving or modifying approved items requires Manager Lock)

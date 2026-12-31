@@ -2525,6 +2525,34 @@ export default function App() {
     ]
   );
 
+  const handleToggleBorderPortal = useCallback(
+    (enabled: boolean) => {
+      if (!guardManagerAction()) return;
+      const next: AppSettings = {
+        ...state.settings,
+        borderPortalEnabled: enabled,
+      };
+      setState((prev) => ({
+        ...prev,
+        settings: next,
+      }));
+      runCloudWrite(
+        saveWorkspaceSettingsToCloud({
+          ownerId: ownerIdRef.current,
+          activeMonthKey: state.activeMonth.monthKey,
+          settings: next,
+        })
+      );
+      showToast(
+        enabled
+          ? '🟢 বর্ডার পোর্টাল চালু করা হয়েছে — এখন সবাই মিল দিতে পারবে।'
+          : '🔒 বর্ডার পোর্টাল বন্ধ করা হয়েছে — নতুন করে কেউ মিল দিতে পারবে না।',
+        enabled ? 'success' : 'info'
+      );
+    },
+    [guardManagerAction, state.settings, state.activeMonth.monthKey, showToast, runCloudWrite]
+  );
+
   const handleAddMember = useCallback(
     (
       name: string,
@@ -2945,6 +2973,8 @@ export default function App() {
         archivedAt: new Date().toISOString(),
         backupType: isSameMonthReset ? 'current_reset' : 'month_close',
         membersSnapshot: state.members.map((m) => ({ ...m })),
+        fundTransactionsSnapshot: (state.fundTransactions || []).map((t) => ({ ...t })),
+        houseRentPaymentsSnapshot: (state.houseRentPayments || []).map((p) => ({ ...p })),
       };
 
       setState((prev) => {
@@ -2983,6 +3013,13 @@ export default function App() {
           expenseTemplates: state.expenseTemplates,
           members: state.members,
           nextOpeningBalances: nextOpening,
+        }).then((res) => {
+          if (res?.strippedMedia) {
+            showToast(
+              'ℹ️ ছবির সাইজ বেশি হওয়ায় হিসাবের সম্পূর্ণ ডেটা নিরাপদে সংরক্ষিত হয়েছে (রশিদ/প্রোফাইল ছবি বাদে)।',
+              'info'
+            );
+          }
         })
       );
 
@@ -3009,6 +3046,8 @@ export default function App() {
       state.activeMonth,
       state.archives,
       state.members,
+      state.fundTransactions,
+      state.houseRentPayments,
       state.expenseTemplates,
       state.settings,
       authUser?.uid,
@@ -3034,6 +3073,8 @@ export default function App() {
             archivedAt: new Date().toISOString(),
             backupType: 'manual_backup',
             membersSnapshot: state.members.map((m) => ({ ...m })),
+            fundTransactionsSnapshot: (state.fundTransactions || []).map((t) => ({ ...t })),
+            houseRentPaymentsSnapshot: (state.houseRentPayments || []).map((p) => ({ ...p })),
           },
         };
       }
@@ -3049,13 +3090,33 @@ export default function App() {
         settledMemberIds: targetArchive.settledMemberIds || [],
       };
 
-      setState((prev) => ({
-        ...prev,
-        archives: autoBackup
-          ? { ...prev.archives, [autoBackup.archiveId]: autoBackup.snapshot }
-          : prev.archives,
-        activeMonth: restoredMonth,
-      }));
+      setState((prev) => {
+        // Optimistically merge missing target-month fund/rent entries without duplicating or deleting other months
+        const existingFundIds = new Set((prev.fundTransactions || []).map((t) => t.id));
+        const missingFunds = (targetArchive.fundTransactionsSnapshot || []).filter(
+          (t) => t && t.monthKey === targetArchive.monthKey && !existingFundIds.has(t.id)
+        );
+        const existingRentIds = new Set((prev.houseRentPayments || []).map((p) => p.id));
+        const missingRents = (targetArchive.houseRentPaymentsSnapshot || []).filter(
+          (p) => p && p.monthKey === targetArchive.monthKey && !existingRentIds.has(p.id)
+        );
+
+        return {
+          ...prev,
+          archives: autoBackup
+            ? { ...prev.archives, [autoBackup.archiveId]: autoBackup.snapshot }
+            : prev.archives,
+          activeMonth: restoredMonth,
+          fundTransactions:
+            missingFunds.length > 0
+              ? [...(prev.fundTransactions || []), ...missingFunds]
+              : prev.fundTransactions,
+          houseRentPayments:
+            missingRents.length > 0
+              ? [...(prev.houseRentPayments || []), ...missingRents]
+              : prev.houseRentPayments,
+        };
+      });
 
       runCloudWrite(
         restoreArchiveToActiveMonthInCloud({
@@ -3064,6 +3125,13 @@ export default function App() {
           archive: targetArchive,
           settings: state.settings,
           autoBackupBeforeRestore: autoBackup,
+        }).then((res) => {
+          if (res?.strippedMedia) {
+            showToast(
+              'ℹ️ অটো-ব্যাকআপে ছবির সাইজ বেশি হওয়ায় হিসাবের সম্পূর্ণ ডেটা নিরাপদে সংরক্ষিত হয়েছে (রশিদ/প্রোফাইল ছবি বাদে)।',
+              'info'
+            );
+          }
         })
       );
 
@@ -3077,6 +3145,8 @@ export default function App() {
       state.archives,
       state.activeMonth,
       state.members,
+      state.fundTransactions,
+      state.houseRentPayments,
       state.settings,
       authUser?.uid,
       runCloudWrite,
@@ -3085,6 +3155,7 @@ export default function App() {
   );
 
   const handleSaveCurrentMonthBackup = useCallback(() => {
+    if (!guardManagerAction()) return;
     const monthKey = state.activeMonth.monthKey;
     const archiveId = `${monthKey}__backup_${Date.now()}`;
     const archiveEntry: MonthlyArchive = {
@@ -3116,6 +3187,8 @@ export default function App() {
       archivedAt: new Date().toISOString(),
       backupType: 'manual_backup',
       membersSnapshot: state.members.map((m) => ({ ...m })),
+      fundTransactionsSnapshot: (state.fundTransactions || []).map((t) => ({ ...t })),
+      houseRentPaymentsSnapshot: (state.houseRentPayments || []).map((p) => ({ ...p })),
     };
 
     setState((prev) => ({
@@ -3129,10 +3202,17 @@ export default function App() {
     runCloudWrite(
       saveCurrentMonthBackupToCloud({
         ownerId: ownerIdRef.current,
-        archivedByUid: DEFAULT_ACTOR_ID,
+        archivedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
         monthKey,
         archiveId,
         archiveSnapshot: archiveEntry,
+      }).then((res) => {
+        if (res?.strippedMedia) {
+          showToast(
+            'ℹ️ ছবির সাইজ বেশি হওয়ায় হিসাবের সম্পূর্ণ ডেটা নিরাপদে সংরক্ষিত হয়েছে (রশিদ/প্রোফাইল ছবি বাদে)।',
+            'info'
+          );
+        }
       })
     );
 
@@ -3140,7 +3220,16 @@ export default function App() {
       `💾 ${formatBengaliMonth(monthKey)} এর বর্তমান ডেটা ব্যাকআপ ভল্টে সংরক্ষিত হয়েছে!`,
       'success'
     );
-  }, [state.activeMonth, state.members, showToast, runCloudWrite]);
+  }, [
+    guardManagerAction,
+    state.activeMonth,
+    state.members,
+    state.fundTransactions,
+    state.houseRentPayments,
+    authUser?.uid,
+    showToast,
+    runCloudWrite,
+  ]);
 
   const handleDeleteArchive = useCallback(
     (archiveKey: string) => {
@@ -3467,7 +3556,16 @@ export default function App() {
           isPreviewFromManager={!isBorderUrlMode && isBorderPreview}
           onExitPreview={() => setIsBorderPreview(false)}
           onToast={showToast}
-          onSaveMealAndDeposit={handleSaveMealAndDeposit}
+          onSaveMealAndDeposit={(payload) => {
+            if (state.settings.borderPortalEnabled === false) {
+              showToast(
+                'বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — নতুন করে মিল দেওয়া যাবে না।',
+                'error'
+              );
+              return { saved: false, shouldOfferEmail: false };
+            }
+            return handleSaveMealAndDeposit(payload);
+          }}
           onAddBazaar={handleAddBazaar}
           onUpdateBazaar={handleUpdateBazaar}
           onDeleteBazaar={handleDeleteBazaar}
@@ -3684,6 +3782,7 @@ export default function App() {
             onCopyYesterdayMeals={handleCopyYesterdayMeals}
             onAddMealLeave={handleAddMealLeave}
             onDeleteMealLeave={handleDeleteMealLeave}
+            onToggleBorderPortal={handleToggleBorderPortal}
             onToast={showToast}
           />
         )}
@@ -3756,6 +3855,7 @@ export default function App() {
             archives={state.archives}
             members={state.members}
             fundTransactions={state.fundTransactions || []}
+            houseRentPayments={state.houseRentPayments || []}
             settings={state.settings}
             onUpdateExpenseHeadAmount={(headId, amount) => {
               if (!guardManagerAction()) return;

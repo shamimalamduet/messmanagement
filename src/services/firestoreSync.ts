@@ -181,6 +181,10 @@ export async function ensureMessWorkspaceInitialized(
         0,
         1000000
       ),
+      borderPortalEnabled:
+        localSeedState.settings.borderPortalEnabled !== undefined
+          ? Boolean(localSeedState.settings.borderPortalEnabled)
+          : true,
       ownerId,
       updatedAt: serverTimestamp(),
     });
@@ -739,6 +743,8 @@ export function subscribeToMessData(
               d.borderPortalDateMode === 'today_only' || d.borderPortalDateMode === 'any'
                 ? d.borderPortalDateMode
                 : 'today_tomorrow',
+            borderPortalEnabled:
+              d.borderPortalEnabled !== undefined ? Boolean(d.borderPortalEnabled) : true,
             managerLockEnabled: Boolean(d.managerLockEnabled),
             paymentInfo: rawPay
               ? {
@@ -2066,6 +2072,8 @@ function buildWorkspaceDocPayload(
       settings.borderPortalDateMode === 'today_only' || settings.borderPortalDateMode === 'any'
         ? settings.borderPortalDateMode
         : 'today_tomorrow',
+    borderPortalEnabled:
+      settings.borderPortalEnabled !== undefined ? Boolean(settings.borderPortalEnabled) : true,
     managerLockEnabled: Boolean(settings.managerLockEnabled),
     paymentInfo: cleanPayment,
     bazaarRoster: cleanRoster,
@@ -2439,13 +2447,96 @@ export async function deletePortalPushFromCloud(pushId: string): Promise<void> {
   }
 }
 
+const MAX_ARCHIVE_SNAPSHOT_BYTES = 850000;
+const utf8Encoder = new TextEncoder();
+
+function fitsArchiveSnapshotLimit(json: string): boolean {
+  return json.length <= MAX_ARCHIVE_SNAPSHOT_BYTES && utf8Encoder.encode(json).length <= MAX_ARCHIVE_SNAPSHOT_BYTES;
+}
+
+/**
+ * Serializes a MonthlyArchive snapshot within Firestore's 1 MiB document / 900KB rule limit
+ * without silently dropping accounting records. Progressively strips heavy base64 media first,
+ * then scopes fund/rent snapshots to the archive's monthKey if needed.
+ */
+function serializeArchiveSnapshotSafely(snapshot: MonthlyArchive): {
+  snapshotJson: string | null;
+  strippedMedia: boolean;
+} {
+  const fullJson = JSON.stringify(snapshot);
+  if (fitsArchiveSnapshotLimit(fullJson)) {
+    return { snapshotJson: fullJson, strippedMedia: false };
+  }
+
+  // Stage 1: Strip member profile photos (often large base64 strings)
+  const noMemberPhotos: MonthlyArchive = {
+    ...snapshot,
+    membersSnapshot: (snapshot.membersSnapshot || []).map((m) =>
+      m.photoUrl ? { ...m, photoUrl: undefined } : m
+    ),
+  };
+  const stage1Json = JSON.stringify(noMemberPhotos);
+  if (fitsArchiveSnapshotLimit(stage1Json)) {
+    return { snapshotJson: stage1Json, strippedMedia: true };
+  }
+
+  // Stage 2: Also strip receipt base64 images from bazaar & fund transactions
+  const noMedia: MonthlyArchive = {
+    ...noMemberPhotos,
+    bazaarEntries: (snapshot.bazaarEntries || []).map((b) =>
+      b.receiptImage ? { ...b, receiptImage: undefined } : b
+    ),
+    fundTransactionsSnapshot: snapshot.fundTransactionsSnapshot
+      ? snapshot.fundTransactionsSnapshot.map((t) =>
+          t.receiptImage ? { ...t, receiptImage: undefined } : t
+        )
+      : undefined,
+  };
+  const stage2Json = JSON.stringify(noMedia);
+  if (fitsArchiveSnapshotLimit(stage2Json)) {
+    return { snapshotJson: stage2Json, strippedMedia: true };
+  }
+
+  // Stage 3: Scope fund & rent snapshots strictly to this monthKey (without media)
+  const scopedNoMedia: MonthlyArchive = {
+    ...noMedia,
+    fundTransactionsSnapshot: noMedia.fundTransactionsSnapshot?.filter(
+      (t) => t.monthKey === snapshot.monthKey
+    ),
+    houseRentPaymentsSnapshot: noMedia.houseRentPaymentsSnapshot?.filter(
+      (p) => p.monthKey === snapshot.monthKey
+    ),
+  };
+  const stage3Json = JSON.stringify(scopedNoMedia);
+  if (fitsArchiveSnapshotLimit(stage3Json)) {
+    return { snapshotJson: stage3Json, strippedMedia: true };
+  }
+
+  // Stage 4 (extreme edge case): omit updateLogsByDate to guarantee core numeric ledger stays intact
+  const coreOnly: MonthlyArchive = {
+    ...scopedNoMedia,
+    updateLogsByDate: {},
+  };
+  const stage4Json = JSON.stringify(coreOnly);
+  if (fitsArchiveSnapshotLimit(stage4Json)) {
+    return { snapshotJson: stage4Json, strippedMedia: true };
+  }
+
+  return { snapshotJson: null, strippedMedia: true };
+}
+
+export interface ArchiveWriteResult {
+  strippedMedia: boolean;
+  savedSnapshotJson: boolean;
+}
+
 export async function saveCurrentMonthBackupToCloud(params: {
   ownerId: string;
   archivedByUid: string;
   monthKey: string;
   archiveId: string;
   archiveSnapshot: MonthlyArchive;
-}): Promise<void> {
+}): Promise<ArchiveWriteResult> {
   let targetArchiveId = safeDocId(params.archiveId || `${params.monthKey}__backup_${Date.now()}`);
   const path = `messes/${MESS_ID}/archives/${targetArchiveId}`;
   try {
@@ -2456,7 +2547,7 @@ export async function saveCurrentMonthBackupToCloud(params: {
       targetArchiveId = safeDocId(`${params.monthKey}__backup_${Date.now()}`);
     }
 
-    const serializedSnapshot = JSON.stringify({
+    const { snapshotJson, strippedMedia } = serializeArchiveSnapshotSafely({
       ...params.archiveSnapshot,
       backupType: 'manual_backup',
     });
@@ -2468,12 +2559,14 @@ export async function saveCurrentMonthBackupToCloud(params: {
       archivedByUid: params.archivedByUid,
       backupType: 'manual_backup',
     };
-    if (serializedSnapshot.length <= 880000) {
-      archivePayload.snapshotJson = serializedSnapshot;
+    if (snapshotJson) {
+      archivePayload.snapshotJson = snapshotJson;
     }
     await setDoc(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
+    return { strippedMedia, savedSnapshotJson: Boolean(snapshotJson) };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+    return { strippedMedia: false, savedSnapshotJson: false };
   }
 }
 
@@ -2488,7 +2581,7 @@ export async function archiveAndResetMonthInCloud(params: {
   expenseTemplates: DefaultExpenseTemplate[];
   members?: Member[];
   nextOpeningBalances?: Record<string, number>;
-}): Promise<void> {
+}): Promise<ArchiveWriteResult> {
   const isSameMonthReset = params.oldMonthKey === params.nextMonthKey;
   let targetArchiveId = safeDocId(params.archiveId || params.oldMonthKey);
   const path = `messes/${MESS_ID}/archives/${targetArchiveId}`;
@@ -2500,7 +2593,7 @@ export async function archiveAndResetMonthInCloud(params: {
       targetArchiveId = safeDocId(`${params.oldMonthKey}__reset_${Date.now()}`);
     }
 
-    const serializedSnapshot = JSON.stringify(params.archiveSnapshot);
+    const { snapshotJson, strippedMedia } = serializeArchiveSnapshotSafely(params.archiveSnapshot);
     const archivePayload: Record<string, unknown> = {
       messId: MESS_ID,
       ownerId: params.ownerId,
@@ -2509,8 +2602,8 @@ export async function archiveAndResetMonthInCloud(params: {
       archivedByUid: params.archivedByUid,
       backupType: isSameMonthReset ? 'current_reset' : 'month_close',
     };
-    if (serializedSnapshot.length <= 880000) {
-      archivePayload.snapshotJson = serializedSnapshot;
+    if (snapshotJson) {
+      archivePayload.snapshotJson = snapshotJson;
     }
     await setDoc(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
 
@@ -2603,8 +2696,10 @@ export async function archiveAndResetMonthInCloud(params: {
     });
 
     await batch.commit();
+    return { strippedMedia, savedSnapshotJson: Boolean(snapshotJson) };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+    return { strippedMedia: false, savedSnapshotJson: false };
   }
 }
 
@@ -2614,12 +2709,13 @@ export async function restoreArchiveToActiveMonthInCloud(params: {
   archive: MonthlyArchive;
   settings: AppSettings;
   autoBackupBeforeRestore?: { archiveId: string; snapshot: MonthlyArchive };
-}): Promise<void> {
+}): Promise<ArchiveWriteResult> {
   const targetMk = params.archive.monthKey;
   const path = `messes/${MESS_ID}`;
+  let backupResult: ArchiveWriteResult = { strippedMedia: false, savedSnapshotJson: true };
   try {
     if (params.autoBackupBeforeRestore) {
-      await saveCurrentMonthBackupToCloud({
+      backupResult = await saveCurrentMonthBackupToCloud({
         ownerId: params.ownerId,
         archivedByUid: params.submittedByUid,
         monthKey: params.autoBackupBeforeRestore.snapshot.monthKey,
@@ -2698,6 +2794,7 @@ export async function restoreArchiveToActiveMonthInCloud(params: {
         description: clipStr(b.description, 200, 'বাজার'),
         amount: clampNum(b.amount, 0.01, 10000000),
         linkedDepositId: b.linkedDepositId ? safeDocId(b.linkedDepositId) : '',
+        approvalStatus: b.approvalStatus === 'pending' ? 'pending' : 'approved',
         submittedByUid: params.submittedByUid,
         createdAt: serverTimestamp(),
       };
@@ -2726,10 +2823,114 @@ export async function restoreArchiveToActiveMonthInCloud(params: {
           amount: clampNum(dep.amount, 0.01, 10000000),
           note: clipStr(dep.note, 200),
           source: dep.source === 'bazaar' || dep.source === 'home_entry' ? dep.source : 'manual',
+          approvalStatus: dep.approvalStatus === 'pending' ? 'pending' : 'approved',
           submittedByUid: params.submittedByUid,
           createdAt: serverTimestamp(),
         },
       });
+    }
+
+    // Restore meal update/late logs matching isValidUpdateLog rules
+    for (const [dateStr, logs] of Object.entries(params.archive.updateLogsByDate || {})) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr) || !Array.isArray(logs)) continue;
+      for (const log of logs) {
+        if (!log || !Array.isArray(log.changes) || log.changes.length === 0) continue;
+        const logId = safeDocId(log.id);
+        const safeChanges = log.changes.slice(0, 3).map((c) => ({
+          slot: c.slot === 'noon' || c.slot === 'night' ? c.slot : 'morning',
+          from: c.from === null || c.from === undefined ? null : clampNum(c.from, 0, 50),
+          to: c.to === null || c.to === undefined ? null : clampNum(c.to, 0, 50),
+        }));
+        writes.push({
+          ref: doc(db, 'messes', MESS_ID, 'updateLogs', logId),
+          data: {
+            messId: MESS_ID,
+            ownerId: params.ownerId,
+            monthKey: targetMk,
+            date: /^\d{4}-\d{2}-\d{2}$/.test(log.date) ? log.date : dateStr,
+            memberId: safeDocId(log.memberId),
+            memberName: clipStr(log.memberName, 100, 'সদস্য'),
+            type:
+              log.type === 'late' || log.type === 'late_update' ? log.type : 'update',
+            changes: safeChanges,
+            dhakaTime: clipStr(log.dhakaTime, 10, '00:00'),
+            emailPrompted: Boolean(log.emailPrompted),
+            submittedByUid: params.submittedByUid,
+            createdAt: serverTimestamp(),
+          },
+        });
+      }
+    }
+
+    // Safely restore missing fund transactions belonging to targetMk only (never touches other months or duplicates)
+    const archFunds = (params.archive.fundTransactionsSnapshot || []).filter(
+      (t) => t && t.monthKey === targetMk && /^\d{4}-\d{2}-\d{2}$/.test(t.date)
+    );
+    if (archFunds.length > 0) {
+      const existingFundSnap = await getDocs(
+        query(collection(db, 'messes', MESS_ID, 'fundTransactions'), where('messId', '==', MESS_ID))
+      );
+      const existingFundIds = new Set(existingFundSnap.docs.map((d) => d.id));
+      for (const tx of archFunds) {
+        const fid = safeDocId(tx.id);
+        if (existingFundIds.has(fid)) continue;
+        const safeType: FundTransactionType =
+          tx.type === 'monthly_fee' ||
+          tx.type === 'admission_fee' ||
+          tx.type === 'deposit' ||
+          tx.type === 'expense'
+            ? tx.type
+            : 'deposit';
+        const txData: Record<string, unknown> = {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          type: safeType,
+          date: tx.date,
+          monthKey: targetMk,
+          amount: clampNum(tx.amount, 0.01, 10000000),
+          memberName: clipStr(tx.memberName, 100, 'মেস'),
+          description: clipStr(tx.description, 200, 'সংস্থাপন ফান্ড'),
+          submittedByUid: params.submittedByUid,
+          createdAt: serverTimestamp(),
+        };
+        if (tx.memberId) {
+          txData.memberId = safeDocId(tx.memberId);
+        }
+        if (tx.receiptImage && tx.receiptImage.length <= 178000) {
+          txData.receiptImage = tx.receiptImage;
+        }
+        writes.push({ ref: doc(db, 'messes', MESS_ID, 'fundTransactions', fid), data: txData });
+      }
+    }
+
+    // Safely restore missing house rent payments belonging to targetMk only (never touches other months or duplicates)
+    const archRents = (params.archive.houseRentPaymentsSnapshot || []).filter(
+      (p) => p && p.monthKey === targetMk && /^\d{4}-\d{2}-\d{2}$/.test(p.date)
+    );
+    if (archRents.length > 0) {
+      const existingRentSnap = await getDocs(
+        query(collection(db, 'messes', MESS_ID, 'houseRentPayments'), where('messId', '==', MESS_ID))
+      );
+      const existingRentIds = new Set(existingRentSnap.docs.map((d) => d.id));
+      for (const pay of archRents) {
+        const pid = safeDocId(pay.id);
+        if (existingRentIds.has(pid)) continue;
+        const payData: Record<string, unknown> = {
+          messId: MESS_ID,
+          ownerId: params.ownerId,
+          date: pay.date,
+          monthKey: targetMk,
+          memberId: safeDocId(pay.memberId),
+          memberName: clipStr(pay.memberName, 100, 'সদস্য'),
+          amount: clampNum(pay.amount, 0.01, 10000000),
+          submittedByUid: params.submittedByUid,
+          createdAt: serverTimestamp(),
+        };
+        if (pay.note) {
+          payData.note = clipStr(pay.note, 200);
+        }
+        writes.push({ ref: doc(db, 'messes', MESS_ID, 'houseRentPayments', pid), data: payData });
+      }
     }
 
     (params.archive.expenseHeads || []).forEach((h, idx) => {
@@ -2785,8 +2986,10 @@ export async function restoreArchiveToActiveMonthInCloud(params: {
       writes.slice(i, i + 350).forEach((w) => b.set(w.ref, w.data));
       await b.commit();
     }
+    return backupResult;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+    return backupResult;
   }
 }
 

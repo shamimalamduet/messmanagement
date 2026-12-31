@@ -17,6 +17,7 @@ import {
   Image as ImageIcon,
   List,
   Loader2,
+  Lock,
   LogOut,
   Mail,
   MessageCircle,
@@ -860,6 +861,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const todayDhaka = getDhakaDateString();
   const tomorrowDhaka = shiftDateString(todayDhaka, 1);
+  const isPortalMealEntryEnabled = settings.borderPortalEnabled !== false;
   const dateMode = settings.borderPortalDateMode || 'today_tomorrow';
   const minAllowedDate = dateMode === 'any' ? undefined : todayDhaka;
   const maxAllowedDate =
@@ -1496,6 +1498,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
     night: number | null;
     depositAmount: number | null;
   }) => {
+    if (!isPortalMealEntryEnabled) {
+      notify('ম্যানেজার বর্তমানে নতুন মিল এন্ট্রি বন্ধ রেখেছেন।', 'error');
+      return;
+    }
     persistBorderMember(memberId);
 
     const res = onSaveMealAndDeposit({
@@ -1594,6 +1600,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   const handleMealSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberId) return;
+    if (!isPortalMealEntryEnabled) {
+      notify('ম্যানেজার বর্তমানে নতুন মিল এন্ট্রি বন্ধ রেখেছেন।', 'error');
+      return;
+    }
     if (!isDateAllowed(date)) {
       notify('এই তারিখে এন্ট্রি অনুমোদিত নয়। অনুগ্রহ করে অনুমোদিত তারিখ নির্বাচন করুন।', 'error');
       return;
@@ -2481,7 +2491,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     · শেষ: {formatTime12Bn(settings.morningDeadline || '10:00')}
                   </span>
                 </div>
-                {hasMealInput && (
+                {isPortalMealEntryEnabled && hasMealInput && (
                   <button
                     type="button"
                     onClick={clearMealInputs}
@@ -2493,6 +2503,20 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 )}
               </div>
 
+              {!isPortalMealEntryEnabled ? (
+                <div className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 text-center space-y-2">
+                  <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-700 mx-auto flex items-center justify-center">
+                    <Lock className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-sm sm:text-base font-bold text-rose-950">
+                    মিল এন্ট্রি সাময়িকভাবে বন্ধ আছে
+                  </h3>
+                  <p className="text-xs sm:text-sm text-rose-800 leading-relaxed max-w-md mx-auto">
+                    ম্যানেজার বর্তমানে পোর্টাল থেকে নতুন মিল এন্ট্রি বন্ধ রেখেছেন। আবার চালু হলে এখান থেকে মিল দিতে পারবেন। নিচে আপনার পূর্বের মিল ও হিসাব দেখতে পারবেন।
+                  </p>
+                </div>
+              ) : (
+                <>
               {date === todayDhaka && lateStatus.isLate && (
                 <p className="text-[11px] sm:text-xs text-amber-800 bg-amber-50/80 border border-amber-200/80 rounded-lg px-2 py-1 font-medium leading-tight">
                   সময়সীমা ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) পার হয়েছে — এটি লেট এন্ট্রি হিসেবে যুক্ত হবে।
@@ -2778,6 +2802,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                     : 'মিল সেভ করুন'}
                 </button>
               </form>
+                </>
+              )}
 
               {lastSavedNotice && (
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs sm:text-sm font-medium space-y-2">

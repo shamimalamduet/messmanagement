@@ -17,6 +17,7 @@ import {
   Mail,
   MessageCircle,
   Plus,
+  Power,
   RotateCcw,
   Save,
   ShoppingBasket,
@@ -97,6 +98,7 @@ interface MealEntryTabProps {
     reason?: string;
   }) => void;
   onDeleteMealLeave?: (leaveId: string) => void;
+  onToggleBorderPortal?: (enabled: boolean) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
@@ -118,6 +120,7 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
   onCopyYesterdayMeals,
   onAddMealLeave,
   onDeleteMealLeave,
+  onToggleBorderPortal,
   onToast,
 }) => {
   const reportSectionRef = useRef<HTMLElement>(null);
@@ -773,6 +776,12 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               ⏰ নির্ধারিত সময় ({formatTime12Bn(lateStatus.passedCutoff || settings.morningDeadline)}) অতিক্রম করেছে — এখন এন্ট্রি বা পরিবর্তন করলে লেট এন্ট্রি হিসেবে আপডেট রিপোর্টে যুক্ত হবে।
             </p>
           )}
+          {settings.borderPortalEnabled === false && (
+            <p className="text-xs sm:text-sm text-rose-700 font-semibold inline-flex items-center gap-1.5">
+              <Power className="w-3.5 h-3.5 shrink-0" />
+              বর্ডার পোর্টালে নতুন মিল এন্ট্রি বর্তমানে বন্ধ আছে।
+            </p>
+          )}
         </div>
 
         {/* Right Controls: মিল এন্ট্রি + গতকালের কপি + ছুটি + বর্ডার লিংক + Date Stepper */}
@@ -834,6 +843,28 @@ export const MealEntryTab: React.FC<MealEntryTabProps> = ({
               )}
               <span className="truncate">{borderLinkCopied ? 'লিংক কপি হয়েছে' : 'বর্ডার লিংক কপি'}</span>
             </button>
+
+            {onToggleBorderPortal && (
+              <button
+                type="button"
+                onClick={() => onToggleBorderPortal(settings.borderPortalEnabled === false)}
+                title={
+                  settings.borderPortalEnabled === false
+                    ? 'ক্লিক করলে বর্ডার পোর্টাল চালু হবে এবং সবাই মিল দিতে পারবে'
+                    : 'ক্লিক করলে বর্ডার পোর্টাল বন্ধ হবে এবং নতুন কেউ মিল দিতে পারবে না'
+                }
+                className={`min-h-[44px] px-2.5 sm:px-3.5 py-2 rounded-xl border text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition active:scale-95 cursor-pointer ${
+                  settings.borderPortalEnabled === false
+                    ? 'bg-rose-600 border-rose-700 text-white hover:bg-rose-700'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                <Power className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {settings.borderPortalEnabled === false ? 'পোর্টাল বন্ধ' : 'পোর্টাল চালু'}
+                </span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 w-full lg:w-auto shrink-0">

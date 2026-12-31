@@ -160,6 +160,8 @@ export interface AppSettings {
   warnFutureDateEntry?: boolean;
   /** Restrict allowed dates in Border Self-Entry portal */
   borderPortalDateMode?: 'today_tomorrow' | 'today_only' | 'any';
+  /** Master ON/OFF switch for Border Portal meal entry module (default true) */
+  borderPortalEnabled?: boolean;
   /** When true, destructive/manager actions require Google Sign-In with an authorized manager email */
   managerLockEnabled?: boolean;
   /** Optional mobile banking numbers shown in WhatsApp due reminders */
@@ -229,6 +231,8 @@ export interface MonthlyArchive extends MonthData {
   archivedAt: string;
   membersSnapshot: Member[];
   backupType?: 'month_close' | 'current_reset' | 'manual_backup';
+  fundTransactionsSnapshot?: FundTransaction[];
+  houseRentPaymentsSnapshot?: HouseRentPayment[];
 }
 
 export type FundTransactionType = 'monthly_fee' | 'admission_fee' | 'deposit' | 'expense';

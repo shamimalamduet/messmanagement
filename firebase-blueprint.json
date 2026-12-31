@@ -60,6 +60,10 @@
           "type": "string",
           "enum": ["today_tomorrow", "today_only", "any"]
         },
+        "borderPortalEnabled": {
+          "type": "boolean",
+          "description": "Master ON/OFF switch controlling whether borders can submit new meals from the Border Portal"
+        },
         "managerLockEnabled": {
           "type": "boolean"
         },

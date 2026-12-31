@@ -171,6 +171,7 @@ export function createInitialState(): AppState {
       autoPngOnScheduledReport: true,
       warnFutureDateEntry: true,
       borderPortalDateMode: 'today_tomorrow',
+      borderPortalEnabled: true,
       managerLockEnabled: false,
       paymentInfo: {
         bkash: '',
@@ -370,6 +371,10 @@ export function loadAppState(): AppState {
           parsed.settings?.borderPortalDateMode === 'any'
             ? parsed.settings.borderPortalDateMode
             : 'today_tomorrow',
+        borderPortalEnabled:
+          parsed.settings?.borderPortalEnabled !== undefined
+            ? Boolean(parsed.settings.borderPortalEnabled)
+            : true,
         managerLockEnabled: Boolean(parsed.settings?.managerLockEnabled),
         paymentInfo: {
           bkash: parsed.settings?.paymentInfo?.bkash || '',

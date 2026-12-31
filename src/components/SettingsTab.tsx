@@ -25,6 +25,7 @@ import {
   Mail,
   MessageCircle,
   Plus,
+  Power,
   Receipt,
   RefreshCw,
   RotateCcw,
@@ -629,6 +630,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       autoPngOnScheduledReport: false,
       warnFutureDateEntry,
       borderPortalDateMode,
+      borderPortalEnabled: settings.borderPortalEnabled !== false,
       managerLockEnabled: Boolean(settings.managerLockEnabled),
       paymentInfo: {
         bkash: bkash.trim(),
@@ -914,6 +916,18 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     onUpdateSettings({
       ...settings,
       managerLockEnabled: nextLocked,
+    });
+  };
+
+  const handleToggleBorderPortal = () => {
+    if (isManagerLocked) {
+      onRequireManagerLogin?.();
+      return;
+    }
+    const nextEnabled = settings.borderPortalEnabled === false;
+    onUpdateSettings({
+      ...settings,
+      borderPortalEnabled: nextEnabled,
     });
   };
 
@@ -2950,6 +2964,62 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     <ExternalLink className="w-3.5 h-3.5" />
                     পোর্টাল দেখুন
                   </a>
+                </div>
+
+                {/* Master Border Portal ON/OFF Switch */}
+                <div
+                  className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition ${
+                    settings.borderPortalEnabled === false
+                      ? 'bg-rose-50 border-rose-200'
+                      : 'bg-emerald-50/70 border-emerald-200'
+                  }`}
+                >
+                  <div className="flex items-start gap-2.5">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                        settings.borderPortalEnabled === false
+                          ? 'bg-rose-100 text-rose-700'
+                          : 'bg-emerald-100 text-emerald-700'
+                      }`}
+                    >
+                      <Power className="w-4.5 h-4.5" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-slate-900">
+                        বর্ডার পোর্টাল মিল এন্ট্রি মডিউল:{' '}
+                        <span
+                          className={
+                            settings.borderPortalEnabled === false
+                              ? 'text-rose-700'
+                              : 'text-emerald-700'
+                          }
+                        >
+                          {settings.borderPortalEnabled === false ? 'বন্ধ আছে' : 'চালু আছে'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                        {settings.borderPortalEnabled === false
+                          ? 'পোর্টাল বন্ধ রয়েছে — এখন নতুন করে কেউ মিল দিতে পারবে না। শুধু পূর্বের হিসাব ও রিপোর্ট দেখা যাবে।'
+                          : 'বন্ধ করলে বর্ডার পোর্টাল থেকে নতুন করে কেউ মিল দিতে পারবে না (সার্ভার লেভেলেও ব্লক থাকবে)।'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.borderPortalEnabled !== false}
+                    onClick={handleToggleBorderPortal}
+                    className={`min-h-[40px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer shadow-xs ${
+                      settings.borderPortalEnabled === false
+                        ? 'bg-emerald-700 hover:bg-emerald-800 text-white'
+                        : 'bg-rose-600 hover:bg-rose-700 text-white'
+                    }`}
+                  >
+                    <Power className="w-4 h-4" />
+                    {settings.borderPortalEnabled === false
+                      ? 'পোর্টাল চালু করুন'
+                      : 'পোর্টাল বন্ধ করুন'}
+                  </button>
                 </div>
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
