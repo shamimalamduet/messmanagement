@@ -10,6 +10,7 @@ import {
   Loader2,
   Lock,
   LogIn,
+  Scale,
   Settings,
   ShieldCheck,
   ShoppingBasket,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { BazaarExpensesTab } from './components/BazaarExpensesTab';
 import { BorderPortalView } from './components/BorderPortalView';
+import { DuesCarryForwardTab } from './components/DuesCarryForwardTab';
 import { EstablishmentFundTab } from './components/EstablishmentFundTab';
 import { HouseRentTab } from './components/HouseRentTab';
 import { MealEntryTab } from './components/MealEntryTab';
@@ -146,8 +148,9 @@ const NAV_ITEMS: {
   { id: 'bazaar', desktopLabel: 'বাজার ও জমা', mobileLabel: 'বাজার', icon: ShoppingBasket },
   { id: 'rent', desktopLabel: 'বাসা ভাড়া', mobileLabel: 'ভাড়া', icon: Home },
   { id: 'fund', desktopLabel: 'সংস্থাপন ফান্ড', mobileLabel: 'ফান্ড', icon: Coins },
+  { id: 'balances', desktopLabel: 'দেনা-পাওনা জের', mobileLabel: 'জের', icon: Scale },
   { id: 'summary', desktopLabel: 'মাসিক সামারি', mobileLabel: 'সামারি', icon: BarChart3 },
-  { id: 'settings', desktopLabel: 'সেটিংস', mobileLabel: 'সেটিংস', icon: Settings },
+  { id: 'settings', desktopLabel: 'সেটিংস', mobileLabel: 'সেটিং', icon: Settings },
 ];
 
 const MANAGER_SCHED_FIRED_PREFIX = 'messkhata_manager_sched_fired_';
@@ -480,6 +483,26 @@ export default function App() {
     return false;
   }, [isManagerLocked, showToast]);
 
+  // Firestore rules block meal writes when borderPortalEnabled is false unless signed in as the admin manager.
+  // Checking up front prevents optimistic local updates followed by a permission-denied cloud sync error.
+  const guardMealWrite = useCallback(
+    (fromPortal = false): boolean => {
+      if (state.settings.borderPortalEnabled !== false) return true;
+      if (!fromPortal && isAuthenticatedAdmin) return true;
+      if (fromPortal) {
+        showToast('🔒 বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — নতুন করে মিল দেওয়া যাবে না।', 'error');
+        return false;
+      }
+      setShowManagerLoginModal(true);
+      showToast(
+        '🔒 পোর্টাল বন্ধ আছে — মিল পরিবর্তন করতে ম্যানেজার Google অ্যাকাউন্টে লগইন করুন অথবা আগে পোর্টাল চালু করুন।',
+        'info'
+      );
+      return false;
+    },
+    [state.settings.borderPortalEnabled, isAuthenticatedAdmin, showToast]
+  );
+
   // Helper to delta-sync gas cylinder entries into the monthly fixed expense head (`exp_gas`)
   const applyGasExpenseDelta = useCallback(
     (
@@ -711,6 +734,10 @@ export default function App() {
       const hasDeposit = payload.depositAmount !== null && payload.depositAmount > 0;
 
       if (!hasMealSubmission && !hasDeposit) {
+        return { saved: false, shouldOfferEmail: false };
+      }
+
+      if (hasMealSubmission && !guardMealWrite(Boolean(payload.requireDepositApproval))) {
         return { saved: false, shouldOfferEmail: false };
       }
 
@@ -966,7 +993,7 @@ export default function App() {
           }
           await saveMealAndDepositToCloud({
             ownerId: ownerIdRef.current,
-            submittedByUid: DEFAULT_ACTOR_ID,
+            submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
             monthKey: nextMonthKey,
             date: payload.date,
             memberId: payload.memberId,
@@ -1055,6 +1082,8 @@ export default function App() {
       state.activeMonth.mealsByDate,
       state.activeMonth.bazaarEntries,
       state.settings,
+      authUser?.uid,
+      guardMealWrite,
       showToast,
       runCloudWrite,
     ]
@@ -1992,6 +2021,7 @@ export default function App() {
   // Copy Yesterday's Meals (for all active members skipping existing entries & active leaves)
   const handleCopyYesterdayMeals = useCallback(
     (targetDate: string) => {
+      if (!guardMealWrite(false)) return;
       const yesterday = shiftDateString(targetDate, -1);
       const yDay = state.activeMonth.mealsByDate[yesterday] || {};
       const tDay = state.activeMonth.mealsByDate[targetDate] || {};
@@ -2082,6 +2112,7 @@ export default function App() {
       );
     },
     [
+      guardMealWrite,
       state.activeMonth.mealsByDate,
       state.activeMonth.monthKey,
       state.members,
@@ -2178,6 +2209,43 @@ export default function App() {
     [
       guardManagerAction,
       state.activeMonth.openingBalances,
+      state.activeMonth.settledMemberIds,
+      state.activeMonth.monthKey,
+      runCloudWrite,
+      showToast,
+    ]
+  );
+
+  const handleBatchUpdateOpeningBalances = useCallback(
+    (rawNextOpening: Record<string, number>, message?: string) => {
+      if (!guardManagerAction()) return;
+      const sanitized: Record<string, number> = {};
+      Object.entries(rawNextOpening || {}).forEach(([memberId, val]) => {
+        const num = Number(val);
+        if (Number.isFinite(num) && Math.abs(num) >= 0.01) {
+          sanitized[memberId] = Math.round(num * 100) / 100;
+        }
+      });
+      const currentSettled = state.activeMonth.settledMemberIds || [];
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          openingBalances: sanitized,
+        },
+      }));
+      runCloudWrite(
+        saveMonthMetaToCloud({
+          ownerId: ownerIdRef.current,
+          monthKey: state.activeMonth.monthKey,
+          openingBalances: sanitized,
+          settledMemberIds: currentSettled,
+        })
+      );
+      showToast(message || '✅ পূর্বের জের আপডেট হয়েছে!', 'success');
+    },
+    [
+      guardManagerAction,
       state.activeMonth.settledMemberIds,
       state.activeMonth.monthKey,
       runCloudWrite,
@@ -2546,11 +2614,20 @@ export default function App() {
       showToast(
         enabled
           ? '🟢 বর্ডার পোর্টাল চালু করা হয়েছে — এখন সবাই মিল দিতে পারবে।'
-          : '🔒 বর্ডার পোর্টাল বন্ধ করা হয়েছে — নতুন করে কেউ মিল দিতে পারবে না।',
+          : isAuthenticatedAdmin
+          ? '🔒 বর্ডার পোর্টাল বন্ধ করা হয়েছে — এখন শুধু আপনি (অ্যাডমিন) মিল পরিবর্তন করতে পারবেন।'
+          : '🔒 বর্ডার পোর্টাল বন্ধ করা হয়েছে — নতুন মিল দিতে Google সাইন ইন লাগবে (বা পোর্টাল আবার চালু করুন)।',
         enabled ? 'success' : 'info'
       );
     },
-    [guardManagerAction, state.settings, state.activeMonth.monthKey, showToast, runCloudWrite]
+    [
+      guardManagerAction,
+      isAuthenticatedAdmin,
+      state.settings,
+      state.activeMonth.monthKey,
+      showToast,
+      runCloudWrite,
+    ]
   );
 
   const handleAddMember = useCallback(
@@ -2950,6 +3027,65 @@ export default function App() {
     [guardManagerAction, authUser?.uid, runCloudWrite, showToast]
   );
 
+  const handleApplyRentHeadFromArchive = useCallback(
+    (sourceHead: ExpenseHead, sourceMonthKey: string) => {
+      if (!guardManagerAction()) return;
+      const monthKey = state.activeMonth.monthKey;
+      const existingIdx = state.activeMonth.expenseHeads.findIndex(
+        (h) =>
+          h.id === 'exp_rent' ||
+          h.name.trim().includes('বাসা') ||
+          h.name.trim().includes('ভাড়া') ||
+          h.name.trim().includes('ভাড়া')
+      );
+      const nextHead: ExpenseHead = {
+        id: existingIdx >= 0 ? state.activeMonth.expenseHeads[existingIdx].id : 'exp_rent',
+        name: existingIdx >= 0 ? state.activeMonth.expenseHeads[existingIdx].name : 'বাসা ভাড়া',
+        amount: Math.max(0, Number(sourceHead.amount) || 0),
+        isDefault: true,
+        splitMode: sourceHead.splitMode || 'custom',
+        excludedMemberIds: [...(sourceHead.excludedMemberIds || [])],
+        includedMemberIds: [...(sourceHead.includedMemberIds || [])],
+        customMemberAmounts: { ...(sourceHead.customMemberAmounts || {}) },
+      };
+      const order = existingIdx >= 0 ? existingIdx + 1 : state.activeMonth.expenseHeads.length + 1;
+      setState((prev) => {
+        const nextHeads =
+          existingIdx >= 0
+            ? prev.activeMonth.expenseHeads.map((h, i) => (i === existingIdx ? nextHead : h))
+            : [...prev.activeMonth.expenseHeads, nextHead];
+        return {
+          ...prev,
+          activeMonth: {
+            ...prev.activeMonth,
+            expenseHeads: nextHeads,
+          },
+        };
+      });
+      runCloudWrite(
+        upsertExpenseHeadToCloud({
+          ownerId: ownerIdRef.current,
+          monthKey,
+          head: nextHead,
+          order,
+        })
+      );
+      showToast(
+        `✅ ${formatBengaliMonth(sourceMonthKey)}-এর নির্ধারিত বাসা ভাড়া ${formatBengaliMonth(
+          monthKey
+        )}-এ কপি হয়েছে!`,
+        'success'
+      );
+    },
+    [
+      guardManagerAction,
+      state.activeMonth.monthKey,
+      state.activeMonth.expenseHeads,
+      showToast,
+      runCloudWrite,
+    ]
+  );
+
   const handleResetAndArchiveMonth = useCallback(
     (nextMonthKey: string, carryForwardBalances?: Record<string, number>) => {
       if (!guardManagerAction()) return;
@@ -2959,7 +3095,8 @@ export default function App() {
       const nextExpenseHeads = createExpenseHeadsFromTemplates(
         state.expenseTemplates,
         state.members,
-        estMonthlyFee
+        estMonthlyFee,
+        isSameMonthReset ? undefined : state.activeMonth.expenseHeads
       );
       const nextOpening = !isSameMonthReset && carryForwardBalances ? carryForwardBalances : {};
 
@@ -3255,6 +3392,7 @@ export default function App() {
   const handleDeleteDayMeals = useCallback(
     (dateStr: string) => {
       if (!guardManagerAction()) return;
+      if (!guardMealWrite(false)) return;
       if (!dateStr) return;
       const monthKey = state.activeMonth.monthKey;
       setState((prev) => {
@@ -3274,7 +3412,7 @@ export default function App() {
       runCloudWrite(deleteDayMealsFromCloud({ monthKey, date: dateStr }));
       showToast(`🗑️ ${formatBengaliDate(dateStr)} তারিখের রো ডিলিট করা হয়েছে।`, 'info');
     },
-    [guardManagerAction, state.activeMonth.monthKey, showToast, runCloudWrite]
+    [guardManagerAction, guardMealWrite, state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleEditCellMeals = useCallback(
@@ -3287,6 +3425,7 @@ export default function App() {
     }) => {
       const member = state.members.find((m) => m.id === payload.memberId);
       if (!member || !payload.date) return;
+      if (!guardMealWrite(false)) return;
 
       const normPositive = (v: number | null | undefined): number | null =>
         v !== null && v !== undefined && !Number.isNaN(v) && v > 0
@@ -3346,7 +3485,7 @@ export default function App() {
         runCloudWrite(
           saveMealAndDepositToCloud({
             ownerId: ownerIdRef.current,
-            submittedByUid: DEFAULT_ACTOR_ID,
+            submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
             monthKey,
             date: payload.date,
             memberId: payload.memberId,
@@ -3360,7 +3499,15 @@ export default function App() {
         showToast(`✅ ${member.name} (${formatBengaliDate(payload.date)}) এর মিল আপডেট হয়েছে!`, 'success');
       }
     },
-    [state.members, state.activeMonth.monthKey, state.activeMonth.mealsByDate, showToast, runCloudWrite]
+    [
+      guardMealWrite,
+      authUser?.uid,
+      state.members,
+      state.activeMonth.monthKey,
+      state.activeMonth.mealsByDate,
+      showToast,
+      runCloudWrite,
+    ]
   );
 
   const handleImportFullState = useCallback(
@@ -3827,6 +3974,7 @@ export default function App() {
               if (!guardManagerAction()) return;
               handleSetExpenseCustomAmount(headId, memberId, amount);
             }}
+            onApplyRentHeadFromArchive={handleApplyRentHeadFromArchive}
             onOpenMonthlySummary={() => setActiveTab('summary')}
             onToast={showToast}
           />
@@ -3836,6 +3984,7 @@ export default function App() {
           <EstablishmentFundTab
             members={state.members}
             activeMonth={state.activeMonth}
+            archives={state.archives}
             fundTransactions={state.fundTransactions || []}
             settings={state.settings}
             isManagerLocked={isManagerLocked}
@@ -3844,6 +3993,22 @@ export default function App() {
             onUpdateFundTransaction={handleUpdateFundTransaction}
             onDeleteFundTransaction={handleDeleteFundTransaction}
             onCollectMonthlyEstablishmentShares={handleCollectMonthlyEstablishmentShares}
+            onOpenMonthlySummary={() => setActiveTab('summary')}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'balances' && (
+          <DuesCarryForwardTab
+            members={state.members}
+            activeMonth={state.activeMonth}
+            archives={state.archives}
+            settings={state.settings}
+            isManagerLocked={isManagerLocked}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
+            onUpdateOpeningBalance={handleUpdateOpeningBalance}
+            onBatchUpdateOpeningBalances={handleBatchUpdateOpeningBalances}
+            onToggleMemberSettled={handleToggleMemberSettled}
             onOpenMonthlySummary={() => setActiveTab('summary')}
             onToast={showToast}
           />
@@ -3972,12 +4137,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Fixed Mobile Bottom Navigation Bar (6 Tabs, Thumb-Zone Friendly) */}
+      {/* Fixed Mobile Bottom Navigation Bar (7 Tabs, Thumb-Zone Friendly) */}
       <nav
         aria-label="মোবাইল নেভিগেশন"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-2px_12px_rgba(15,23,42,0.05)] pb-safe"
       >
-        <div className="grid grid-cols-6 h-[60px]">
+        <div className="grid grid-cols-7 h-[60px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -3993,11 +4158,11 @@ export default function App() {
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-[2.5px] rounded-b-full bg-teal-700"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-b-full bg-teal-700"
                   />
                 )}
-                <Icon className={`w-5 h-5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
-                <span className={`text-[11px] leading-none whitespace-nowrap ${isActive ? 'font-bold' : 'font-semibold'}`}>
+                <Icon className={`w-4.5 h-4.5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                <span className={`text-[10px] leading-none whitespace-nowrap ${isActive ? 'font-bold' : 'font-semibold'}`}>
                   {item.mobileLabel}
                 </span>
               </button>

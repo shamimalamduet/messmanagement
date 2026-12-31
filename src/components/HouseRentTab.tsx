@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import {
   AppSettings,
+  ExpenseHead,
   HouseRentPayment,
   Member,
   MonthData,
@@ -57,6 +58,7 @@ interface HouseRentTabProps {
     note?: string
   ) => void;
   onSetMemberRentShare?: (headId: string, memberId: string, amount: number | null) => void;
+  onApplyRentHeadFromArchive?: (sourceHead: ExpenseHead, sourceMonthKey: string) => void;
   onOpenMonthlySummary?: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
@@ -79,6 +81,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
   onDeleteRentPayment,
   onCollectBatchRentPayments,
   onSetMemberRentShare,
+  onApplyRentHeadFromArchive,
   onOpenMonthlySummary,
   onToast,
 }) => {
@@ -205,6 +208,59 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
     () => paymentsByMonthAndMember.get(effectiveMonthKey) || new Map<string, number>(),
     [paymentsByMonthAndMember, effectiveMonthKey]
   );
+
+  // Previous month reference (e.g., December shown as reference when viewing January)
+  const prevMonthReference = useMemo(() => {
+    const priorKeys = availableMonthKeys
+      .filter((mk) => mk < effectiveMonthKey)
+      .sort((a, b) => b.localeCompare(a));
+    if (priorKeys.length === 0) return null;
+
+    const prevKey = priorKeys[0];
+    const prevArchive =
+      Object.values(archives).find(
+        (a) => a?.monthKey === prevKey && a.backupType !== 'manual_backup'
+      ) || Object.values(archives).find((a) => a?.monthKey === prevKey);
+    const prevPaidMap = paymentsByMonthAndMember.get(prevKey) || new Map<string, number>();
+
+    let prevHead: ExpenseHead | null = null;
+    const prevTargetByMember = new Map<string, number>();
+    let targetTotal = 0;
+
+    if (prevArchive) {
+      const pMembers =
+        Array.isArray(prevArchive.membersSnapshot) && prevArchive.membersSnapshot.length > 0
+          ? prevArchive.membersSnapshot
+          : members;
+      const pCalc = calculateMonthlySummary(prevArchive, pMembers);
+      const pRentCalc = pCalc.expenseHeadCalcs.find((e) => isHouseRentHead(e.head));
+      if (pRentCalc) {
+        prevHead = pRentCalc.head;
+        targetTotal = round2(pRentCalc.effectiveTotal);
+        pCalc.rows.forEach((r) => {
+          const share = round2(Math.max(0, Number(r.fixedCostBreakdown[pRentCalc.head.id] ?? 0)));
+          prevTargetByMember.set(r.member.id, share);
+        });
+      }
+    }
+
+    let paidTotal = 0;
+    prevPaidMap.forEach((v) => {
+      paidTotal = round2(paidTotal + v);
+    });
+    const remainingTotal = round2(Math.max(0, targetTotal - paidTotal));
+
+    if (targetTotal <= 0 && paidTotal <= 0) return null;
+    return {
+      monthKey: prevKey,
+      prevHead,
+      targetTotal,
+      paidTotal,
+      remainingTotal,
+      prevPaidMap,
+      prevTargetByMember,
+    };
+  }, [availableMonthKeys, effectiveMonthKey, archives, members, paymentsByMonthAndMember]);
 
   // Per-member status rows for the selected month
   const memberMonthRows = useMemo(() => {
@@ -672,6 +728,62 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
         </div>
       </div>
 
+      {/* Previous Month Reference Banner (e.g., December shown inside January) */}
+      {prevMonthReference && (
+        <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs sm:text-sm font-bold text-amber-950">
+              গত মাসের রেফারেন্স — {formatBengaliMonth(prevMonthReference.monthKey)}
+            </div>
+            <div className="text-xs text-amber-900 font-mono-num">
+              নির্ধারিত: <strong>{formatTaka(prevMonthReference.targetTotal)}</strong> · আদায়:{' '}
+              <strong className="text-emerald-800">{formatTaka(prevMonthReference.paidTotal)}</strong> ·
+              বাকি:{' '}
+              <strong
+                className={
+                  prevMonthReference.remainingTotal > 0 ? 'text-rose-700' : 'text-emerald-800'
+                }
+              >
+                {formatTaka(prevMonthReference.remainingTotal)}
+              </strong>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isViewingActiveMonth &&
+              prevMonthReference.prevHead &&
+              prevMonthReference.targetTotal > 0 &&
+              monthTotals.targetTotal <= 0 &&
+              onApplyRentHeadFromArchive && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    guardManagerAction(() =>
+                      onApplyRentHeadFromArchive(
+                        prevMonthReference.prevHead!,
+                        prevMonthReference.monthKey
+                      )
+                    )
+                  }
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5" />
+                  গত মাসের নির্ধারিত ভাড়া কপি করুন
+                </button>
+              )}
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedMonthKey(prevMonthReference.monthKey);
+                setFormMonthKey(prevMonthReference.monthKey);
+              }}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-amber-300 bg-white hover:bg-amber-100/60 text-amber-900 text-xs font-semibold transition cursor-pointer"
+            >
+              {formatBengaliMonth(prevMonthReference.monthKey)} দেখুন
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Section 1: Selected Month Member-wise Rent Status (Inline Editable Target + Quick Collect) */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -731,14 +843,35 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
                     <td className="py-2.5 px-3">
                       <div className="flex items-center gap-2">
                         <MemberAvatar member={row.member} show={showMemberPhotos} size="xs" />
-                        <span className="font-semibold text-slate-900 text-xs sm:text-sm">
-                          {row.member.name}
-                        </span>
-                        {!row.member.enabled && (
-                          <span className="text-[10px] font-semibold text-slate-400">
-                            (নিষ্ক্রিয়)
-                          </span>
-                        )}
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-semibold text-slate-900 text-xs sm:text-sm">
+                              {row.member.name}
+                            </span>
+                            {!row.member.enabled && (
+                              <span className="text-[10px] font-semibold text-slate-400">
+                                (নিষ্ক্রিয়)
+                              </span>
+                            )}
+                          </div>
+                          {prevMonthReference && (() => {
+                            const pTarget = prevMonthReference.prevTargetByMember.get(row.member.id) || 0;
+                            const pPaid = prevMonthReference.prevPaidMap.get(row.member.id) || 0;
+                            if (pTarget <= 0 && pPaid <= 0) return null;
+                            const pDue = round2(Math.max(0, pTarget - pPaid));
+                            return (
+                              <div className="text-[10.5px] text-slate-500 font-mono-num">
+                                গত মাস: নির্ধারিত {formatTaka(pTarget)} · জমা {formatTaka(pPaid)}
+                                {pDue > 0.01 ? (
+                                  <span className="text-rose-600 font-semibold">
+                                    {' '}
+                                    (বাকি {formatTaka(pDue)})
+                                  </span>
+                                ) : null}
+                              </div>
+                            );
+                          })()}
+                        </div>
                       </div>
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono-num text-xs sm:text-sm">

@@ -2654,11 +2654,18 @@ export async function archiveAndResetMonthInCloud(params: {
     const freshHeads = createExpenseHeadsFromTemplates(
       params.expenseTemplates,
       params.members,
-      params.settings.establishmentMonthlyFee ?? 100
+      params.settings.establishmentMonthlyFee ?? 100,
+      isSameMonthReset ? undefined : params.archiveSnapshot.expenseHeads
     );
     freshHeads.forEach((h, idx) => {
       const hid = safeDocId(h.id);
       const docId = safeDocId(`${params.nextMonthKey}__${hid}`);
+      const cleanCustom: Record<string, number> = {};
+      for (const [k, v] of Object.entries(h.customMemberAmounts || {}).slice(0, 50)) {
+        if (typeof v === 'number' && !Number.isNaN(v) && v >= 0) {
+          cleanCustom[safeDocId(k)] = clampNum(v, 0, 10000000);
+        }
+      }
       batch.set(doc(db, 'messes', MESS_ID, 'expenseHeads', docId), {
         messId: MESS_ID,
         ownerId: params.ownerId,
@@ -2672,8 +2679,8 @@ export async function archiveAndResetMonthInCloud(params: {
             ? h.splitMode
             : 'equal',
         excludedMemberIds: sanitizeStringList(h.excludedMemberIds, 50),
-        includedMemberIds: [],
-        customMemberAmounts: {},
+        includedMemberIds: sanitizeStringList(h.includedMemberIds || [], 50),
+        customMemberAmounts: cleanCustom,
         order: clampNum(idx + 1, 0, 500),
         updatedAt: serverTimestamp(),
       });

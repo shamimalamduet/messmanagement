@@ -20,6 +20,7 @@ import {
   FundTransactionType,
   Member,
   MonthData,
+  MonthlyArchive,
 } from '../types';
 import {
   calculateEstablishmentFundSummary,
@@ -43,6 +44,7 @@ import { ReceiptPhotoPicker } from './ReceiptPhotoPicker';
 interface EstablishmentFundTabProps {
   members: Member[];
   activeMonth: MonthData;
+  archives?: Record<string, MonthlyArchive>;
   fundTransactions: FundTransaction[];
   settings: AppSettings;
   isManagerLocked?: boolean;
@@ -97,6 +99,7 @@ const FUND_TYPE_META: Record<
 export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
   members,
   activeMonth,
+  archives = {},
   fundTransactions,
   settings,
   isManagerLocked = false,
@@ -149,6 +152,76 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
     () => calculateEstablishmentFundSummary(fundTransactions, activeMonth.monthKey),
     [fundTransactions, activeMonth.monthKey]
   );
+
+  // Previous month reference (e.g., December shown inside January) so uncollected or historical fund amounts are never hidden after month reset
+  const prevMonthReference = useMemo(() => {
+    const keySet = new Set<string>();
+    Object.values(archives).forEach((arch) => {
+      if (arch?.monthKey && /^\d{4}-\d{2}$/.test(arch.monthKey) && arch.monthKey < activeMonth.monthKey) {
+        keySet.add(arch.monthKey);
+      }
+    });
+    fundTransactions.forEach((tx) => {
+      if (tx.monthKey && /^\d{4}-\d{2}$/.test(tx.monthKey) && tx.monthKey < activeMonth.monthKey) {
+        keySet.add(tx.monthKey);
+      }
+    });
+    const priorKeys = Array.from(keySet).sort((a, b) => b.localeCompare(a));
+    if (priorKeys.length === 0) return null;
+
+    const prevKey = priorKeys[0];
+    const prevArchive =
+      Object.values(archives).find(
+        (a) => a?.monthKey === prevKey && a.backupType !== 'manual_backup'
+      ) || Object.values(archives).find((a) => a?.monthKey === prevKey);
+
+    const prevFundSummary = calculateEstablishmentFundSummary(fundTransactions, prevKey);
+    const targetByMember: Record<string, number> = {};
+    let targetTotal = 0;
+
+    if (prevArchive) {
+      const pMembers =
+        Array.isArray(prevArchive.membersSnapshot) && prevArchive.membersSnapshot.length > 0
+          ? prevArchive.membersSnapshot
+          : members;
+      const pCalc = calculateMonthlySummary(prevArchive, pMembers);
+      const pEstCalc = pCalc.expenseHeadCalcs.find(
+        (e) => e.head.id === 'exp_establishment' || e.head.name.trim().includes('সংস্থাপন')
+      );
+      if (pEstCalc && pEstCalc.effectiveTotal > 0) {
+        targetTotal = round2(pEstCalc.effectiveTotal);
+        pCalc.rows.forEach((r) => {
+          const share = round2(Math.max(0, Number(r.fixedCostBreakdown[pEstCalc.head.id] ?? 0)));
+          if (share > 0) targetByMember[r.member.id] = share;
+        });
+      }
+    }
+
+    const collectedTotal = round2(prevFundSummary.monthMonthlyFees);
+    const pendingEntries = Object.entries(targetByMember)
+      .map(([memberId, target]) => {
+        const paid = round2(prevFundSummary.paidAmountByMemberThisMonth[memberId] || 0);
+        const remaining = round2(Math.max(0, target - paid));
+        return { memberId, amount: remaining };
+      })
+      .filter((e) => e.amount > 0.01);
+    const pendingTotal = round2(pendingEntries.reduce((s, e) => s + e.amount, 0));
+
+    if (targetTotal <= 0 && collectedTotal <= 0 && prevFundSummary.monthCollectedAmount <= 0) {
+      return null;
+    }
+
+    return {
+      monthKey: prevKey,
+      targetTotal,
+      collectedTotal,
+      totalMonthCollected: round2(prevFundSummary.monthCollectedAmount),
+      pendingTotal,
+      pendingEntries,
+      targetByMember,
+      paidByMember: prevFundSummary.paidAmountByMemberThisMonth,
+    };
+  }, [archives, fundTransactions, activeMonth.monthKey, members]);
 
   // Build per-member pull targets from "মোট খরচের হিসাব" (or fallback to settings monthly fee)
   const memberPullRows = useMemo(() => {
@@ -567,6 +640,61 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Previous Month Reference Banner (e.g., December shown inside January) */}
+      {prevMonthReference && (
+        <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="text-xs sm:text-sm font-bold text-amber-950">
+              গত মাসের রেফারেন্স — {formatBengaliMonth(prevMonthReference.monthKey)}
+            </div>
+            <div className="text-xs text-amber-900 font-mono-num">
+              {prevMonthReference.targetTotal > 0 ? (
+                <>
+                  নির্ধারিত: <strong>{formatTaka(prevMonthReference.targetTotal)}</strong> · উত্তোলিত:{' '}
+                  <strong className="text-emerald-800">
+                    {formatTaka(prevMonthReference.collectedTotal)}
+                  </strong>{' '}
+                  · বাকি:{' '}
+                  <strong
+                    className={
+                      prevMonthReference.pendingTotal > 0 ? 'text-rose-700' : 'text-emerald-800'
+                    }
+                  >
+                    {formatTaka(prevMonthReference.pendingTotal)}
+                  </strong>
+                </>
+              ) : (
+                <>
+                  মোট সংগৃহীত:{' '}
+                  <strong className="text-emerald-800">
+                    {formatTaka(prevMonthReference.totalMonthCollected)}
+                  </strong>
+                </>
+              )}
+            </div>
+          </div>
+          {prevMonthReference.pendingEntries.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                guardManagerAction(() =>
+                  onCollectMonthlyEstablishmentShares(
+                    prevMonthReference.pendingEntries,
+                    prevMonthReference.monthKey,
+                    '(গত মাসের মোট খরচের হিসাব থেকে উত্তোলন)'
+                  )
+                )
+              }
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
+            >
+              <ArrowDownToLine className="w-3.5 h-3.5" />
+              {formatBengaliMonth(prevMonthReference.monthKey)}-এর বাকি জমা নিন (
+              {formatTaka(prevMonthReference.pendingTotal)})
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Auto-Pull Monthly Establishment Fund from "মোট খরচের হিসাব" Table */}
       <section className="bg-white border border-teal-200 rounded-2xl p-4 sm:p-5 space-y-4">

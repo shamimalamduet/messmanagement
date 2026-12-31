@@ -313,7 +313,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   );
   const [downloadExcelBeforeReset, setDownloadExcelBeforeReset] = useState<boolean>(true);
   const [downloadJsonBeforeReset, setDownloadJsonBeforeReset] = useState<boolean>(true);
-  const [carryForwardOnNewMonth, setCarryForwardOnNewMonth] = useState<boolean>(true);
+  const [carryForwardOnNewMonth, setCarryForwardOnNewMonth] = useState<boolean>(false);
   const [nextMonthInput, setNextMonthInput] = useState<string>(() =>
     getNextMonthKey(activeMonth.monthKey)
   );
@@ -4443,11 +4443,11 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     className="mt-0.5 h-4 w-4 rounded border-indigo-400 text-indigo-700"
                   />
                   <span className="text-xs text-indigo-950 leading-relaxed">
-                    <strong>আগের মাসের জের (পাবে/দিবে) নতুন মাসে যুক্ত করুন</strong>
+                    <strong>আগের মাসের জের (পাবে/দিবে) নতুন মাসের মিল শিটে সরাসরি যোগ করুন</strong>
                     <span className="block text-[11px] text-indigo-800 mt-0.5">
                       {Object.keys(unsettledCarryForwardMap).length > 0
-                        ? `অপরিশোধিত ${toBnDigits(Object.keys(unsettledCarryForwardMap).length)} জন সদস্যের ব্যালেন্স “পূর্বের জের” হিসেবে যাবে (পরিশোধিত সদস্য বাদে)।`
-                        : 'বর্তমানে কোনো অপরিশোধিত ব্যালেন্স নেই।'}
+                        ? `ডিফল্টভাবে নতুন মাস পরিষ্কারভাবে শুরু হবে; আগের মাসের ${toBnDigits(Object.keys(unsettledCarryForwardMap).length)} জন অপরিশোধিত সদস্যের দেনা-পাওনা “জের” ট্যাবে এবং ভাড়া/সংস্থাপন হিসাব নিজ নিজ ট্যাবে নিরাপদে জমা থাকবে। শুধু নতুন মাসের মিল শিটেই জের যোগ করতে চাইলে টিক দিন।`
+                        : 'ডিফল্টভাবে নতুন মাস পরিষ্কারভাবে শুরু হবে; ভাড়া ও সংস্থাপন হিসাব নিজ নিজ ট্যাবে নিরাপদে জমা থাকবে।'}
                     </span>
                   </span>
                 </label>

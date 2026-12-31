@@ -78,25 +78,55 @@ export function createDefaultExpenseTemplates(): DefaultExpenseTemplate[] {
 export function createExpenseHeadsFromTemplates(
   templates: DefaultExpenseTemplate[],
   members: Member[] = DEFAULT_MEMBERS,
-  establishmentMonthlyFee: number = 0
+  establishmentMonthlyFee: number = 0,
+  previousMonthHeads?: ExpenseHead[]
 ): ExpenseHead[] {
+  const isRentHead = (h: { id: string; name: string }) => {
+    const n = h.name.trim();
+    return h.id === 'exp_rent' || n.includes('বাসা') || n.includes('ভাড়া') || n.includes('ভাড়া');
+  };
+  const isEstHead = (h: { id: string; name: string }) =>
+    h.id === 'exp_establishment' || h.name.trim().includes('সংস্থাপন');
+
   return [...templates]
     .filter((t) => t.enabled)
     .sort((a, b) => a.order - b.order)
     .map((t) => {
+      const prevHead = previousMonthHeads?.find(
+        (ph) =>
+          ph.id === t.id ||
+          (isRentHead(t) && isRentHead(ph)) ||
+          (isEstHead(t) && isEstHead(ph))
+      );
+
+      // Carry forward House Rent & Establishment Fund configuration from previous month
+      // so starting a new month never wipes out per-member rent/fund targets to 0.
+      if (prevHead && (isRentHead(t) || isEstHead(t))) {
+        const hasPrevValues =
+          (Number(prevHead.amount) || 0) > 0 ||
+          Object.keys(prevHead.customMemberAmounts || {}).length > 0;
+        if (hasPrevValues) {
+          return {
+            id: t.id,
+            name: t.name,
+            amount: Math.max(0, Number(prevHead.amount) || 0),
+            isDefault: t.isDefault,
+            splitMode: prevHead.splitMode || t.splitMode,
+            excludedMemberIds: [...(prevHead.excludedMemberIds || [])],
+            includedMemberIds: [...(prevHead.includedMemberIds || [])],
+            customMemberAmounts: { ...(prevHead.customMemberAmounts || {}) },
+          };
+        }
+      }
+
       const excluded = [...(t.excludedMemberIds || [])];
       let initialAmount = 0;
-      if (
-        (t.id === 'exp_establishment' || t.name.includes('সংস্থাপন')) &&
-        establishmentMonthlyFee > 0 &&
-        t.splitMode !== 'custom'
-      ) {
+      if (isEstHead(t) && establishmentMonthlyFee > 0 && t.splitMode !== 'custom') {
         const excludedSet = new Set(excluded);
         const eligibleCount = members.filter(
           (m) => m.enabled && !excludedSet.has(m.id)
         ).length;
-        initialAmount =
-          Math.round(establishmentMonthlyFee * eligibleCount * 100) / 100;
+        initialAmount = Math.round(establishmentMonthlyFee * eligibleCount * 100) / 100;
       }
       return {
         id: t.id,
