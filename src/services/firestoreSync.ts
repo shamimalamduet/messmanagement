@@ -31,6 +31,7 @@ import {
   ExpenseHead,
   FundTransaction,
   FundTransactionType,
+  HouseRentPayment,
   ManagerNotification,
   MealLeave,
   MealUpdateLog,
@@ -536,6 +537,7 @@ export function subscribeToMessData(
   let allPortalPushes: PortalPushNotification[] = [];
   let allMealLeaves: MealLeave[] = [];
   let allFundTransactions: FundTransaction[] = [];
+  let allHouseRentPayments: HouseRentPayment[] = [];
   let monthMetaByKey: Record<
     string,
     { openingBalances: Record<string, number>; settledMemberIds: string[] }
@@ -671,6 +673,9 @@ export function subscribeToMessData(
         (a, b) => a.startDate.localeCompare(b.startDate) || a.createdAt.localeCompare(b.createdAt)
       ),
       fundTransactions: [...allFundTransactions].sort(
+        (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
+      ),
+      houseRentPayments: [...allHouseRentPayments].sort(
         (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
       ),
     };
@@ -828,6 +833,10 @@ export function subscribeToMessData(
             id: docSnap.id,
             name: String(d.name || 'সদস্য'),
             photoUrl: typeof d.photoUrl === 'string' && d.photoUrl ? d.photoUrl : undefined,
+            joinedDate:
+              typeof d.joinedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d.joinedDate)
+                ? d.joinedDate
+                : undefined,
             enabled: Boolean(d.enabled),
             isManager: Boolean(d.isManager),
             order: Number(d.order ?? 1),
@@ -1305,6 +1314,33 @@ export function subscribeToMessData(
           emitState();
         },
         onSubErr(`messes/${MESS_ID}/fundTransactions`)
+      )
+    );
+
+    // 15. Member-wise House Rent Payments Ledger
+    unsubs.push(
+      onSnapshot(
+        query(
+          collection(db, 'messes', MESS_ID, 'houseRentPayments'),
+          where('messId', '==', MESS_ID)
+        ),
+        (snap) => {
+          allHouseRentPayments = snap.docs.map((docSnap) => {
+            const d = docSnap.data();
+            return {
+              id: docSnap.id,
+              date: String(d.date || ''),
+              monthKey: String(d.monthKey || ''),
+              memberId: String(d.memberId || ''),
+              memberName: String(d.memberName || 'বর্ডার'),
+              amount: Number(d.amount || 0),
+              note: typeof d.note === 'string' && d.note.length > 0 ? d.note : undefined,
+              createdAt: tsToIso(d.createdAt),
+            };
+          });
+          emitState();
+        },
+        onSubErr(`messes/${MESS_ID}/houseRentPayments`)
       )
     );
   }
@@ -2211,12 +2247,18 @@ export async function upsertMemberToCloud(params: {
       /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(params.member.photoUrl)
         ? params.member.photoUrl
         : '';
+    const cleanJoinedDate =
+      typeof params.member.joinedDate === 'string' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(params.member.joinedDate)
+        ? params.member.joinedDate
+        : '';
     const batch = writeBatch(db);
     batch.set(doc(db, 'messes', MESS_ID, 'members', mid), {
       messId: MESS_ID,
       ownerId: params.ownerId,
       name: clipStr(params.member.name, 100, 'সদস্য'),
       photoUrl: cleanPhoto,
+      joinedDate: cleanJoinedDate,
       enabled: Boolean(params.member.enabled),
       isManager: Boolean(params.member.isManager),
       order: clampNum(params.member.order, 0, 1000),
@@ -2250,11 +2292,16 @@ export async function setManagerMemberInCloud(params: {
         /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.photoUrl)
           ? m.photoUrl
           : '';
+      const cleanJoinedDate =
+        typeof m.joinedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.joinedDate)
+          ? m.joinedDate
+          : '';
       batch.set(doc(db, 'messes', MESS_ID, 'members', mid), {
         messId: MESS_ID,
         ownerId: params.ownerId,
         name: clipStr(m.name, 100, 'সদস্য'),
         photoUrl: cleanPhoto,
+        joinedDate: cleanJoinedDate,
         enabled: Boolean(m.enabled),
         isManager: m.id === params.managerId,
         order: clampNum(m.order, 0, 1000),
@@ -2887,6 +2934,92 @@ export async function collectMonthlyEstablishmentBatchToCloud(params: {
         memberId: tx.memberId ? safeDocId(tx.memberId) : '',
         memberName: clipStr(tx.memberName, 100, 'বর্ডার'),
         description: clipStr(tx.description, 200, 'মাসিক সংস্থাপন ফি'),
+        submittedByUid: params.submittedByUid,
+        createdAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function addHouseRentPaymentToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  payment: HouseRentPayment;
+}): Promise<void> {
+  const paymentId = safeDocId(params.payment.id);
+  const path = `messes/${MESS_ID}/houseRentPayments/${paymentId}`;
+  try {
+    const payload: Record<string, unknown> = {
+      messId: MESS_ID,
+      ownerId: params.ownerId,
+      date: params.payment.date,
+      monthKey: params.payment.monthKey,
+      memberId: safeDocId(params.payment.memberId),
+      memberName: clipStr(params.payment.memberName, 100, 'বর্ডার'),
+      amount: clampNum(params.payment.amount, 0.01, 10000000),
+      note: clipStr(params.payment.note || '', 200, ''),
+      submittedByUid: params.submittedByUid,
+      createdAt: serverTimestamp(),
+    };
+    await setDoc(doc(db, 'messes', MESS_ID, 'houseRentPayments', paymentId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateHouseRentPaymentInCloud(params: {
+  submittedByUid: string;
+  payment: HouseRentPayment;
+}): Promise<void> {
+  const paymentId = safeDocId(params.payment.id);
+  const path = `messes/${MESS_ID}/houseRentPayments/${paymentId}`;
+  try {
+    await updateDoc(doc(db, 'messes', MESS_ID, 'houseRentPayments', paymentId), {
+      date: params.payment.date,
+      monthKey: params.payment.monthKey,
+      memberId: safeDocId(params.payment.memberId),
+      memberName: clipStr(params.payment.memberName, 100, 'বর্ডার'),
+      amount: clampNum(params.payment.amount, 0.01, 10000000),
+      note: clipStr(params.payment.note || '', 200, ''),
+      submittedByUid: params.submittedByUid,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteHouseRentPaymentFromCloud(paymentId: string): Promise<void> {
+  const cleanId = safeDocId(paymentId);
+  const path = `messes/${MESS_ID}/houseRentPayments/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'messes', MESS_ID, 'houseRentPayments', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function collectMonthlyHouseRentBatchToCloud(params: {
+  ownerId: string;
+  submittedByUid: string;
+  items: HouseRentPayment[];
+}): Promise<void> {
+  const path = `messes/${MESS_ID}/houseRentPayments`;
+  try {
+    const batch = writeBatch(db);
+    for (const p of params.items.slice(0, 60)) {
+      const paymentId = safeDocId(p.id);
+      batch.set(doc(db, 'messes', MESS_ID, 'houseRentPayments', paymentId), {
+        messId: MESS_ID,
+        ownerId: params.ownerId,
+        date: p.date,
+        monthKey: p.monthKey,
+        memberId: safeDocId(p.memberId),
+        memberName: clipStr(p.memberName, 100, 'বর্ডার'),
+        amount: clampNum(p.amount, 0.01, 10000000),
+        note: clipStr(p.note || '', 200, ''),
         submittedByUid: params.submittedByUid,
         createdAt: serverTimestamp(),
       });

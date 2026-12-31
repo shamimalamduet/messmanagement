@@ -198,6 +198,12 @@
           "maxLength": 60000,
           "description": "Optional compressed square avatar data URI"
         },
+        "joinedDate": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^(\\d{4}-\\d{2}-\\d{2})?$",
+          "description": "Optional YYYY-MM-DD date when the border joined the mess"
+        },
         "enabled": {
           "type": "boolean"
         },
@@ -901,6 +907,24 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["messId", "ownerId", "target", "endpoint", "p256dh", "auth", "updatedAt"]
+    },
+    "HouseRentPaymentRecord": {
+      "title": "HouseRentPaymentRecord",
+      "description": "Member-wise monthly house rent payment ledger entry (editable and persistent across months).",
+      "type": "object",
+      "properties": {
+        "messId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7, "pattern": "^\\d{4}-\\d{2}$" },
+        "memberId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "amount": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["messId", "ownerId", "date", "monthKey", "memberId", "memberName", "amount", "submittedByUid", "createdAt"]
     }
   },
   "firestore": {
@@ -971,6 +995,10 @@
     "/messes/{messId}/pushSubscriptions/{subId}": {
       "schema": { "$ref": "#/entities/PushSubscriptionRecord" },
       "description": "Registered Web Push subscriptions for background notifications when the app is closed."
+    },
+    "/messes/{messId}/houseRentPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/HouseRentPaymentRecord" },
+      "description": "Persistent member-wise house rent payment records indexed by monthKey."
     }
   }
 }

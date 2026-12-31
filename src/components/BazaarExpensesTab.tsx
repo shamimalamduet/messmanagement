@@ -4,7 +4,6 @@ import {
   Banknote,
   Calendar,
   CheckCircle2,
-  Coins,
   Download,
   Flame,
   Image as ImageIcon,
@@ -26,14 +25,11 @@ import {
   BazaarEntry,
   BazaarRosterConfig,
   DepositEntry,
-  FundTransaction,
-  FundTransactionType,
   MealLeave,
   Member,
   MonthData,
 } from '../types';
 import {
-  calculateEstablishmentFundSummary,
   calculateMonthlySummary,
   getBazaarPaymentSplit,
   getMemberAdvanceBalances,
@@ -63,21 +59,17 @@ import {
 import {
   buildBazaarListWhatsAppText,
   buildDepositListWhatsAppText,
-  buildWhatsAppShareUrl,
   captureBazaarListPng,
   captureDepositListPng,
-  copyTextToClipboard,
   sharePngDirectlyToWhatsApp,
   triggerPngDownload,
 } from '../utils/exports';
 import { getBazaarDutyMember } from '../utils/rosterAndMedia';
-import { formatAlignedKeyValueBlock, wrapCodeBlock } from '../utils/textTable';
 
 interface BazaarExpensesTabProps {
   members: Member[];
   activeMonth: MonthData;
   mealLeaves?: MealLeave[];
-  fundTransactions?: FundTransaction[];
   settings: AppSettings;
   isManagerLocked?: boolean;
   onRequireManagerLogin?: () => void;
@@ -129,61 +121,17 @@ interface BazaarExpensesTabProps {
     reason?: string;
   }) => void;
   onDeleteMealLeave?: (leaveId: string) => void;
-  onAddFundTransaction?: (entry: {
-    type: FundTransactionType;
-    date: string;
-    monthKey?: string;
-    amount: number;
-    memberId?: string;
-    memberName?: string;
-    description: string;
-    receiptImage?: string;
-  }) => void;
-  onUpdateFundTransaction?: (tx: FundTransaction) => void;
-  onDeleteFundTransaction?: (txId: string) => void;
-  onCollectAllMonthlyEstablishmentFees?: (
-    memberIds: string[],
-    amountPerMember: number,
-    monthKey: string
-  ) => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
 
-type SubView = 'bazaar' | 'deposits' | 'fund' | 'roster';
+type SubView = 'bazaar' | 'deposits' | 'roster';
 type PaymentSource = 'pocket' | 'advance';
 type EntryCategory = 'bazaar' | 'gas';
-
-const FUND_TYPE_META: Record<
-  FundTransactionType,
-  { label: string; badgeClass: string; isInflow: boolean }
-> = {
-  monthly_fee: {
-    label: 'মাসিক সংস্থাপন ফি',
-    badgeClass: 'bg-teal-100 text-teal-900 border-teal-200',
-    isInflow: true,
-  },
-  admission_fee: {
-    label: 'নতুন বর্ডার ভর্তি ফি',
-    badgeClass: 'bg-amber-100 text-amber-900 border-amber-200',
-    isInflow: true,
-  },
-  deposit: {
-    label: 'তহবিলে অতিরিক্ত জমা',
-    badgeClass: 'bg-emerald-100 text-emerald-900 border-emerald-200',
-    isInflow: true,
-  },
-  expense: {
-    label: 'সংস্থাপন তহবিল খরচ',
-    badgeClass: 'bg-rose-100 text-rose-900 border-rose-200',
-    isInflow: false,
-  },
-};
 
 export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   members,
   activeMonth,
   mealLeaves = [],
-  fundTransactions = [],
   settings,
   isManagerLocked = false,
   onRequireManagerLogin,
@@ -198,10 +146,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
   onSaveBazaarRoster,
   onAddMealLeave,
   onDeleteMealLeave,
-  onAddFundTransaction,
-  onUpdateFundTransaction,
-  onDeleteFundTransaction,
-  onCollectAllMonthlyEstablishmentFees,
   onToast,
 }) => {
   const [subView, setSubView] = useState<SubView>('bazaar');
@@ -319,32 +263,10 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     subtitle: string;
   } | null>(null);
 
-  // Establishment & Admission Reserve Fund Form & Ledger State
-  const [fundType, setFundType] = useState<FundTransactionType>('expense');
-  const [fundDate, setFundDate] = useState<string>(() => getDhakaDateString());
-  const [fundMemberId, setFundMemberId] = useState<string>('');
-  const [fundDesc, setFundDesc] = useState<string>('');
-  const [fundAmount, setFundAmount] = useState<string>('');
-  const [fundReceiptImage, setFundReceiptImage] = useState<string | undefined>(undefined);
-  const [fundSearch, setFundSearch] = useState<string>('');
-  const [fundTypeFilter, setFundTypeFilter] = useState<'ALL' | FundTransactionType>('ALL');
-  const [editingFund, setEditingFund] = useState<{
-    id: string;
-    type: FundTransactionType;
-    date: string;
-    monthKey: string;
-    memberId: string;
-    memberName: string;
-    amount: string;
-    description: string;
-    receiptImage?: string;
-  } | null>(null);
-
   // Delete warning confirmation state
   const [pendingDeleteItem, setPendingDeleteItem] = useState<
     | { kind: 'bazaar'; entry: BazaarEntry }
     | { kind: 'deposit'; entry: DepositEntry }
-    | { kind: 'fund'; entry: FundTransaction }
     | null
   >(null);
 
@@ -483,179 +405,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
     });
     setDepAmount('');
     setDepNote('');
-  };
-
-  // Establishment Fund Computed Metrics & Handlers
-  const monthlyEstablishmentFee = Math.max(0, Number(settings.establishmentMonthlyFee ?? 100) || 100);
-  const newMemberAdmissionFee = Math.max(0, Number(settings.newMemberAdmissionFee ?? 500) || 500);
-
-  const fundSummary = useMemo(
-    () => calculateEstablishmentFundSummary(fundTransactions, activeMonth.monthKey),
-    [fundTransactions, activeMonth.monthKey]
-  );
-
-  const paidFundMemberIds = useMemo(
-    () =>
-      new Set(
-        fundTransactions
-          .filter(
-            (tx) =>
-              tx.type === 'monthly_fee' &&
-              tx.monthKey === activeMonth.monthKey &&
-              Boolean(tx.memberId)
-          )
-          .map((tx) => tx.memberId as string)
-      ),
-    [fundTransactions, activeMonth.monthKey]
-  );
-
-  const unpaidFundMembers = useMemo(
-    () => activeMembers.filter((m) => !paidFundMemberIds.has(m.id)),
-    [activeMembers, paidFundMemberIds]
-  );
-
-  const sortedFundTransactions = useMemo(
-    () =>
-      [...fundTransactions].sort(
-        (a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt)
-      ),
-    [fundTransactions]
-  );
-
-  const filteredFundTransactions = useMemo(() => {
-    const q = fundSearch.trim().toLowerCase();
-    return sortedFundTransactions.filter((tx) => {
-      if (fundTypeFilter !== 'ALL' && tx.type !== fundTypeFilter) return false;
-      if (!q) return true;
-      const mName = (tx.memberName || memberNameMap.get(tx.memberId || '') || '').toLowerCase();
-      const desc = (tx.description || '').toLowerCase();
-      const dt = formatBengaliDate(tx.date).toLowerCase();
-      const amtStr = `${tx.amount} ${toBnDigits(tx.amount)}`;
-      return mName.includes(q) || desc.includes(q) || dt.includes(q) || amtStr.includes(q);
-    });
-  }, [sortedFundTransactions, fundTypeFilter, fundSearch, memberNameMap]);
-
-  const handleFundSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!onAddFundTransaction) return;
-    guardManagerAction(() => {
-      const amt = parseBnOrEnNumber(fundAmount);
-      if (Number.isNaN(amt) || amt <= 0) {
-        onToast('সঠিক টাকার পরিমাণ লিখুন।', 'error');
-        return;
-      }
-      if (fundType !== 'expense' && !fundMemberId && fundType !== 'deposit') {
-        onToast('দয়া করে বর্ডার/সদস্য নির্বাচন করুন।', 'error');
-        return;
-      }
-      const chosenMem = members.find((m) => m.id === fundMemberId);
-      const defaultDesc =
-        fundType === 'expense'
-          ? 'মেস প্রয়োজনীয় কেনাকাটা'
-          : fundType === 'admission_fee'
-          ? 'নতুন বর্ডার ভর্তি ফি'
-          : fundType === 'monthly_fee'
-          ? `${formatBengaliMonth(fundDate.slice(0, 7) || activeMonth.monthKey)} মাসিক সংস্থাপন ফি`
-          : 'সংস্থাপন তহবিলে জমা';
-
-      onAddFundTransaction({
-        type: fundType,
-        date: fundDate,
-        monthKey: fundDate.slice(0, 7) || activeMonth.monthKey,
-        amount: round2(amt),
-        memberId: chosenMem?.id || '',
-        memberName: chosenMem?.name || 'মেস সাধারণ',
-        description: toBnDigits(fundDesc.trim() || defaultDesc),
-        receiptImage: fundReceiptImage,
-      });
-      setFundDesc('');
-      setFundAmount('');
-      setFundReceiptImage(undefined);
-    });
-  };
-
-  const handleCollectSingleMemberFee = (member: Member) => {
-    if (!onAddFundTransaction) return;
-    guardManagerAction(() => {
-      if (monthlyEstablishmentFee <= 0) {
-        onToast('সেটিংস থেকে মাসিক সংস্থাপন ফি ০ এর বেশি সেট করুন।', 'error');
-        return;
-      }
-      onAddFundTransaction({
-        type: 'monthly_fee',
-        date: getDhakaDateString(),
-        monthKey: activeMonth.monthKey,
-        amount: round2(monthlyEstablishmentFee),
-        memberId: member.id,
-        memberName: member.name,
-        description: `${formatBengaliMonth(activeMonth.monthKey)} মাসিক সংস্থাপন ফি`,
-      });
-    });
-  };
-
-  const openFundEditor = (tx: FundTransaction) => {
-    guardManagerAction(() => {
-      setEditingFund({
-        id: tx.id,
-        type: tx.type,
-        date: tx.date,
-        monthKey: tx.monthKey || tx.date.slice(0, 7) || activeMonth.monthKey,
-        memberId: tx.memberId || '',
-        memberName: tx.memberName || 'মেস সাধারণ',
-        amount: toBnDigits(tx.amount),
-        description: tx.description || '',
-        receiptImage: tx.receiptImage,
-      });
-    });
-  };
-
-  const handleSaveFundEdit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!editingFund || !onUpdateFundTransaction) return;
-    const amt = parseBnOrEnNumber(editingFund.amount);
-    if (Number.isNaN(amt) || amt <= 0) {
-      onToast('সঠিক টাকার পরিমাণ দিন।', 'error');
-      return;
-    }
-    const chosenMem = members.find((m) => m.id === editingFund.memberId);
-    onUpdateFundTransaction({
-      id: editingFund.id,
-      type: editingFund.type,
-      date: editingFund.date,
-      monthKey: editingFund.date.slice(0, 7) || editingFund.monthKey,
-      amount: round2(amt),
-      memberId: chosenMem?.id || '',
-      memberName: chosenMem?.name || 'মেস সাধারণ',
-      description: toBnDigits(editingFund.description.trim() || 'সংস্থাপন লেনদেন'),
-      receiptImage: editingFund.receiptImage,
-      createdAt:
-        fundTransactions.find((t) => t.id === editingFund.id)?.createdAt ||
-        new Date().toISOString(),
-    });
-    setEditingFund(null);
-  };
-
-  const buildFundWhatsAppText = () => {
-    const infoPairs: Array<[string, string]> = [
-      ['অবশিষ্ট তহবিল', formatTaka(Math.round(fundSummary.remainingBalance))],
-      ['মোট সংগৃহীত', formatTaka(Math.round(fundSummary.totalPooledCollected))],
-      ['মোট তহবিল খরচ', formatTaka(Math.round(fundSummary.totalPooledSpent))],
-      [
-        `${formatBengaliMonth(activeMonth.monthKey)} আদায়`,
-        `${toBnDigits(paidFundMemberIds.size)}/${toBnDigits(activeMembers.length)} জন`,
-      ],
-    ];
-    const recentItems = sortedFundTransactions.slice(0, 8).map((tx, idx) => {
-      const sign = tx.type === 'expense' ? '-' : '+';
-      return `${toBnDigits(idx + 1)}. ${formatBengaliDate(tx.date).split(',')[0]} | ${
-        tx.memberName || 'মেস'
-      } — ${tx.description} (${sign}${formatTaka(Math.round(tx.amount))})`;
-    });
-    return [
-      `🏦 *সংস্থাপন ও ভর্তি তহবিল রিপোর্ট — ${settings.messName}*`,
-      ...wrapCodeBlock(formatAlignedKeyValueBlock(infoPairs, { style: 'colon', minLabelWidth: 14 })),
-      ...(recentItems.length > 0 ? ['📋 সাম্প্রতিক লেনদেন:', ...recentItems] : []),
-    ].join('\n');
   };
 
   const openBazaarEditor = (item: BazaarEntry) => {
@@ -1177,8 +926,8 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         </div>
       )}
 
-      {/* Clean 4-Option Sub-Navigation: Daily Bazaar, Cash Deposits, Establishment Fund, Roster Calendar */}
-      <div className="bg-white border border-slate-200 rounded-2xl p-1 sm:p-1.5 grid grid-cols-2 sm:grid-cols-4 gap-1 sm:gap-1.5 max-w-3xl">
+      {/* Clean 3-Option Sub-Navigation: Daily Bazaar, Cash Deposits, Roster Calendar */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-1 sm:p-1.5 grid grid-cols-3 gap-1 sm:gap-1.5 max-w-2xl">
         <button
           type="button"
           onClick={() => setSubView('bazaar')}
@@ -1216,18 +965,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
               </span>
             )}
           </span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setSubView('fund')}
-          className={`min-h-[46px] px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 text-center leading-tight transition cursor-pointer ${
-            subView === 'fund'
-              ? 'bg-amber-600 text-white'
-              : 'text-slate-700 hover:bg-amber-50 hover:text-amber-900'
-          }`}
-        >
-          <Coins className="w-4 h-4 shrink-0" />
-          <span className="truncate max-w-full">সংস্থাপন ফান্ড</span>
         </button>
         <button
           type="button"
@@ -2224,506 +1961,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         </div>
       )}
 
-      {/* SUBVIEW 4: Establishment Reserve Fund & New Border Admission Fee */}
-      {subView === 'fund' && (
-        <div className="space-y-5">
-          {/* Top 4 Pooled Reserve KPI Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-white border border-amber-200 rounded-2xl p-4">
-              <div className="text-xs font-semibold text-amber-800">
-                অবশিষ্ট সংস্থাপন তহবিল (মিল রেটের বাইরে)
-              </div>
-              <div
-                className={`mt-1 text-2xl font-bold font-mono-num ${
-                  fundSummary.remainingBalance < 0 ? 'text-rose-700' : 'text-emerald-700'
-                }`}
-              >
-                {formatTaka(fundSummary.remainingBalance)}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                মাস রিসেট হলেও এই ব্যালেন্স ধারাবাহিকভাবে জমা থাকে
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-xs font-semibold text-slate-600">
-                সর্বমোট সংগৃহীত (সব মাস)
-              </div>
-              <div className="mt-1 text-2xl font-bold text-slate-900 font-mono-num">
-                {formatTaka(fundSummary.totalPooledCollected)}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                ভর্তি ফি + মাসিক ফি + অতিরিক্ত জমা
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-xs font-semibold text-slate-600">মোট তহবিল খরচ</div>
-              <div className="mt-1 text-2xl font-bold text-rose-700 font-mono-num">
-                {formatTaka(fundSummary.totalPooledSpent)}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                চলতি মাসে খরচ: {formatTaka(fundSummary.monthSpentAmount)}
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 rounded-2xl p-4">
-              <div className="text-xs font-semibold text-slate-600">
-                {formatBengaliMonth(activeMonth.monthKey)} মাসিক ফি আদায়
-              </div>
-              <div className="mt-1 text-2xl font-bold text-teal-700 font-mono-num">
-                {toBnDigits(paidFundMemberIds.size)} / {toBnDigits(activeMembers.length)} জন
-              </div>
-              <div className="text-[11px] text-slate-500 mt-1">
-                নির্ধারিত চাঁদা: {formatTaka(monthlyEstablishmentFee)}/জন · ভর্তি ফি: {formatTaka(newMemberAdmissionFee)}
-              </div>
-            </div>
-          </div>
-
-          {/* Monthly Collection Matrix */}
-          <section className="bg-white border border-teal-200 rounded-2xl p-4 sm:p-5 space-y-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-100">
-              <div>
-                <h3 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
-                  <Coins className="w-5 h-5 text-amber-600" />
-                  {formatBengaliMonth(activeMonth.monthKey)}-এর মাসিক সংস্থাপন ফি আদায় ({formatTaka(monthlyEstablishmentFee)}/বর্ডার)
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  মেসের যে কোনো প্রয়োজনীয় জিনিস কেনার জন্য প্রতি মাসে নির্ধারিত টাকা এখান থেকে আদায় করুন
-                </p>
-              </div>
-              {unpaidFundMembers.length > 0 && onCollectAllMonthlyEstablishmentFees && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    onCollectAllMonthlyEstablishmentFees(
-                      unpaidFundMembers.map((m) => m.id),
-                      monthlyEstablishmentFee,
-                      activeMonth.monthKey
-                    )
-                  }
-                  className="min-h-[38px] px-3.5 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-                >
-                  {isManagerLocked && <Lock className="w-3.5 h-3.5" />}
-                  <CheckCircle2 className="w-4 h-4" />
-                  বাকি {toBnDigits(unpaidFundMembers.length)} জনের ফি একসাথে আদায় ({formatTaka(unpaidFundMembers.length * monthlyEstablishmentFee)})
-                </button>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
-              {activeMembers.map((member) => {
-                const isPaid = paidFundMemberIds.has(member.id);
-                const paidAmount = fundTransactions
-                  .filter(
-                    (tx) =>
-                      tx.type === 'monthly_fee' &&
-                      tx.monthKey === activeMonth.monthKey &&
-                      tx.memberId === member.id
-                  )
-                  .reduce((s, t) => s + (Number(t.amount) || 0), 0);
-                return (
-                  <div
-                    key={member.id}
-                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border ${
-                      isPaid
-                        ? 'bg-emerald-50/70 border-emerald-200'
-                        : 'bg-slate-50 border-slate-200'
-                    }`}
-                  >
-                    <div className="min-w-0 flex items-center gap-2.5">
-                      <MemberAvatar member={member} show={showMemberPhotos} size="sm" />
-                      <div className="min-w-0">
-                        <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                          {member.name}
-                        </div>
-                      <div className="text-[11px] font-medium">
-                        {isPaid ? (
-                          <span className="text-emerald-700 font-semibold">
-                            ✓ {formatTaka(paidAmount)} আদায় হয়েছে
-                          </span>
-                        ) : (
-                          <span className="text-amber-700">এখনো বাকি</span>
-                        )}
-                      </div>
-                      </div>
-                    </div>
-                    {isPaid ? (
-                      <span className="px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold shrink-0">
-                        আদায় ✓
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleCollectSingleMemberFee(member)}
-                        className="px-2.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition cursor-pointer"
-                      >
-                        {formatTaka(monthlyEstablishmentFee)} আদায়
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left: Record Fund Expense / Admission Fee / Extra Deposit */}
-            <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-5 sm:p-6">
-              <div className="pb-4 border-b border-slate-100">
-                <h3 className="text-lg font-bold text-slate-900">
-                  তহবিল খরচ / ভর্তি ফি / জমা এন্ট্রি
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  মেসের বাল্ব, ফ্যান, তালা, ঝাড়ু, বাসন বা নতুন বর্ডার ভর্তি ফি এখানে লিখুন
-                </p>
-              </div>
-
-              <form onSubmit={handleFundSubmit} className="mt-4 space-y-3.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                    লেনদেনের ধরন
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setFundType('expense')}
-                      className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                        fundType === 'expense'
-                          ? 'border-rose-500 bg-rose-50 text-rose-900'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      🧾 তহবিল থেকে খরচ
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFundType('admission_fee');
-                        if (!fundAmount) setFundAmount(toBnDigits(newMemberAdmissionFee));
-                      }}
-                      className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                        fundType === 'admission_fee'
-                          ? 'border-amber-500 bg-amber-50 text-amber-900'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      🎓 নতুন বর্ডার ভর্তি ফি
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFundType('monthly_fee');
-                        if (!fundAmount) setFundAmount(toBnDigits(monthlyEstablishmentFee));
-                      }}
-                      className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                        fundType === 'monthly_fee'
-                          ? 'border-teal-600 bg-teal-50 text-teal-900'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      📅 মাসিক সংস্থাপন ফি
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFundType('deposit')}
-                      className={`min-h-[40px] px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                        fundType === 'deposit'
-                          ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
-                          : 'border-slate-200 bg-white text-slate-700'
-                      }`}
-                    >
-                      💰 তহবিলে অন্যান্য জমা
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">তারিখ</label>
-                    <input
-                      type="date"
-                      required
-                      value={fundDate}
-                      onChange={(e) => setFundDate(e.target.value)}
-                      className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">
-                      বর্ডার / সদস্য
-                    </label>
-                    <select
-                      value={fundMemberId}
-                      onChange={(e) => setFundMemberId(e.target.value)}
-                      className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm"
-                    >
-                      <option value="">মেস সাধারণ / ম্যানেজার</option>
-                      {members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    {fundType === 'expense' ? 'কী কেনা / খরচ হয়েছে?' : 'বিবরণ / নোট'}
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fundDesc}
-                    onChange={(e) => setFundDesc(e.target.value)}
-                    placeholder={
-                      fundType === 'expense'
-                        ? 'যেমন: রুমের এলইডি বাল্ব, ফিল্টার কার্তুজ, তালা...'
-                        : fundType === 'admission_fee'
-                        ? 'যেমন: নতুন বর্ডার ভর্তি ফি'
-                        : 'যেমন: সংস্থাপন তহবিল জমা'
-                    }
-                    className="w-full min-h-[42px] px-3.5 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-800 mb-1">
-                    টাকার পরিমাণ (৳)
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    required
-                    value={fundAmount}
-                    onChange={(e) => setFundAmount(sanitizeBnNumberInput(e.target.value, true))}
-                    placeholder="যেমন: ৩৫০"
-                    className="w-full min-h-[44px] px-3.5 rounded-xl border-2 border-slate-300 text-base font-extrabold font-bn-num text-slate-950"
-                  />
-                </div>
-
-                {fundType === 'expense' && (
-                  <ReceiptPhotoPicker
-                    compact
-                    label="ভাউচার / রশিদের ছবি (ঐচ্ছিক)"
-                    value={fundReceiptImage}
-                    onChange={setFundReceiptImage}
-                    onNotify={onToast}
-                    onPreview={(image) =>
-                      setViewingReceipt({
-                        image,
-                        title: fundDesc || 'সংস্থাপন খরচের রশিদ',
-                        subtitle: formatBengaliDate(fundDate).split(',')[0],
-                      })
-                    }
-                  />
-                )}
-
-                <button
-                  type="submit"
-                  className={`w-full min-h-[44px] px-4 rounded-xl text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer ${
-                    fundType === 'expense'
-                      ? 'bg-rose-600 hover:bg-rose-700'
-                      : 'bg-teal-700 hover:bg-teal-800'
-                  }`}
-                >
-                  <Plus className="w-4 h-4" />
-                  {fundType === 'expense' ? 'তহবিল থেকে খরচ সেভ করুন' : 'তহবিলে জমা সেভ করুন'}
-                </button>
-              </form>
-            </section>
-
-            {/* Right: Continuous Reserve Fund Ledger */}
-            <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div>
-                    <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                      সংস্থাপন ও ভর্তি তহবিল খাতা ({toBnDigits(fundTransactions.length)} টি এন্ট্রি)
-                    </h3>
-                    <p className="text-xs text-slate-500">
-                      অবশিষ্ট ব্যালেন্স:{' '}
-                      <strong className="text-emerald-700 font-mono-num">
-                        {formatTaka(fundSummary.remainingBalance)}
-                      </strong>
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const ok = await copyTextToClipboard(buildFundWhatsAppText());
-                        onToast(
-                          ok ? '📋 তহবিল রিপোর্ট কপি হয়েছে!' : 'কপি করা যায়নি।',
-                          ok ? 'success' : 'error'
-                        );
-                      }}
-                      className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer"
-                    >
-                      রিপোর্ট কপি
-                    </button>
-                    <a
-                      href={buildWhatsAppShareUrl(buildFundWhatsAppText())}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      WhatsApp
-                    </a>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                  <div className="sm:col-span-7 relative">
-                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={fundSearch}
-                      onChange={(e) => setFundSearch(e.target.value)}
-                      placeholder="নাম, বিবরণ বা তারিখ খুঁজুন..."
-                      className="w-full min-h-[38px] pl-9 pr-3 rounded-xl border border-slate-300 text-xs"
-                    />
-                  </div>
-                  <select
-                    value={fundTypeFilter}
-                    onChange={(e) =>
-                      setFundTypeFilter(e.target.value as 'ALL' | FundTransactionType)
-                    }
-                    className="sm:col-span-5 min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800"
-                  >
-                    <option value="ALL">সব ধরন</option>
-                    <option value="monthly_fee">মাসিক সংস্থাপন ফি</option>
-                    <option value="admission_fee">নতুন বর্ডার ভর্তি ফি</option>
-                    <option value="deposit">অতিরিক্ত জমা</option>
-                    <option value="expense">তহবিল খরচ</option>
-                  </select>
-                </div>
-              </div>
-
-              {filteredFundTransactions.length === 0 ? (
-                <div className="p-10 text-center text-sm text-slate-500">
-                  {fundTransactions.length === 0
-                    ? 'এখনো সংস্থাপন তহবিলে কোনো লেনদেন যুক্ত হয়নি। উপরের মাসিক আদায় বা ফর্ম থেকে শুরু করুন।'
-                    : 'ফিল্টারের সাথে কোনো এন্ট্রি পাওয়া যায়নি।'}
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
-                        <th className="py-3 px-4">তারিখ</th>
-                        <th className="py-3 px-3">সদস্য ও বিবরণ</th>
-                        <th className="py-3 px-3 text-right">টাকা</th>
-                        <th className="py-3 px-3 text-right">অ্যাকশন</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredFundTransactions.map((tx) => {
-                        const meta = FUND_TYPE_META[tx.type] || FUND_TYPE_META.deposit;
-                        return (
-                          <tr key={tx.id} className="hover:bg-slate-50">
-                            <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
-                              {formatBengaliDate(tx.date).split(',')[0]}
-                            </td>
-                            <td className="py-3 px-3">
-                              <div className="font-semibold text-slate-900 text-xs sm:text-sm flex items-center gap-2">
-                                {tx.memberId && (
-                                  <MemberAvatar
-                                    member={memberByIdMap.get(tx.memberId)}
-                                    name={tx.memberName || memberNameMap.get(tx.memberId) || 'মেস'}
-                                    show={showMemberPhotos}
-                                    size="xs"
-                                  />
-                                )}
-                                <span>
-                                  {tx.memberName || memberNameMap.get(tx.memberId || '') || 'মেস সাধারণ'}
-                                </span>
-                              </div>
-                              <div className="text-xs text-slate-600 mt-0.5">{tx.description}</div>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
-                                <span
-                                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-bold ${meta.badgeClass}`}
-                                >
-                                  {meta.label}
-                                </span>
-                                {tx.receiptImage && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setViewingReceipt({
-                                        image: tx.receiptImage!,
-                                        title: tx.description || meta.label,
-                                        subtitle: `${tx.memberName || 'মেস'} · ${formatBengaliDate(tx.date).split(',')[0]}`,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 hover:bg-slate-200 text-[10.5px] font-semibold text-slate-700 cursor-pointer"
-                                  >
-                                    <ImageIcon className="w-3 h-3" />
-                                    রশিদ
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                            <td
-                              className={`py-3 px-3 text-right font-mono-num font-bold whitespace-nowrap ${
-                                meta.isInflow ? 'text-emerald-700' : 'text-rose-700'
-                              }`}
-                            >
-                              {meta.isInflow ? '+' : '-'}
-                              {formatTaka(tx.amount)}
-                            </td>
-                            <td className="py-3 px-3 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center justify-end gap-1">
-                                {onUpdateFundTransaction && (
-                                  <button
-                                    type="button"
-                                    onClick={() => openFundEditor(tx)}
-                                    title={
-                                      isManagerLocked ? 'এডিট করতে ম্যানেজার লগইন করুন' : 'এডিট করুন'
-                                    }
-                                    aria-label="তহবিল এন্ট্রি এডিট"
-                                    className="p-2 rounded-lg text-slate-400 hover:text-teal-700 hover:bg-teal-50 transition cursor-pointer"
-                                  >
-                                    {isManagerLocked ? (
-                                      <Lock className="w-3.5 h-3.5" />
-                                    ) : (
-                                      <Pencil className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                )}
-                                {onDeleteFundTransaction && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      guardManagerAction(() =>
-                                        setPendingDeleteItem({ kind: 'fund', entry: tx })
-                                      )
-                                    }
-                                    title={
-                                      isManagerLocked ? 'ডিলিট করতে ম্যানেজার লগইন করুন' : 'মুছুন'
-                                    }
-                                    aria-label="তহবিল এন্ট্রি মুছুন"
-                                    className="p-2 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
-                                  >
-                                    <Trash2 className="w-4 h-4" />
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
-
       {/* SUBVIEW 3: Interactive Bazaar Duty Roster Calendar */}
       {subView === 'roster' && (
         <BazaarRosterCalendar
@@ -3127,138 +2364,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         </div>
       )}
 
-      {/* Edit Establishment Fund Transaction Modal */}
-      {editingFund && (
-        <div
-          className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEditingFund(null);
-          }}
-        >
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl max-h-[92vh] overflow-y-auto">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <h3 className="text-base font-bold text-slate-900">সংস্থাপন তহবিল এন্ট্রি এডিট</h3>
-              <button
-                type="button"
-                onClick={() => setEditingFund(null)}
-                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveFundEdit} className="mt-4 space-y-3.5">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">ধরন</label>
-                <select
-                  value={editingFund.type}
-                  onChange={(e) =>
-                    setEditingFund({ ...editingFund, type: e.target.value as FundTransactionType })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm"
-                >
-                  <option value="expense">সংস্থাপন তহবিল খরচ</option>
-                  <option value="monthly_fee">মাসিক সংস্থাপন ফি</option>
-                  <option value="admission_fee">নতুন বর্ডার ভর্তি ফি</option>
-                  <option value="deposit">তহবিলে অতিরিক্ত জমা</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">তারিখ</label>
-                  <input
-                    type="date"
-                    required
-                    value={editingFund.date}
-                    onChange={(e) => setEditingFund({ ...editingFund, date: e.target.value })}
-                    className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">সদস্য</label>
-                  <select
-                    value={editingFund.memberId}
-                    onChange={(e) => setEditingFund({ ...editingFund, memberId: e.target.value })}
-                    className="w-full min-h-[42px] px-2.5 rounded-xl border border-slate-300 bg-white text-xs"
-                  >
-                    <option value="">মেস সাধারণ</option>
-                    {members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">বিবরণ</label>
-                <input
-                  type="text"
-                  required
-                  value={editingFund.description}
-                  onChange={(e) =>
-                    setEditingFund({ ...editingFund, description: e.target.value })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  টাকার পরিমাণ (৳)
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  required
-                  value={editingFund.amount}
-                  onChange={(e) =>
-                    setEditingFund({
-                      ...editingFund,
-                      amount: sanitizeBnNumberInput(e.target.value, true),
-                    })
-                  }
-                  className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 text-base font-bold font-mono-num"
-                />
-              </div>
-              {editingFund.type === 'expense' && (
-                <ReceiptPhotoPicker
-                  compact
-                  label="রশিদ / ভাউচার ছবি (ঐচ্ছিক)"
-                  value={editingFund.receiptImage}
-                  onChange={(img) =>
-                    setEditingFund((prev) => (prev ? { ...prev, receiptImage: img } : null))
-                  }
-                  onNotify={onToast}
-                  onPreview={(image) =>
-                    setViewingReceipt({
-                      image,
-                      title: editingFund.description || 'সংস্থাপন খরচের রশিদ',
-                      subtitle: formatBengaliDate(editingFund.date).split(',')[0],
-                    })
-                  }
-                />
-              )}
-              <div className="flex items-center gap-2.5 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingFund(null)}
-                  className="flex-1 min-h-[42px] rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-sm font-semibold text-slate-700 cursor-pointer"
-                >
-                  বাতিল
-                </button>
-                <button
-                  type="submit"
-                  className="flex-[1.5] min-h-[42px] rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold cursor-pointer"
-                >
-                  আপডেট করুন
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
       {/* Receipt Image Lightbox Modal */}
       {viewingReceipt && (
         <div
@@ -3311,7 +2416,7 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
         </div>
       )}
 
-      {/* Warning Confirmation Modal for Deleting Bazaar/Gas, Deposit, or Fund Entries */}
+      {/* Warning Confirmation Modal for Deleting Bazaar/Gas or Deposit Entries */}
       {pendingDeleteItem && (
         <div
           className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
@@ -3336,8 +2441,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                     ? pendingDeleteItem.entry.category === 'gas'
                       ? 'সতর্কবার্তা: গ্যাস সিলিন্ডার এন্ট্রি ডিলিট করবেন?'
                       : 'সতর্কবার্তা: বাজার এন্ট্রি ডিলিট করবেন?'
-                    : pendingDeleteItem.kind === 'fund'
-                    ? 'সতর্কবার্তা: সংস্থাপন তহবিল এন্ট্রি ডিলিট করবেন?'
                     : 'সতর্কবার্তা: জমা এন্ট্রি ডিলিট করবেন?'}
                 </h3>
                 <p className="text-xs text-slate-600 mt-0.5">
@@ -3356,31 +2459,19 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">সদস্য:</span>
                 <span className="font-semibold text-slate-900">
-                  {pendingDeleteItem.kind === 'fund'
-                    ? pendingDeleteItem.entry.memberName ||
-                      (pendingDeleteItem.entry.memberId
-                        ? memberNameMap.get(pendingDeleteItem.entry.memberId)
-                        : 'মেস সাধারণ') ||
-                      'মেস সাধারণ'
-                    : memberNameMap.get(pendingDeleteItem.entry.memberId) ||
-                      pendingDeleteItem.entry.memberId}
+                  {memberNameMap.get(pendingDeleteItem.entry.memberId) ||
+                    pendingDeleteItem.entry.memberId}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-slate-500">
-                  {pendingDeleteItem.kind === 'bazaar'
-                    ? 'বিবরণ:'
-                    : pendingDeleteItem.kind === 'fund'
-                    ? 'বিবরণ:'
-                    : 'মন্তব্য:'}
+                  {pendingDeleteItem.kind === 'bazaar' ? 'বিবরণ:' : 'মন্তব্য:'}
                 </span>
                 <span className="font-semibold text-slate-900 text-right">
                   {pendingDeleteItem.kind === 'bazaar'
                     ? pendingDeleteItem.entry.category === 'gas'
                       ? '🔥 গ্যাস সিলিন্ডার'
                       : pendingDeleteItem.entry.description
-                    : pendingDeleteItem.kind === 'fund'
-                    ? pendingDeleteItem.entry.description
                     : pendingDeleteItem.entry.note || 'জমা'}
                 </span>
               </div>
@@ -3418,8 +2509,6 @@ export const BazaarExpensesTab: React.FC<BazaarExpensesTabProps> = ({
                 onClick={() => {
                   if (pendingDeleteItem.kind === 'bazaar') {
                     onDeleteBazaar(pendingDeleteItem.entry.id);
-                  } else if (pendingDeleteItem.kind === 'fund') {
-                    onDeleteFundTransaction?.(pendingDeleteItem.entry.id);
                   } else {
                     onDeleteDeposit(pendingDeleteItem.entry.id);
                   }

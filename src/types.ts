@@ -3,6 +3,8 @@ export interface Member {
   name: string;
   phone?: string;
   photoUrl?: string;
+  /** YYYY-MM-DD date when the border joined the mess */
+  joinedDate?: string;
   enabled: boolean;
   isManager?: boolean;
   order: number;
@@ -244,6 +246,17 @@ export interface FundTransaction {
   createdAt: string; // ISO string
 }
 
+export interface HouseRentPayment {
+  id: string;
+  date: string; // YYYY-MM-DD (payment date)
+  monthKey: string; // YYYY-MM (rent month being paid for)
+  memberId: string;
+  memberName: string;
+  amount: number;
+  note?: string;
+  createdAt: string; // ISO string
+}
+
 export type PushSubscriptionTarget = 'portal' | 'manager';
 
 export interface AppState {
@@ -257,6 +270,7 @@ export interface AppState {
   portalPushes?: PortalPushNotification[];
   mealLeaves: MealLeave[];
   fundTransactions: FundTransaction[];
+  houseRentPayments: HouseRentPayment[];
 }
 
-export type ActiveTab = 'entry' | 'bazaar' | 'summary' | 'settings';
+export type ActiveTab = 'entry' | 'bazaar' | 'rent' | 'fund' | 'summary' | 'settings';

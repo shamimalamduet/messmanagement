@@ -196,6 +196,7 @@ export function createInitialState(): AppState {
     portalPushes: [],
     mealLeaves: [],
     fundTransactions: [],
+    houseRentPayments: [],
   };
 }
 
@@ -415,6 +416,7 @@ export function loadAppState(): AppState {
       portalPushes: Array.isArray(parsed.portalPushes) ? parsed.portalPushes : [],
       mealLeaves: Array.isArray(parsed.mealLeaves) ? parsed.mealLeaves : [],
       fundTransactions: Array.isArray(parsed.fundTransactions) ? parsed.fundTransactions : [],
+      houseRentPayments: Array.isArray(parsed.houseRentPayments) ? parsed.houseRentPayments : [],
     };
   } catch {
     return createInitialState();

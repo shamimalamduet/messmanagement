@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Bell,
   BellRing,
+  Calendar,
   Camera,
   Check,
   Coins,
@@ -118,8 +119,20 @@ interface SettingsTabProps {
     splitMode: 'equal' | 'meal_eaters' | 'custom'
   ) => void;
   onDeleteExpenseTemplate: (id: string) => void;
-  onAddMember: (name: string, phone?: string, admissionFee?: number, photoUrl?: string) => void;
-  onUpdateMember: (id: string, name: string, phone?: string, photoUrl?: string) => void;
+  onAddMember: (
+    name: string,
+    phone?: string,
+    admissionFee?: number,
+    photoUrl?: string,
+    joinedDate?: string
+  ) => void;
+  onUpdateMember: (
+    id: string,
+    name: string,
+    phone?: string,
+    photoUrl?: string,
+    joinedDate?: string
+  ) => void;
   onToggleMemberEnabled: (id: string) => void;
   onSetManager: (id: string) => void;
   onDeleteMember: (id: string) => void;
@@ -310,6 +323,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   const [newMemberName, setNewMemberName] = useState('');
   const [newMemberPhone, setNewMemberPhone] = useState('');
+  const [newMemberJoinedDate, setNewMemberJoinedDate] = useState<string>(() => getDhakaDateString());
   const [newMemberPhoto, setNewMemberPhoto] = useState<string>('');
   const [collectAdmissionFee, setCollectAdmissionFee] = useState<boolean>(true);
   const [newMemberFeeInput, setNewMemberFeeInput] = useState<string>(() =>
@@ -318,6 +332,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [editPhone, setEditPhone] = useState('');
+  const [editJoinedDate, setEditJoinedDate] = useState<string>('');
   const [editPhoto, setEditPhoto] = useState<string>('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -838,10 +853,12 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
       newMemberName.trim(),
       newMemberPhone.trim(),
       feeToCollect,
-      newMemberPhoto || undefined
+      newMemberPhoto || undefined,
+      newMemberJoinedDate || getDhakaDateString()
     );
     setNewMemberName('');
     setNewMemberPhone('');
+    setNewMemberJoinedDate(getDhakaDateString());
     setNewMemberPhoto('');
     setNewMemberFeeInput(String(settings.newMemberAdmissionFee ?? 500));
   };
@@ -850,13 +867,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
     setEditingMemberId(m.id);
     setEditName(m.name);
     setEditPhone(m.phone || '');
+    setEditJoinedDate(m.joinedDate || '');
     setEditPhoto(m.photoUrl || '');
     setConfirmDeleteId(null);
   };
 
   const saveEdit = (id: string) => {
     if (!editName.trim()) return;
-    onUpdateMember(id, editName.trim(), editPhone.trim(), editPhoto);
+    onUpdateMember(id, editName.trim(), editPhone.trim(), editPhoto, editJoinedDate);
     setEditingMemberId(null);
   };
 
@@ -2038,7 +2056,15 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       placeholder="মোবাইল নম্বর (ঐচ্ছিক)"
                       value={newMemberPhone}
                       onChange={(e) => setNewMemberPhone(e.target.value)}
-                      className="sm:w-44 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                      className="sm:w-40 min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm font-mono-num focus:outline-none focus:ring-2 focus:ring-teal-500/30"
+                    />
+                    <input
+                      type="date"
+                      aria-label="মেসে যোগদানের তারিখ"
+                      title="মেসে যোগদানের তারিখ"
+                      value={newMemberJoinedDate}
+                      onChange={(e) => setNewMemberJoinedDate(e.target.value)}
+                      className="sm:w-40 min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-teal-500/30"
                     />
                     <button
                       type="submit"
@@ -2047,6 +2073,9 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       <Plus className="w-4 h-4" />
                       যুক্ত করুন
                     </button>
+                  </div>
+                  <div className="text-[11px] text-slate-500 px-1">
+                    তারিখ ঘরে বর্ডার কোন তারিখ হতে মেসে যুক্ত হয়েছেন তা নির্বাচন করুন।
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs">
@@ -2135,6 +2164,14 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                               onChange={(e) => setEditPhone(e.target.value)}
                               className="flex-1 sm:flex-none sm:w-32 min-w-0 min-h-[42px] px-2.5 rounded-lg border border-slate-300 text-sm font-mono-num"
                             />
+                            <input
+                              type="date"
+                              aria-label="যোগদানের তারিখ"
+                              title="মেসে যোগদানের তারিখ"
+                              value={editJoinedDate}
+                              onChange={(e) => setEditJoinedDate(e.target.value)}
+                              className="flex-1 sm:flex-none sm:w-36 min-w-0 min-h-[42px] px-2.5 rounded-lg border border-slate-300 text-xs text-slate-800"
+                            />
                             <button
                               type="button"
                               onClick={() => saveEdit(member.id)}
@@ -2191,9 +2228,23 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-xs text-slate-500">
-                                  {member.enabled ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
-                                  {member.phone ? ` · ${member.phone}` : ''}
+                                <div className="text-xs text-slate-500 flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                                  <span>
+                                    {member.enabled ? 'সক্রিয়' : 'নিষ্ক্রিয়'}
+                                    {member.phone ? ` · ${member.phone}` : ''}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 ${
+                                      member.joinedDate
+                                        ? 'text-teal-700 font-medium'
+                                        : 'text-slate-400'
+                                    }`}
+                                  >
+                                    <Calendar className="w-3 h-3 shrink-0" />
+                                    {member.joinedDate
+                                      ? `যোগদান: ${formatBengaliDate(member.joinedDate).split(',')[0]}`
+                                      : 'যোগদানের তারিখ সেট করা নেই'}
+                                  </span>
                                 </div>
                               </div>
                             </div>

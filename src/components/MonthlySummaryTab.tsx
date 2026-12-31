@@ -4,6 +4,7 @@ import { jsPDF } from 'jspdf';
 import {
   AlertTriangle,
   Archive,
+  ArrowDownToLine,
   BarChart3,
   CheckCircle2,
   ChevronDown,
@@ -36,6 +37,7 @@ import {
   buildMonthlyPdfSheetData,
   calculateEstablishmentFundSummary,
   calculateMonthlySummary,
+  round2,
 } from '../utils/calculations';
 import {
   BN_MONTHS,
@@ -112,6 +114,13 @@ interface MonthlySummaryTabProps {
   ) => void;
   onRestoreArchive?: (archiveKey: string, autoBackupCurrent: boolean) => void;
   onDeleteArchive: (monthKey: string) => void;
+  onCollectMonthlyEstablishmentShares?: (
+    entries: Array<{ memberId: string; amount: number }>,
+    monthKey: string,
+    descriptionSuffix?: string
+  ) => void;
+  onEnsureEstablishmentHead?: (mode?: 'equal' | 'meal_eaters' | 'custom') => void;
+  onOpenFundTab?: () => void;
   isManagerLocked?: boolean;
   onRequireManagerLogin?: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
@@ -182,6 +191,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
   onResetAndArchiveMonth,
   onRestoreArchive,
   onDeleteArchive,
+  onCollectMonthlyEstablishmentShares,
+  onEnsureEstablishmentHead,
+  onOpenFundTab,
   isManagerLocked = false,
   onRequireManagerLogin,
   onToast,
@@ -473,6 +485,92 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
       check();
     });
 
+  /** Removes Tailwind v4 color syntax unsupported by html2canvas, hides .no-print controls, and locks crisp export styling */
+  const prepareClonedDocForExport = (clonedDoc: Document) => {
+    clonedDoc.querySelectorAll('style').forEach((styleEl) => {
+      const text = styleEl.textContent || '';
+      if (/oklch|oklab|color-mix|@property/i.test(text)) {
+        styleEl.remove();
+      }
+    });
+    clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
+      const href = linkEl.getAttribute('href') || '';
+      if (!href.includes('fonts.googleapis.com')) {
+        linkEl.remove();
+      }
+    });
+    clonedDoc.querySelectorAll('.no-print').forEach((el) => {
+      (el as HTMLElement).style.display = 'none';
+    });
+    clonedDoc.querySelectorAll('img').forEach((imgEl) => {
+      const wAttr = Number(imgEl.getAttribute('width') || 0);
+      const hAttr = Number(imgEl.getAttribute('height') || 0);
+      if (wAttr > 0 && hAttr > 0) {
+        imgEl.style.width = `${wAttr}px`;
+        imgEl.style.height = `${hAttr}px`;
+        imgEl.style.minWidth = `${wAttr}px`;
+        imgEl.style.minHeight = `${hAttr}px`;
+        imgEl.style.maxWidth = `${wAttr}px`;
+        imgEl.style.maxHeight = `${hAttr}px`;
+        imgEl.style.objectFit = 'cover';
+        imgEl.style.borderRadius = '9999px';
+        imgEl.style.display = 'inline-block';
+      }
+    });
+    clonedDoc.querySelectorAll('table').forEach((tableEl) => {
+      (tableEl as HTMLElement).style.fontFamily = "'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif";
+    });
+    clonedDoc.querySelectorAll('th, td').forEach((cellEl) => {
+      const el = cellEl as HTMLElement;
+      if (el.style.display === 'none' || el.classList.contains('no-print')) return;
+      el.style.verticalAlign = 'middle';
+      el.style.fontFamily = "'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif";
+      const curTop = parseFloat(el.style.paddingTop || el.style.padding || '0');
+      const curBottom = parseFloat(el.style.paddingBottom || el.style.padding || '0');
+      if (el.tagName === 'TD' || el.tagName === 'TH') {
+        el.style.paddingTop = `${Math.max(2, Math.min(4, Number.isNaN(curTop) ? 2 : curTop))}px`;
+        el.style.paddingBottom = `${Math.max(7, Number.isNaN(curBottom) ? 7 : curBottom + 3)}px`;
+        el.style.lineHeight = '1.35';
+      }
+    });
+    const exportFixStyle = clonedDoc.createElement('style');
+    exportFixStyle.textContent = `
+      table, th, td {
+        box-sizing: border-box;
+        font-family: 'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif !important;
+      }
+      th, td {
+        vertical-align: middle !important;
+      }
+      td div, th div, td span, th span {
+        line-height: 1.3 !important;
+      }
+    `;
+    clonedDoc.head.appendChild(exportFixStyle);
+    clonedDoc.body.style.backgroundColor = '#ffffff';
+    clonedDoc.body.style.color = '#0f172a';
+    clonedDoc.body.style.margin = '0';
+    clonedDoc.body.style.padding = '0';
+    clonedDoc.body.style.fontFamily = "'Noto Sans Bengali', 'Hind Siliguri', Arial, sans-serif";
+  };
+
+  const waitForImagesLoaded = async (container: HTMLElement) => {
+    const imgs = Array.from(container.querySelectorAll('img'));
+    if (imgs.length === 0) return;
+    await Promise.race([
+      Promise.all(
+        imgs.map((img) => {
+          if (img.complete && img.naturalWidth > 0) return Promise.resolve();
+          return new Promise<void>((resolve) => {
+            img.addEventListener('load', () => resolve(), { once: true });
+            img.addEventListener('error', () => resolve(), { once: true });
+          });
+        })
+      ),
+      new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+    ]);
+  };
+
   /** Generates and downloads a crisp real 2-page A4 Landscape PDF (works everywhere including iframes) */
   const handleDownloadPdf = async () => {
     setExportingPdf(true);
@@ -485,38 +583,54 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
         onToast('পিডিএফ শিট প্রস্তুত করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।', 'error');
         return;
       }
-      // Allow React to commit clean export-only table view (hiding toggles/inputs) before snapshotting
-      await new Promise((r) => window.setTimeout(r, 90));
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        await document.fonts.ready.catch(() => {});
+      }
+      // Allow React to commit clean export-only table view (hiding toggles/inputs/delete column) before measuring
+      await new Promise((r) => window.setTimeout(r, 150));
+      await Promise.all([waitForImagesLoaded(refs.p1), waitForImagesLoaded(refs.p2)]);
 
-      const stripTailwindV4Colors = (clonedDoc: Document) => {
-        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
-          const text = styleEl.textContent || '';
-          if (/oklch|oklab|color-mix|@property/i.test(text)) {
-            styleEl.remove();
-          }
-        });
-        clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
-          const href = linkEl.getAttribute('href') || '';
-          if (!href.includes('fonts.googleapis.com')) {
-            linkEl.remove();
-          }
-        });
+      const measureCaptureSize = (el: HTMLElement) => {
+        const w = Math.max(
+          PDF_SHEET_WIDTH_PX,
+          Math.ceil(el.scrollWidth),
+          Math.ceil(el.offsetWidth)
+        );
+        const h = Math.max(Math.ceil(el.scrollHeight), Math.ceil(el.offsetHeight), 600);
+        const longest = Math.max(w, h);
+        const scale = Math.max(1.75, Math.min(2.6, 4096 / longest));
+        return { w, h, scale };
       };
+
+      const m1 = measureCaptureSize(refs.p1);
+      const m2 = measureCaptureSize(refs.p2);
 
       const [canvas1, canvas2] = await Promise.all([
         html2canvas(refs.p1, {
-          scale: 2,
+          scale: m1.scale,
           useCORS: true,
           backgroundColor: '#ffffff',
+          width: m1.w,
+          windowWidth: m1.w + 80,
+          x: 0,
+          y: 0,
+          scrollX: 0,
+          scrollY: 0,
           logging: false,
-          onclone: stripTailwindV4Colors,
+          onclone: prepareClonedDocForExport,
         }),
         html2canvas(refs.p2, {
-          scale: 2,
+          scale: m2.scale,
           useCORS: true,
           backgroundColor: '#ffffff',
+          width: m2.w,
+          windowWidth: m2.w + 80,
+          x: 0,
+          y: 0,
+          scrollX: 0,
+          scrollY: 0,
           logging: false,
-          onclone: stripTailwindV4Colors,
+          onclone: prepareClonedDocForExport,
         }),
       ]);
 
@@ -527,29 +641,38 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
         compress: true,
       });
 
-      const pageWidth = pdf.internal.pageSize.getWidth();
-      const pageHeight = pdf.internal.pageSize.getHeight();
-      const margin = 8;
-      const maxW = pageWidth - margin * 2;
-      const maxH = pageHeight - margin * 2;
+      const pageWidth = pdf.internal.pageSize.getWidth(); // 297mm
+      const pageHeight = pdf.internal.pageSize.getHeight(); // 210mm
+      const margin = 5;
+      const maxW = pageWidth - margin * 2; // 287mm
+      const maxH = pageHeight - margin * 2; // 200mm
 
-      const addCanvasFitted = (canvas: HTMLCanvasElement, isFirstPage: boolean) => {
+      // Keep both pages at the exact same wide physical width inside A4 Landscape while ensuring zero overflow
+      const p1RenderHAtMaxW = (canvas1.height / canvas1.width) * maxW;
+      const p2RenderHAtMaxW = (canvas2.height / canvas2.width) * maxW;
+      const heightClampFactor = Math.min(
+        1,
+        maxH / Math.max(p1RenderHAtMaxW, 1),
+        maxH / Math.max(p2RenderHAtMaxW, 1)
+      );
+      const commonRenderW = maxW * heightClampFactor;
+
+      const addCanvasEqualWidth = (canvas: HTMLCanvasElement, isFirstPage: boolean) => {
         if (!isFirstPage) pdf.addPage('a4', 'landscape');
         const imgData = canvas.toDataURL('image/png', 1.0);
-        const ratio = Math.min(maxW / canvas.width, maxH / canvas.height);
-        const renderW = canvas.width * ratio;
-        const renderH = canvas.height * ratio;
+        const renderW = commonRenderW;
+        const renderH = (canvas.height / canvas.width) * renderW;
         const offsetX = (pageWidth - renderW) / 2;
-        const offsetY = margin;
+        const offsetY = Math.max(margin, (pageHeight - renderH) / 2);
         pdf.addImage(imgData, 'PNG', offsetX, offsetY, renderW, renderH, undefined, 'FAST');
       };
 
-      addCanvasFitted(canvas1, true);
-      addCanvasFitted(canvas2, false);
+      addCanvasEqualWidth(canvas1, true);
+      addCanvasEqualWidth(canvas2, false);
 
       pdf.save(`monthly-meal-report-${calc.monthKey}.pdf`);
       onToast(
-        '📄 ২-পাতার অফিসিয়াল PDF ডাউনলোড হয়েছে! এখন ফাইলটি খুলে প্রিন্ট বা শেয়ার করতে পারবেন।',
+        '📄 ২-পাতার A4 ল্যান্ডস্কেপ PDF ডাউনলোড হয়েছে! (পুরো পাতার তথ্য সমান প্রস্থে প্রস্তুত)',
         'success'
       );
     } catch (err) {
@@ -655,29 +778,26 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     if (typeof document !== 'undefined' && document.fonts?.ready) {
       await document.fonts.ready.catch(() => {});
     }
-    const captureWidth = Math.max(targetEl.scrollWidth, targetEl.offsetWidth, 960);
+    await waitForImagesLoaded(targetEl);
+    const captureWidth = Math.max(
+      PDF_SHEET_WIDTH_PX,
+      Math.ceil(targetEl.scrollWidth),
+      Math.ceil(targetEl.offsetWidth)
+    );
+    const captureHeight = Math.max(Math.ceil(targetEl.scrollHeight), Math.ceil(targetEl.offsetHeight), 600);
+    const safeScale = Math.max(1.85, Math.min(2.6, 4096 / Math.max(captureWidth, captureHeight)));
     const canvas = await html2canvas(targetEl, {
-      scale: 2,
+      scale: safeScale,
       useCORS: true,
       backgroundColor: '#ffffff',
       logging: false,
       width: captureWidth,
-      windowWidth: Math.max(captureWidth + 40, window.innerWidth),
+      windowWidth: captureWidth + 80,
+      x: 0,
+      y: 0,
       scrollX: 0,
-      onclone: (clonedDoc) => {
-        clonedDoc.querySelectorAll('style').forEach((styleEl) => {
-          const text = styleEl.textContent || '';
-          if (/oklch|oklab|color-mix|@property/i.test(text)) {
-            styleEl.remove();
-          }
-        });
-        clonedDoc.querySelectorAll('link[rel="stylesheet"]').forEach((linkEl) => {
-          const href = linkEl.getAttribute('href') || '';
-          if (!href.includes('fonts.googleapis.com')) {
-            linkEl.remove();
-          }
-        });
-      },
+      scrollY: 0,
+      onclone: prepareClonedDocForExport,
     });
     const dataUrl = canvas.toDataURL('image/png', 1.0);
     const blob = await new Promise<Blob>((resolve, reject) => {
@@ -1108,16 +1228,18 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
     }
   };
 
-  // Explicit crisp hex styles inside captured containers for html2canvas & print reliability
+  // Explicit crisp hex styles inside captured containers for A4 Landscape PDF & WhatsApp PNG readability
+  const PDF_SHEET_WIDTH_PX = 1360;
   const cellBorder: React.CSSProperties = {
-    border: '1px solid #1e293b',
-    padding: '6px 6px',
+    border: '1.5px solid #0f172a',
+    padding: isExportingCapture ? '2px 4px 7px 4px' : '5.5px 6px',
     textAlign: 'center',
     verticalAlign: 'middle',
+    lineHeight: isExportingCapture ? 1.35 : undefined,
   };
 
   const headerShade: React.CSSProperties = {
-    backgroundColor: '#e2e8f0',
+    backgroundColor: '#dbeafe',
     color: '#0f172a',
     fontWeight: 700,
   };
@@ -1407,48 +1529,79 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 style={{
                   backgroundColor: '#ffffff',
                   color: '#0f172a',
-                  padding: '10px',
-                  minWidth: '960px',
+                  padding: isExportingCapture ? '8px' : '12px',
+                  width: `${PDF_SHEET_WIDTH_PX}px`,
+                  minWidth: `${PDF_SHEET_WIDTH_PX}px`,
+                  boxSizing: 'border-box',
                   fontFamily: "'Hind Siliguri', sans-serif",
                 }}
               >
+                {isExportingCapture && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderBottom: '2px solid #0f172a',
+                      paddingBottom: '4px',
+                      marginBottom: '6px',
+                      color: '#0f172a',
+                    }}
+                  >
+                    <div style={{ fontSize: '15px', fontWeight: 700 }}>
+                      {settings.messName || 'মেসখাতা'} — মাসিক দৈনিক মিল শিট ({formatBengaliMonth(calc.monthKey)})
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#334155' }}>
+                      পাতা ১ / ২ • মোট মিল: {toBnMeal(calc.grandMeals)} • মিল রেট: ৳{toBnDigits(calc.mealRate.toFixed(2))}
+                    </div>
+                  </div>
+                )}
                 <table
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
                     border: '2px solid #0f172a',
-                    fontSize: '13.5px',
+                    fontSize: isExportingCapture ? '12px' : '14px',
+                    lineHeight: isExportingCapture ? 1.3 : 1.3,
                     color: '#0f172a',
                   }}
                 >
                   <thead>
                     <tr style={headerShade}>
-                      <th style={{ ...cellBorder, width: '44px' }} rowSpan={2}>
+                      <th style={{ ...cellBorder, width: '40px' }} rowSpan={2}>
                         ক্রম
                       </th>
-                      <th style={{ ...cellBorder, width: '54px' }} rowSpan={2}>
+                      <th style={{ ...cellBorder, width: '50px' }} rowSpan={2}>
                         দিন
                       </th>
-                      <th style={{ ...cellBorder, width: '96px' }}>তারিখ</th>
+                      <th style={{ ...cellBorder, width: '92px' }}>তারিখ</th>
                       {calc.rows.map((r) => (
                         <th
                           key={r.member.id}
                           style={{
                             ...cellBorder,
-                            lineHeight: 1.3,
-                            padding: '7px 5px',
-                            minWidth: '70px',
+                            lineHeight: 1.2,
+                            padding: isExportingCapture ? '4px 3px' : '7px 5px',
+                            minWidth: '64px',
                           }}
                         >
-                          <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '2px',
+                            }}
+                          >
                             {settings.showMemberPhotos !== false && r.member.photoUrl && (
                               <MemberAvatar member={r.member} show size="xs" />
                             )}
                             <span>{compactMemberLabel(r.member.name)}</span>
-                          </span>
+                          </div>
                         </th>
                       ))}
-                      <th style={{ ...cellBorder, width: '88px', lineHeight: 1.3 }}>
+                      <th style={{ ...cellBorder, width: '82px', lineHeight: 1.2 }}>
                         মোট মিল পার ডে
                       </th>
                       {canEditPage1Matrix && onDeleteDayMeals && (
@@ -1462,16 +1615,16 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       )}
                     </tr>
                     <tr style={headerShade}>
-                      <th style={{ ...cellBorder, padding: '4px 5px', fontSize: '12px' }}>০</th>
+                      <th style={{ ...cellBorder, padding: '2px 4px', fontSize: '11.5px' }}>০</th>
                       {calc.rows.map((r, idx) => (
                         <th
                           key={`num-${r.member.id}`}
-                          style={{ ...cellBorder, padding: '4px 5px', fontSize: '12px' }}
+                          style={{ ...cellBorder, padding: '2px 4px', fontSize: '11.5px' }}
                         >
                           {toBnDigits(idx + 1)}
                         </th>
                       ))}
-                      <th style={{ ...cellBorder, padding: '4px 5px' }} />
+                      <th style={{ ...cellBorder, padding: '2px 4px' }} />
                     </tr>
                   </thead>
                   <tbody>
@@ -1497,10 +1650,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             key={rowDateStr || dRow.serial}
                             style={{ backgroundColor: rowIdx % 2 === 0 ? '#ffffff' : '#f8fafc' }}
                           >
-                            <td style={{ ...cellBorder, fontWeight: 600, padding: '5px 5px' }}>
+                            <td style={{ ...cellBorder, fontWeight: 600, padding: isExportingCapture ? '2px 4px 6px 4px' : '5px 5px' }}>
                               {toBnDigits(dRow.serial)}
                             </td>
-                            <td style={{ ...cellBorder, fontWeight: 600, padding: '5px 5px' }}>
+                            <td style={{ ...cellBorder, fontWeight: 600, padding: isExportingCapture ? '2px 4px 6px 4px' : '5px 5px' }}>
                               {dRow.dayShort}
                             </td>
                             <td
@@ -1509,7 +1662,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                 fontVariantNumeric: 'tabular-nums',
                                 color: '#0f172a',
                                 fontWeight: 600,
-                                padding: '5px 6px',
+                                padding: isExportingCapture ? '2px 5px 6px 5px' : '5px 6px',
                                 whiteSpace: 'nowrap',
                               }}
                             >
@@ -1550,7 +1703,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                         : '#64748b',
                                     fontWeight:
                                       val !== null && val !== undefined && val > 0 ? 600 : 400,
-                                    padding: '5px 5px',
+                                    padding: isExportingCapture ? '2px 4px 6px 4px' : '5px 5px',
                                   }}
                                 >
                                   {val !== null && val !== undefined && val > 0
@@ -1566,7 +1719,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                 color: dRow.dayTotal > 0 ? '#0f172a' : '#64748b',
                                 fontWeight: dRow.dayTotal > 0 ? 700 : 500,
                                 fontVariantNumeric: 'tabular-nums',
-                                padding: '5px 6px',
+                                padding: isExportingCapture ? '2px 5px 6px 5px' : '5px 6px',
                               }}
                             >
                               {toBnMeal(dRow.dayTotal)}
@@ -1612,7 +1765,10 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   </tbody>
                   <tfoot>
                     <tr style={{ ...headerShade, borderTop: '2px solid #0f172a' }}>
-                      <td colSpan={3} style={{ ...cellBorder, padding: '7px 6px', fontWeight: 700 }}>
+                      <td
+                        colSpan={3}
+                        style={{ ...cellBorder, padding: isExportingCapture ? '4px 6px' : '7px 6px', fontWeight: 700 }}
+                      >
                         মোট মিল
                       </td>
                       {calc.rows.map((r) => (
@@ -1620,7 +1776,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                           key={`tot-${r.member.id}`}
                           style={{
                             ...cellBorder,
-                            padding: '7px 5px',
+                            padding: isExportingCapture ? '4px 4px' : '7px 5px',
                             fontWeight: 700,
                             fontVariantNumeric: 'tabular-nums',
                           }}
@@ -1631,7 +1787,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       <td
                         style={{
                           ...cellBorder,
-                          padding: '7px 5px',
+                          padding: isExportingCapture ? '4px 4px' : '7px 5px',
                           fontWeight: 700,
                           fontVariantNumeric: 'tabular-nums',
                         }}
@@ -1696,21 +1852,43 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                 style={{
                   backgroundColor: '#ffffff',
                   color: '#0f172a',
-                  padding: '10px',
-                  minWidth: '980px',
+                  padding: isExportingCapture ? '8px' : '12px',
+                  width: `${PDF_SHEET_WIDTH_PX}px`,
+                  minWidth: `${PDF_SHEET_WIDTH_PX}px`,
+                  boxSizing: 'border-box',
                   fontFamily: "'Hind Siliguri', sans-serif",
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: '14px',
+                  gap: isExportingCapture ? '8px' : '14px',
                 }}
               >
+                {isExportingCapture && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      borderBottom: '2px solid #0f172a',
+                      paddingBottom: '4px',
+                      color: '#0f172a',
+                    }}
+                  >
+                    <div style={{ fontSize: '15px', fontWeight: 700 }}>
+                      {settings.messName || 'মেসখাতা'} — বাজার হিসাব, মোট খরচ ও দেনা পাওনার হিসাব ({formatBengaliMonth(calc.monthKey)})
+                    </div>
+                    <div style={{ fontSize: '11.5px', fontWeight: 600, color: '#334155' }}>
+                      পাতা ২ / ২ • মোট বাজার: ৳{toBnRound(calc.totalBazaarCost)} • মিল রেট: ৳{toBnDigits(calc.mealRate.toFixed(2))}
+                    </div>
+                  </div>
+                )}
                 {/* TABLE 1: বাজার হিসাব (তারিখসহ) */}
                 <table
                   style={{
                     width: '100%',
                     borderCollapse: 'collapse',
                     border: '2px solid #0f172a',
-                    fontSize: '13.5px',
+                    fontSize: isExportingCapture ? '12px' : '14px',
+                    lineHeight: isExportingCapture ? 1.15 : 1.3,
                     color: '#0f172a',
                   }}
                 >
@@ -1718,20 +1896,20 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     <tr style={headerShade}>
                       <th
                         colSpan={pdfSheetData.bazaarSlotCount + 3}
-                        style={{ ...cellBorder, padding: '7px', fontSize: '15px' }}
+                        style={{ ...cellBorder, padding: isExportingCapture ? '4px' : '7px', fontSize: isExportingCapture ? '13.5px' : '15px' }}
                       >
                         বাজার হিসাব ({formatBengaliMonth(calc.monthKey)}) — তারিখ ও টাকা
                       </th>
                     </tr>
                     <tr style={headerShade}>
-                      <th style={{ ...cellBorder, width: '44px' }}>ক্রম</th>
-                      <th style={{ ...cellBorder, width: '175px' }}>সদস্য</th>
+                      <th style={{ ...cellBorder, width: '38px' }}>ক্রম</th>
+                      <th style={{ ...cellBorder, width: '165px' }}>সদস্য</th>
                       {Array.from({ length: pdfSheetData.bazaarSlotCount }, (_, i) => (
-                        <th key={`baz-h-${i}`} style={{ ...cellBorder, minWidth: '72px' }}>
+                        <th key={`baz-h-${i}`} style={{ ...cellBorder, minWidth: '64px' }}>
                           তারিখ ও টাকা
                         </th>
                       ))}
-                      <th style={{ ...cellBorder, width: '88px' }}>মোট বাজার</th>
+                      <th style={{ ...cellBorder, width: '82px' }}>মোট বাজার</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1742,7 +1920,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             ...cellBorder,
                             backgroundColor: '#e2e8f0',
                             fontWeight: 600,
-                            padding: '5px',
+                            padding: isExportingCapture ? '2.5px 4px' : '5px',
                           }}
                         >
                           {toBnDigits(bRow.serial)}
@@ -1752,7 +1930,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             ...cellBorder,
                             backgroundColor: '#e2e8f0',
                             fontWeight: 600,
-                            padding: '5px 8px',
+                            padding: isExportingCapture ? '2.5px 6px' : '5px 8px',
+                            textAlign: 'left',
+                            whiteSpace: 'nowrap',
                           }}
                         >
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
@@ -1807,7 +1987,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                             backgroundColor: '#e2e8f0',
                             fontWeight: 700,
                             fontVariantNumeric: 'tabular-nums',
-                            padding: '5px 6px',
+                            padding: isExportingCapture ? '2.5px 5px' : '5px 6px',
                           }}
                         >
                           {toBnRound(bRow.totalBazaar)}
@@ -1822,7 +2002,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                         style={{
                           ...cellBorder,
                           textAlign: 'right',
-                          padding: '7px 10px',
+                          padding: isExportingCapture ? '4px 8px' : '7px 10px',
                           fontWeight: 700,
                         }}
                       >
@@ -1831,7 +2011,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       <td
                         style={{
                           ...cellBorder,
-                          padding: '7px',
+                          padding: isExportingCapture ? '4px' : '7px',
                           fontWeight: 700,
                           fontVariantNumeric: 'tabular-nums',
                         }}
@@ -1848,7 +2028,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     width: '100%',
                     borderCollapse: 'collapse',
                     border: '2px solid #0f172a',
-                    fontSize: '13.5px',
+                    fontSize: isExportingCapture ? '12px' : '13.5px',
+                    lineHeight: isExportingCapture ? 1.15 : 1.3,
                     color: '#0f172a',
                   }}
                 >
@@ -1856,7 +2037,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     <tr style={headerShade}>
                       <th
                         colSpan={calc.rows.length + 2}
-                        style={{ ...cellBorder, padding: '7px', fontSize: '15px' }}
+                        style={{ ...cellBorder, padding: isExportingCapture ? '4px' : '7px', fontSize: isExportingCapture ? '13.5px' : '15px' }}
                       >
                         মিল হিসাব
                       </th>
@@ -1953,7 +2134,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     width: '100%',
                     borderCollapse: 'collapse',
                     border: '2px solid #0f172a',
-                    fontSize: '13.5px',
+                    fontSize: isExportingCapture ? '12px' : '13.5px',
+                    lineHeight: isExportingCapture ? 1.15 : 1.3,
                     color: '#0f172a',
                   }}
                 >
@@ -1961,7 +2143,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     <tr style={headerShade}>
                       <th
                         colSpan={calc.rows.length + 2}
-                        style={{ ...cellBorder, padding: '7px 8px', fontSize: '15px' }}
+                        style={{ ...cellBorder, padding: isExportingCapture ? '4px 6px' : '7px 8px', fontSize: isExportingCapture ? '13.5px' : '15px' }}
                       >
                         <div
                           style={{
@@ -2169,6 +2351,40 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       const participatingSet = new Set(eCalc.participatingMemberIds);
                       const mode = eCalc.head.splitMode || 'equal';
                       const isCustomMode = mode === 'custom';
+                      const isEstablishmentHead =
+                        eCalc.head.id === 'exp_establishment' ||
+                        eCalc.head.name.trim().includes('সংস্থাপন');
+                      const estFundSummaryForRow = isEstablishmentHead
+                        ? calculateEstablishmentFundSummary(fundTransactions, calc.monthKey)
+                        : null;
+                      const estPendingEntries =
+                        isEstablishmentHead && estFundSummaryForRow
+                          ? calc.rows
+                              .map((row) => {
+                                const share = round2(
+                                  Math.max(0, Number(row.fixedCostBreakdown[eCalc.head.id] ?? 0))
+                                );
+                                const already = round2(
+                                  estFundSummaryForRow.paidAmountByMemberThisMonth[row.member.id] ||
+                                    0
+                                );
+                                const rem = round2(Math.max(0, share - already));
+                                return {
+                                  memberId: row.member.id,
+                                  share,
+                                  already,
+                                  remaining: rem,
+                                };
+                              })
+                              .filter((item) => item.remaining > 0.01)
+                          : [];
+                      const estTotalPendingAmount = round2(
+                        estPendingEntries.reduce((sum, item) => sum + item.remaining, 0)
+                      );
+                      const estTotalPulledThisMonth =
+                        isEstablishmentHead && estFundSummaryForRow
+                          ? round2(estFundSummaryForRow.monthMonthlyFees)
+                          : 0;
                       const displayedAmount =
                         amountDrafts[eCalc.head.id] !== undefined
                           ? amountDrafts[eCalc.head.id]
@@ -2394,6 +2610,138 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                     </div>
                                   );
                                 })()}
+                              {isEstablishmentHead &&
+                                !isViewingArchive &&
+                                !isExportingCapture &&
+                                (eCalc.effectiveTotal > 0 ? (
+                                  <div
+                                    className="no-print"
+                                    style={{
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: '4px',
+                                      marginTop: '6px',
+                                      padding: '5px 6px',
+                                      borderRadius: '7px',
+                                      backgroundColor: '#f0fdfa',
+                                      border: '1px solid #99f6e4',
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '4px',
+                                        fontSize: '9.5px',
+                                        fontWeight: 700,
+                                        color: '#115e59',
+                                      }}
+                                    >
+                                      <span>ফান্ডে উত্তোলিত:</span>
+                                      <span style={{ fontVariantNumeric: 'tabular-nums' }}>
+                                        ৳{toBnRound(estTotalPulledThisMonth)} / ৳
+                                        {toBnRound(eCalc.effectiveTotal)}
+                                      </span>
+                                    </div>
+                                    <div
+                                      style={{
+                                        display: 'flex',
+                                        flexWrap: 'wrap',
+                                        alignItems: 'center',
+                                        gap: '4px',
+                                      }}
+                                    >
+                                      {estPendingEntries.length > 0 &&
+                                      onCollectMonthlyEstablishmentShares ? (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (isManagerLocked) {
+                                              onRequireManagerLogin?.();
+                                              return;
+                                            }
+                                            onCollectMonthlyEstablishmentShares(
+                                              estPendingEntries.map((item) => ({
+                                                memberId: item.memberId,
+                                                amount: item.remaining,
+                                              })),
+                                              calc.monthKey,
+                                              '(মোট খরচের হিসাব থেকে উত্তোলন)'
+                                            );
+                                          }}
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '3px',
+                                            padding: '3px 6px',
+                                            borderRadius: '5px',
+                                            border: 'none',
+                                            backgroundColor: '#0f766e',
+                                            color: '#ffffff',
+                                            fontSize: '9.5px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          <ArrowDownToLine style={{ width: '10px', height: '10px' }} />
+                                          ফান্ডে উত্তোলন ({toBnDigits(estPendingEntries.length)} জন ·
+                                          ৳{toBnRound(estTotalPendingAmount)})
+                                        </button>
+                                      ) : (
+                                        <span
+                                          style={{
+                                            display: 'inline-flex',
+                                            alignItems: 'center',
+                                            gap: '3px',
+                                            fontSize: '9.5px',
+                                            fontWeight: 700,
+                                            color: '#047857',
+                                          }}
+                                        >
+                                          <CheckCircle2 style={{ width: '11px', height: '11px' }} />
+                                          সব উত্তোলিত
+                                        </span>
+                                      )}
+                                      {onOpenFundTab && (
+                                        <button
+                                          type="button"
+                                          onClick={onOpenFundTab}
+                                          style={{
+                                            padding: '2px 5px',
+                                            borderRadius: '5px',
+                                            border: '1px solid #0f766e',
+                                            backgroundColor: '#ffffff',
+                                            color: '#0f766e',
+                                            fontSize: '9.5px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          ফান্ড হিসাব
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div
+                                    className="no-print"
+                                    style={{
+                                      marginTop: '5px',
+                                      padding: '3px 6px',
+                                      borderRadius: '6px',
+                                      backgroundColor: '#fffbeb',
+                                      border: '1px solid #fde68a',
+                                      fontSize: '9.5px',
+                                      fontWeight: 600,
+                                      color: '#92400e',
+                                    }}
+                                  >
+                                    অটো মোট লিখুন অথবা <strong>কাস্টম</strong> সিলেক্ট করে কে কত দিবে হাতে লিখুন
+                                  </div>
+                                ))}
                             </>
                             ) : (
                               <div
@@ -2566,6 +2914,69 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                                       />
                                     </button>
                                   )}
+
+                                  {isEstablishmentHead &&
+                                    !isViewingArchive &&
+                                    !isExportingCapture &&
+                                    shareVal > 0 &&
+                                    estFundSummaryForRow &&
+                                    (() => {
+                                      const already = round2(
+                                        estFundSummaryForRow.paidAmountByMemberThisMonth[
+                                          r.member.id
+                                        ] || 0
+                                      );
+                                      const rem = round2(Math.max(0, shareVal - already));
+                                      if (rem <= 0.01) {
+                                        return (
+                                          <span
+                                            className="no-print"
+                                            style={{
+                                              fontSize: '9px',
+                                              fontWeight: 700,
+                                              color: '#047857',
+                                              whiteSpace: 'nowrap',
+                                            }}
+                                          >
+                                            ✓ উত্তোলিত
+                                          </span>
+                                        );
+                                      }
+                                      if (!onCollectMonthlyEstablishmentShares) return null;
+                                      return (
+                                        <button
+                                          type="button"
+                                          className="no-print"
+                                          onClick={() => {
+                                            if (isManagerLocked) {
+                                              onRequireManagerLogin?.();
+                                              return;
+                                            }
+                                            onCollectMonthlyEstablishmentShares(
+                                              [{ memberId: r.member.id, amount: rem }],
+                                              calc.monthKey,
+                                              '(মোট খরচের হিসাব থেকে উত্তোলন)'
+                                            );
+                                          }}
+                                          title={`${r.member.name}-এর ৳${toBnRound(rem)} সংস্থাপন ফান্ডে উত্তোলন করুন`}
+                                          style={{
+                                            padding: '1px 5px',
+                                            borderRadius: '4px',
+                                            border: '1px solid #0f766e',
+                                            backgroundColor: '#f0fdfa',
+                                            color: '#0f766e',
+                                            fontSize: '9px',
+                                            fontWeight: 700,
+                                            cursor: 'pointer',
+                                            whiteSpace: 'nowrap',
+                                          }}
+                                        >
+                                          {already > 0
+                                            ? `বাকি ৳${toBnRound(rem)}`
+                                            : 'উত্তোলন'}
+                                        </button>
+                                      );
+                                    })()}
                                 </div>
                               </td>
                             );
@@ -2586,6 +2997,88 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                         </tr>
                       );
                     })}
+
+                    {/* Inline prompt row if সংস্থাপন ফান্ড is missing from this month's table */}
+                    {!isViewingArchive &&
+                      !isExportingCapture &&
+                      onEnsureEstablishmentHead &&
+                      !calc.expenseHeadCalcs.some(
+                        (eCalc) =>
+                          eCalc.head.id === 'exp_establishment' ||
+                          eCalc.head.name.trim().includes('সংস্থাপন')
+                      ) && (
+                        <tr className="no-print" style={{ backgroundColor: '#f0fdfa' }}>
+                          <td
+                            style={{
+                              ...cellBorder,
+                              fontWeight: 700,
+                              padding: '7px 6px',
+                              textAlign: 'left',
+                              color: '#115e59',
+                            }}
+                          >
+                            <div>সংস্থাপন ফান্ড</div>
+                            <div style={{ fontSize: '9.5px', fontWeight: 600, color: '#0f766e', marginTop: '2px' }}>
+                              ({formatBengaliMonth(calc.monthKey)})
+                            </div>
+                          </td>
+                          <td
+                            colSpan={calc.rows.length + 1}
+                            style={{
+                              ...cellBorder,
+                              padding: '7px 10px',
+                              textAlign: 'left',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                flexWrap: 'wrap',
+                                alignItems: 'center',
+                                gap: '6px',
+                              }}
+                            >
+                              <span style={{ fontSize: '11.5px', fontWeight: 600, color: '#115e59' }}>
+                                এই মাসে সংস্থাপন ফান্ড যুক্ত করুন:
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onEnsureEstablishmentHead('equal')}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '7px',
+                                  border: 'none',
+                                  backgroundColor: '#0f766e',
+                                  color: '#ffffff',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                + অটো বণ্টন (৳{toBnDigits(settings.establishmentMonthlyFee ?? 100)}/জন)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onEnsureEstablishmentHead('custom')}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '7px',
+                                  border: '1px solid #0f766e',
+                                  backgroundColor: '#ffffff',
+                                  color: '#0f766e',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                + হাতে লিখে (কাস্টম)
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
 
                     <tr style={{ ...headerShade, borderTop: '2px solid #000000' }}>
                       <td style={{ ...cellBorder, padding: '6px', fontWeight: 700 }}>
@@ -2624,7 +3117,8 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     width: '100%',
                     borderCollapse: 'collapse',
                     border: '2px solid #0f172a',
-                    fontSize: '13.5px',
+                    fontSize: isExportingCapture ? '12px' : '13.5px',
+                    lineHeight: isExportingCapture ? 1.15 : 1.3,
                     color: '#0f172a',
                   }}
                 >
@@ -2632,7 +3126,7 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     <tr style={headerShade}>
                       <th
                         colSpan={calc.rows.length + 2}
-                        style={{ ...cellBorder, padding: '7px', fontSize: '15px' }}
+                        style={{ ...cellBorder, padding: isExportingCapture ? '4px' : '7px', fontSize: isExportingCapture ? '13.5px' : '15px' }}
                       >
                         দেনা পাওনার হিসাব (মোট খরচ বনাম বাজার ও এডভান্স জমা)
                       </th>
@@ -3045,6 +3539,15 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                           {formatTaka(Math.round(fundSum.monthCollectedAmount))}
                         </strong>
                       </span>
+                      {onOpenFundTab && (
+                        <button
+                          type="button"
+                          onClick={onOpenFundTab}
+                          className="ml-1 px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-bold transition cursor-pointer"
+                        >
+                          সংস্থাপন ফান্ড দেখুন
+                        </button>
+                      )}
                     </div>
                   </div>
                 );

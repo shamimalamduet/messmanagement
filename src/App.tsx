@@ -5,6 +5,8 @@ import {
   Bell,
   BellRing,
   ClipboardEdit,
+  Coins,
+  Home,
   Loader2,
   Lock,
   LogIn,
@@ -15,6 +17,8 @@ import {
 } from 'lucide-react';
 import { BazaarExpensesTab } from './components/BazaarExpensesTab';
 import { BorderPortalView } from './components/BorderPortalView';
+import { EstablishmentFundTab } from './components/EstablishmentFundTab';
+import { HouseRentTab } from './components/HouseRentTab';
 import { MealEntryTab } from './components/MealEntryTab';
 import { MonthlySummaryTab } from './components/MonthlySummaryTab';
 import { NotificationDrawer } from './components/NotificationDrawer';
@@ -31,12 +35,14 @@ import {
   addBazaarToCloud,
   addDepositToCloud,
   addFundTransactionToCloud,
+  addHouseRentPaymentToCloud,
   addMealLeaveToCloud,
   approveBazaarInCloud,
   approveDepositInCloud,
   archiveAndResetMonthInCloud,
   clearAllNotificationsInCloud,
   collectMonthlyEstablishmentBatchToCloud,
+  collectMonthlyHouseRentBatchToCloud,
   copyMealsBatchToCloud,
   DEFAULT_ACTOR_ID,
   DEFAULT_OWNER_ID,
@@ -47,6 +53,7 @@ import {
   deleteExpenseHeadFromCloud,
   deleteExpenseTemplateFromCloud,
   deleteFundTransactionFromCloud,
+  deleteHouseRentPaymentFromCloud,
   deleteMealLeaveFromCloud,
   deleteMemberFromCloud,
   deleteMemberMealFromCloud,
@@ -67,6 +74,7 @@ import {
   updateBazaarInCloud,
   updateDepositInCloud,
   updateFundTransactionInCloud,
+  updateHouseRentPaymentInCloud,
   updatePortalPushInCloud,
   upsertExpenseHeadToCloud,
   upsertExpenseTemplateToCloud,
@@ -82,6 +90,7 @@ import {
   ExpenseHead,
   FundTransaction,
   FundTransactionType,
+  HouseRentPayment,
   ManagerNotification,
   MealChangeItem,
   MealLeave,
@@ -133,9 +142,11 @@ const NAV_ITEMS: {
   mobileLabel: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
-  { id: 'entry', desktopLabel: 'মিল ও রিপোর্ট', mobileLabel: 'মিল ও রিপোর্ট', icon: ClipboardEdit },
-  { id: 'bazaar', desktopLabel: 'বাজার ও জমা', mobileLabel: 'বাজার ও জমা', icon: ShoppingBasket },
-  { id: 'summary', desktopLabel: 'মাসিক সামারি', mobileLabel: 'মাসিক সামারি', icon: BarChart3 },
+  { id: 'entry', desktopLabel: 'মিল ও রিপোর্ট', mobileLabel: 'মিল', icon: ClipboardEdit },
+  { id: 'bazaar', desktopLabel: 'বাজার ও জমা', mobileLabel: 'বাজার', icon: ShoppingBasket },
+  { id: 'rent', desktopLabel: 'বাসা ভাড়া', mobileLabel: 'ভাড়া', icon: Home },
+  { id: 'fund', desktopLabel: 'সংস্থাপন ফান্ড', mobileLabel: 'ফান্ড', icon: Coins },
+  { id: 'summary', desktopLabel: 'মাসিক সামারি', mobileLabel: 'সামারি', icon: BarChart3 },
   { id: 'settings', desktopLabel: 'সেটিংস', mobileLabel: 'সেটিংস', icon: Settings },
 ];
 
@@ -285,7 +296,7 @@ export default function App() {
     };
   }, [isBorderUrlMode]);
 
-  // One-time cloud migration: add 'সংস্থাপন ফি' to existing provisioned workspaces
+  // One-time cloud migration: ensure 'সংস্থাপন ফান্ড' row exists inside activeMonth's মোট খরচের হিসাব
   useEffect(() => {
     if (
       !cloudReadyRef.current ||
@@ -296,8 +307,9 @@ export default function App() {
     ) {
       return;
     }
+    const migrationKey = `messkhata_migrated_est_v2_${state.activeMonth.monthKey}`;
     try {
-      if (localStorage.getItem('messkhata_migrated_est_v1') === '1') {
+      if (localStorage.getItem(migrationKey) === '1') {
         migratedEstRef.current = true;
         return;
       }
@@ -305,12 +317,16 @@ export default function App() {
       // ignore storage errors
     }
 
-    const hasEstTemplate = state.expenseTemplates.some((t) => t.id === 'exp_establishment');
-    const hasEstHead = state.activeMonth.expenseHeads.some((h) => h.id === 'exp_establishment');
-    if (hasEstTemplate || hasEstHead) {
+    const existingTpl = state.expenseTemplates.find(
+      (t) => t.id === 'exp_establishment' || t.name.includes('সংস্থাপন')
+    );
+    const hasEstHead = state.activeMonth.expenseHeads.some(
+      (h) => h.id === 'exp_establishment' || h.name.includes('সংস্থাপন')
+    );
+    if (hasEstHead) {
       migratedEstRef.current = true;
       try {
-        localStorage.setItem('messkhata_migrated_est_v1', '1');
+        localStorage.setItem(migrationKey, '1');
       } catch {
         // ignore storage errors
       }
@@ -319,34 +335,38 @@ export default function App() {
 
     migratedEstRef.current = true;
     try {
-      localStorage.setItem('messkhata_migrated_est_v1', '1');
+      localStorage.setItem(migrationKey, '1');
     } catch {
       // ignore storage errors
     }
 
     const feePerMember = state.settings.establishmentMonthlyFee ?? 100;
-    const excluded = ['m10'];
-    const eligibleCount = state.members.filter(
+    const excluded = existingTpl ? [...(existingTpl.excludedMemberIds || [])] : [];
+    const splitMode = existingTpl?.splitMode || 'equal';
+    const eligibleMembers = state.members.filter(
       (m) => m.enabled && !excluded.includes(m.id)
-    ).length;
-    const estAmount = feePerMember > 0 ? round2(feePerMember * eligibleCount) : 0;
+    );
+    const estAmount =
+      splitMode !== 'custom' && feePerMember > 0
+        ? round2(feePerMember * eligibleMembers.length)
+        : 0;
     const maxTplOrder = state.expenseTemplates.reduce((max, t) => Math.max(max, t.order), 0);
 
-    const newTpl: DefaultExpenseTemplate = {
+    const newTpl: DefaultExpenseTemplate = existingTpl || {
       id: 'exp_establishment',
-      name: 'সংস্থাপন ফি',
+      name: 'সংস্থাপন ফান্ড',
       enabled: true,
       isDefault: true,
       splitMode: 'equal',
-      excludedMemberIds: excluded,
+      excludedMemberIds: [],
       order: maxTplOrder + 1,
     };
     const newHead: ExpenseHead = {
-      id: 'exp_establishment',
-      name: 'সংস্থাপন ফি',
+      id: newTpl.id,
+      name: newTpl.name || 'সংস্থাপন ফান্ড',
       amount: estAmount,
       isDefault: true,
-      splitMode: 'equal',
+      splitMode,
       excludedMemberIds: excluded,
       includedMemberIds: [],
       customMemberAmounts: {},
@@ -354,12 +374,16 @@ export default function App() {
 
     setState((prev) => ({
       ...prev,
-      expenseTemplates: prev.expenseTemplates.some((t) => t.id === 'exp_establishment')
+      expenseTemplates: prev.expenseTemplates.some(
+        (t) => t.id === newTpl.id || t.name.includes('সংস্থাপন')
+      )
         ? prev.expenseTemplates
         : [...prev.expenseTemplates, newTpl],
       activeMonth: {
         ...prev.activeMonth,
-        expenseHeads: prev.activeMonth.expenseHeads.some((h) => h.id === 'exp_establishment')
+        expenseHeads: prev.activeMonth.expenseHeads.some(
+          (h) => h.id === newHead.id || h.name.includes('সংস্থাপন')
+        )
           ? prev.activeMonth.expenseHeads
           : [...prev.activeMonth.expenseHeads, newHead],
       },
@@ -368,7 +392,9 @@ export default function App() {
     const mk = state.activeMonth.monthKey;
     const order = state.activeMonth.expenseHeads.length + 1;
     void Promise.all([
-      upsertExpenseTemplateToCloud({ ownerId: ownerIdRef.current, template: newTpl }),
+      existingTpl
+        ? Promise.resolve()
+        : upsertExpenseTemplateToCloud({ ownerId: ownerIdRef.current, template: newTpl }),
       upsertExpenseHeadToCloud({
         ownerId: ownerIdRef.current,
         monthKey: mk,
@@ -1599,6 +1625,61 @@ export default function App() {
     [state.activeMonth.monthKey, state.activeMonth.expenseHeads.length, syncExpenseHeadOrder, showToast]
   );
 
+  const handleEnsureEstablishmentHead = useCallback(
+    (mode: 'equal' | 'meal_eaters' | 'custom' = 'equal') => {
+      const existing = state.activeMonth.expenseHeads.find(
+        (h) => h.id === 'exp_establishment' || h.name.includes('সংস্থাপন')
+      );
+      if (existing) {
+        showToast('সংস্থাপন ফান্ড খাতটি আগেই টেবিলে যুক্ত আছে।', 'info');
+        return;
+      }
+
+      const feePerMember = Math.max(0, Number(state.settings.establishmentMonthlyFee ?? 100) || 100);
+      const activeMembersList = state.members.filter((m) => m.enabled);
+      const customAmounts: Record<string, number> = {};
+      if (mode === 'custom' && feePerMember > 0) {
+        activeMembersList.forEach((m) => {
+          customAmounts[m.id] = feePerMember;
+        });
+      }
+      const newHead: ExpenseHead = {
+        id: 'exp_establishment',
+        name: 'সংস্থাপন ফান্ড',
+        amount: mode === 'custom' ? 0 : round2(feePerMember * activeMembersList.length),
+        isDefault: true,
+        splitMode: mode,
+        excludedMemberIds: [],
+        includedMemberIds: [],
+        customMemberAmounts: customAmounts,
+      };
+      const nextOrder = state.activeMonth.expenseHeads.length + 1;
+
+      setState((prev) => ({
+        ...prev,
+        activeMonth: {
+          ...prev.activeMonth,
+          expenseHeads: [...prev.activeMonth.expenseHeads, newHead],
+        },
+      }));
+      syncExpenseHeadOrder(state.activeMonth.monthKey, newHead, nextOrder);
+      showToast(
+        mode === 'custom'
+          ? '✅ সংস্থাপন ফান্ড (কাস্টম / হাতে লেখার ঘর) মোট খরচের হিসাবে যুক্ত হয়েছে!'
+          : '✅ সংস্থাপন ফান্ড (অটো বণ্টন) মোট খরচের হিসাবে যুক্ত হয়েছে!',
+        'success'
+      );
+    },
+    [
+      state.activeMonth.expenseHeads,
+      state.activeMonth.monthKey,
+      state.members,
+      state.settings.establishmentMonthlyFee,
+      syncExpenseHeadOrder,
+      showToast,
+    ]
+  );
+
   const handleDeleteExpenseHead = useCallback(
     (headId: string) => {
       setState((prev) => ({
@@ -2445,14 +2526,25 @@ export default function App() {
   );
 
   const handleAddMember = useCallback(
-    (name: string, phone?: string, admissionFee?: number, photoUrl?: string) => {
+    (
+      name: string,
+      phone?: string,
+      admissionFee?: number,
+      photoUrl?: string,
+      joinedDate?: string
+    ) => {
       const maxOrder = state.members.reduce((max, m) => Math.max(max, m.order), 0);
       const nowMs = Date.now();
+      const cleanJoinedDate =
+        joinedDate && /^\d{4}-\d{2}-\d{2}$/.test(joinedDate.trim())
+          ? joinedDate.trim()
+          : getDhakaDateString();
       const newMember: Member = {
         id: `m_${nowMs}`,
         name,
         phone: phone || '',
         photoUrl: photoUrl || undefined,
+        joinedDate: cleanJoinedDate,
         enabled: true,
         order: maxOrder + 1,
       };
@@ -2506,14 +2598,21 @@ export default function App() {
   );
 
   const handleUpdateMember = useCallback(
-    (id: string, name: string, phone?: string, photoUrl?: string) => {
+    (id: string, name: string, phone?: string, photoUrl?: string, joinedDate?: string) => {
       const existing = state.members.find((m) => m.id === id);
       if (!existing) return;
+      const cleanJoinedDate =
+        joinedDate !== undefined
+          ? /^\d{4}-\d{2}-\d{2}$/.test(joinedDate.trim())
+            ? joinedDate.trim()
+            : undefined
+          : existing.joinedDate;
       const updated: Member = {
         ...existing,
         name,
         phone: phone || '',
         photoUrl: photoUrl !== undefined ? photoUrl || undefined : existing.photoUrl,
+        joinedDate: cleanJoinedDate,
       };
       setState((prev) => ({
         ...prev,
@@ -2658,28 +2757,34 @@ export default function App() {
     [guardManagerAction, runCloudWrite, showToast]
   );
 
-  const handleCollectAllMonthlyEstablishmentFees = useCallback(
-    (memberIds: string[], amountPerMember: number, monthKey: string) => {
+  const handleCollectMonthlyEstablishmentShares = useCallback(
+    (
+      entries: Array<{ memberId: string; amount: number }>,
+      monthKey: string,
+      descriptionSuffix = ''
+    ) => {
       if (!guardManagerAction()) return;
-      if (memberIds.length === 0 || amountPerMember <= 0) return;
+      const validEntries = entries.filter((e) => e.memberId && e.amount > 0);
+      if (validEntries.length === 0) return;
       const nowMs = Date.now();
       const todayStr = getDhakaDateString();
       const createdAt = new Date(nowMs).toISOString();
-      const cleanAmt = round2(amountPerMember);
-      const batchItems: FundTransaction[] = memberIds.map((mid, idx) => {
-        const mem = state.members.find((m) => m.id === mid);
+      const suffix = descriptionSuffix ? ` ${descriptionSuffix}` : '';
+      const batchItems: FundTransaction[] = validEntries.map((item, idx) => {
+        const mem = state.members.find((m) => m.id === item.memberId);
         return {
-          id: `fund_m_${nowMs}_${idx}_${mid.slice(0, 6)}`,
+          id: `fund_m_${nowMs}_${idx}_${item.memberId.slice(0, 6)}`,
           type: 'monthly_fee',
           date: todayStr,
           monthKey,
-          amount: cleanAmt,
-          memberId: mid,
-          memberName: mem?.name || mid,
-          description: `${formatBengaliMonth(monthKey)} মাসিক সংস্থাপন ফি`,
+          amount: round2(item.amount),
+          memberId: item.memberId,
+          memberName: mem?.name || item.memberId,
+          description: `${formatBengaliMonth(monthKey)} মাসিক সংস্থাপন ফি${suffix}`,
           createdAt,
         };
       });
+      const totalAmt = round2(batchItems.reduce((s, item) => s + item.amount, 0));
 
       setState((prev) => ({
         ...prev,
@@ -2693,11 +2798,128 @@ export default function App() {
         })
       );
       showToast(
-        `✅ ${toBnDigits(batchItems.length)} জন বর্ডার থেকে সংস্থাপন ফি (৳${toBnDigits(cleanAmt)}/জন) আদায় হয়েছে!`,
+        `✅ ${toBnDigits(batchItems.length)} জন সদস্যের মোট ৳${toBnDigits(totalAmt)} সংস্থাপন ফান্ডে উত্তোলন হয়েছে!`,
         'success'
       );
     },
     [guardManagerAction, state.members, authUser?.uid, runCloudWrite, showToast]
+  );
+
+  // Member-wise House Rent Payment Handlers
+  const handleAddRentPayment = useCallback(
+    (entry: {
+      date: string;
+      monthKey: string;
+      memberId: string;
+      memberName: string;
+      amount: number;
+      note?: string;
+    }) => {
+      if (!guardManagerAction()) return;
+      const nowMs = Date.now();
+      const payment: HouseRentPayment = {
+        id: `rent_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+        date: entry.date,
+        monthKey: entry.monthKey,
+        memberId: entry.memberId,
+        memberName: entry.memberName || 'বর্ডার',
+        amount: round2(entry.amount),
+        note: entry.note?.trim() || '',
+        createdAt: new Date(nowMs).toISOString(),
+      };
+      setState((prev) => ({
+        ...prev,
+        houseRentPayments: [payment, ...(prev.houseRentPayments || [])],
+      }));
+      runCloudWrite(
+        addHouseRentPaymentToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          payment,
+        })
+      );
+      showToast(
+        `🏠 ${payment.memberName}-এর ৳${toBnDigits(payment.amount)} বাসা ভাড়া জমা হয়েছে!`,
+        'success'
+      );
+    },
+    [guardManagerAction, authUser?.uid, runCloudWrite, showToast]
+  );
+
+  const handleUpdateRentPayment = useCallback(
+    (payment: HouseRentPayment) => {
+      if (!guardManagerAction()) return;
+      setState((prev) => ({
+        ...prev,
+        houseRentPayments: (prev.houseRentPayments || []).map((item) =>
+          item.id === payment.id ? payment : item
+        ),
+      }));
+      runCloudWrite(
+        updateHouseRentPaymentInCloud({
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          payment,
+        })
+      );
+      showToast('✅ বাসা ভাড়ার তথ্য আপডেট হয়েছে!', 'success');
+    },
+    [guardManagerAction, authUser?.uid, runCloudWrite, showToast]
+  );
+
+  const handleDeleteRentPayment = useCallback(
+    (paymentId: string) => {
+      if (!guardManagerAction()) return;
+      setState((prev) => ({
+        ...prev,
+        houseRentPayments: (prev.houseRentPayments || []).filter((item) => item.id !== paymentId),
+      }));
+      runCloudWrite(deleteHouseRentPaymentFromCloud(paymentId));
+      showToast('🗑️ বাসা ভাড়ার এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
+    },
+    [guardManagerAction, runCloudWrite, showToast]
+  );
+
+  const handleCollectBatchRentPayments = useCallback(
+    (
+      entries: Array<{ memberId: string; memberName: string; amount: number }>,
+      monthKey: string,
+      note = ''
+    ) => {
+      if (!guardManagerAction()) return;
+      const valid = entries.filter((e) => e.memberId && e.amount > 0);
+      if (valid.length === 0) return;
+      const nowMs = Date.now();
+      const todayStr = getDhakaDateString();
+      const createdAt = new Date(nowMs).toISOString();
+      const batchItems: HouseRentPayment[] = valid.map((item, idx) => ({
+        id: `rent_b_${nowMs}_${idx}_${item.memberId.slice(0, 6)}`,
+        date: todayStr,
+        monthKey,
+        memberId: item.memberId,
+        memberName: item.memberName || item.memberId,
+        amount: round2(item.amount),
+        note: note || `${formatBengaliMonth(monthKey)} বাসা ভাড়া পরিশোধ`,
+        createdAt,
+      }));
+      const totalAmt = round2(batchItems.reduce((s, item) => s + item.amount, 0));
+
+      setState((prev) => ({
+        ...prev,
+        houseRentPayments: [...batchItems, ...(prev.houseRentPayments || [])],
+      }));
+      runCloudWrite(
+        collectMonthlyHouseRentBatchToCloud({
+          ownerId: ownerIdRef.current,
+          submittedByUid: authUser?.uid || DEFAULT_ACTOR_ID,
+          items: batchItems,
+        })
+      );
+      showToast(
+        `✅ ${toBnDigits(batchItems.length)} জন সদস্যের মোট ৳${toBnDigits(totalAmt)} বাসা ভাড়া জমা রেকর্ড হয়েছে!`,
+        'success'
+      );
+    },
+    [guardManagerAction, authUser?.uid, runCloudWrite, showToast]
   );
 
   const handleResetAndArchiveMonth = useCallback(
@@ -3295,8 +3517,8 @@ export default function App() {
             {state.settings.messName}
           </button>
 
-          {/* Zone 2: 4 Clean Single-Line Nav Links */}
-          <nav className="flex items-center gap-6" aria-label="মূল নেভিগেশন">
+          {/* Zone 2: Clean Single-Line Nav Links */}
+          <nav className="flex items-center gap-5" aria-label="মূল নেভিগেশন">
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -3471,7 +3693,6 @@ export default function App() {
             members={state.members}
             activeMonth={state.activeMonth}
             mealLeaves={state.mealLeaves}
-            fundTransactions={state.fundTransactions || []}
             settings={state.settings}
             isManagerLocked={isManagerLocked}
             onRequireManagerLogin={() => setShowManagerLoginModal(true)}
@@ -3486,10 +3707,45 @@ export default function App() {
             onSaveBazaarRoster={handleSaveBazaarRoster}
             onAddMealLeave={handleAddMealLeave}
             onDeleteMealLeave={handleDeleteMealLeave}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'rent' && (
+          <HouseRentTab
+            members={state.members}
+            activeMonth={state.activeMonth}
+            archives={state.archives}
+            houseRentPayments={state.houseRentPayments || []}
+            settings={state.settings}
+            isManagerLocked={isManagerLocked}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
+            onAddRentPayment={handleAddRentPayment}
+            onUpdateRentPayment={handleUpdateRentPayment}
+            onDeleteRentPayment={handleDeleteRentPayment}
+            onCollectBatchRentPayments={handleCollectBatchRentPayments}
+            onSetMemberRentShare={(headId, memberId, amount) => {
+              if (!guardManagerAction()) return;
+              handleSetExpenseCustomAmount(headId, memberId, amount);
+            }}
+            onOpenMonthlySummary={() => setActiveTab('summary')}
+            onToast={showToast}
+          />
+        )}
+
+        {activeTab === 'fund' && (
+          <EstablishmentFundTab
+            members={state.members}
+            activeMonth={state.activeMonth}
+            fundTransactions={state.fundTransactions || []}
+            settings={state.settings}
+            isManagerLocked={isManagerLocked}
+            onRequireManagerLogin={() => setShowManagerLoginModal(true)}
             onAddFundTransaction={handleAddFundTransaction}
             onUpdateFundTransaction={handleUpdateFundTransaction}
             onDeleteFundTransaction={handleDeleteFundTransaction}
-            onCollectAllMonthlyEstablishmentFees={handleCollectAllMonthlyEstablishmentFees}
+            onCollectMonthlyEstablishmentShares={handleCollectMonthlyEstablishmentShares}
+            onOpenMonthlySummary={() => setActiveTab('summary')}
             onToast={showToast}
           />
         )}
@@ -3536,6 +3792,12 @@ export default function App() {
             onResetAndArchiveMonth={handleResetAndArchiveMonth}
             onRestoreArchive={handleRestoreArchive}
             onDeleteArchive={handleDeleteArchive}
+            onCollectMonthlyEstablishmentShares={handleCollectMonthlyEstablishmentShares}
+            onEnsureEstablishmentHead={(mode) => {
+              if (!guardManagerAction()) return;
+              handleEnsureEstablishmentHead(mode);
+            }}
+            onOpenFundTab={() => setActiveTab('fund')}
             isManagerLocked={isManagerLocked}
             onRequireManagerLogin={() => setShowManagerLoginModal(true)}
             onToast={showToast}
@@ -3575,13 +3837,13 @@ export default function App() {
               if (!guardManagerAction()) return;
               handleDeleteExpenseTemplate(id);
             }}
-            onAddMember={(name, phone, admissionFee, photoUrl) => {
+            onAddMember={(name, phone, admissionFee, photoUrl, joinedDate) => {
               if (!guardManagerAction()) return;
-              handleAddMember(name, phone, admissionFee, photoUrl);
+              handleAddMember(name, phone, admissionFee, photoUrl, joinedDate);
             }}
-            onUpdateMember={(id, name, phone, photoUrl) => {
+            onUpdateMember={(id, name, phone, photoUrl, joinedDate) => {
               if (!guardManagerAction()) return;
-              handleUpdateMember(id, name, phone, photoUrl);
+              handleUpdateMember(id, name, phone, photoUrl, joinedDate);
             }}
             onToggleMemberEnabled={(id) => {
               if (!guardManagerAction()) return;
@@ -3610,12 +3872,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Fixed Mobile Bottom Navigation Bar (4 Tabs, Thumb-Zone Friendly) */}
+      {/* Fixed Mobile Bottom Navigation Bar (6 Tabs, Thumb-Zone Friendly) */}
       <nav
         aria-label="মোবাইল নেভিগেশন"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-2px_12px_rgba(15,23,42,0.05)] pb-safe"
       >
-        <div className="grid grid-cols-4 h-[60px]">
+        <div className="grid grid-cols-6 h-[60px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

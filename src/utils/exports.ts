@@ -1150,12 +1150,15 @@ async function captureOffscreenHtmlCard(
     document.body.appendChild(element);
 
     const { default: html2canvas } = await import('html2canvas');
+    const measuredH = Math.max(element.scrollHeight, element.offsetHeight, 600);
+    const safeScale = Math.max(1.75, Math.min(3, 4500 / Math.max(width, measuredH)));
     canvas = await html2canvas(element, {
-      scale: 3,
+      scale: safeScale,
       useCORS: true,
       backgroundColor: '#ffffff',
       width,
-      windowWidth: width,
+      windowWidth: width + 40,
+      scrollX: 0,
       logging: false,
       onclone: (clonedDoc) => {
         clonedDoc.querySelectorAll('style').forEach((styleEl) => {
@@ -1948,29 +1951,29 @@ export function buildMemberLedgerWhatsAppText(payload: MemberLedgerPngPayload): 
 function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTMLDivElement {
   const { calc, messName } = payload;
   const clock = getDhakaClockDisplay();
+  const CARD_WIDTH_PX = 880;
 
   const wrapper = document.createElement('div');
   wrapper.style.position = 'fixed';
   wrapper.style.left = '-10000px';
   wrapper.style.top = '0';
-  wrapper.style.width = '520px';
-  wrapper.style.minHeight = '760px';
+  wrapper.style.width = `${CARD_WIDTH_PX}px`;
   wrapper.style.backgroundColor = '#ffffff';
   wrapper.style.color = '#0f172a';
   wrapper.style.fontFamily = "'Hind Siliguri', sans-serif";
   wrapper.style.display = 'flex';
   wrapper.style.flexDirection = 'column';
   wrapper.style.boxSizing = 'border-box';
-  wrapper.style.border = '1px solid #cbd5e1';
+  wrapper.style.border = '2px solid #0f172a';
 
   const memberCardsHtml = calc.rows
     .map((row) => {
       const bal = Math.round(row.balance);
       const isRec = bal > 0;
       const isDue = bal < 0;
-      const badgeBg = isRec ? '#dcfce7' : isDue ? '#fee2e2' : '#f1f5f9';
-      const badgeBorder = isRec ? '#86efac' : isDue ? '#fca5a5' : '#cbd5e1';
-      const badgeColor = isRec ? '#065f46' : isDue ? '#991b1b' : '#334155';
+      const badgeBg = isRec ? '#dcfce7' : isDue ? '#fee2e2' : '#e2e8f0';
+      const badgeBorder = isRec ? '#16a34a' : isDue ? '#dc2626' : '#64748b';
+      const badgeColor = isRec ? '#065f46' : isDue ? '#991b1b' : '#1e293b';
       const badgeText = isRec
         ? `পাবে +${formatTaka(bal)}`
         : isDue
@@ -1981,9 +1984,9 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
         .map((eCalc) => {
           const val = Math.round(row.fixedCostBreakdown[eCalc.head.id] ?? 0);
           return `
-            <div style="display:flex;justify-content:space-between;align-items:center;background-color:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:6px 9px;font-size:13px;">
-              <span style="color:#334155;font-weight:600;">${escapeHtmlText(eCalc.head.name)}</span>
-              <span style="color:#0f172a;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+            <div style="display:flex;justify-content:space-between;align-items:center;background-color:#f8fafc;border:1px solid #cbd5e1;border-radius:7px;padding:5px 8px;font-size:13px;">
+              <span style="color:#1e293b;font-weight:600;">${escapeHtmlText(eCalc.head.name)}</span>
+              <span style="color:#0f172a;font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                 formatTaka(val)
               )}</span>
             </div>
@@ -1992,64 +1995,64 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
         .join('');
 
       return `
-        <div style="border:1.5px solid #cbd5e1;border-radius:14px;overflow:hidden;background-color:#ffffff;">
-          <div style="background-color:#f8fafc;padding:10px 13px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <div>
-              <div style="font-size:15.5px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtmlText(
+        <div style="border:1.5px solid #94a3b8;border-radius:12px;overflow:hidden;background-color:#ffffff;display:flex;flex-direction:column;">
+          <div style="background-color:#f1f5f9;padding:9px 12px;border-bottom:1.5px solid #cbd5e1;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <div style="min-width:0;">
+              <div style="font-size:16px;font-weight:800;color:#0f172a;line-height:1.25;">${escapeHtmlText(
                 row.member.name
               )}</div>
-              <div style="font-size:12.5px;color:#475569;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums;">
-                মোট মিল: ${escapeHtmlText(formatMealCount(row.totalMeals))} (সকাল ${escapeHtmlText(
+              <div style="font-size:12.5px;color:#334155;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums;">
+                মোট মিল: ${escapeHtmlText(formatMealCount(row.totalMeals))} (স ${escapeHtmlText(
                   formatMealCount(row.totalMorning)
-                )} · দুপুর ${escapeHtmlText(formatMealCount(row.totalNoon))} · রাত ${escapeHtmlText(
+                )} · দু ${escapeHtmlText(formatMealCount(row.totalNoon))} · রা ${escapeHtmlText(
                   formatMealCount(row.totalNight)
                 )})
               </div>
             </div>
-            <div style="background-color:${badgeBg};border:1px solid ${badgeBorder};color:${badgeColor};padding:5px 10px;border-radius:10px;font-size:13.5px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums;">
+            <div style="background-color:${badgeBg};border:1.5px solid ${badgeBorder};color:${badgeColor};padding:4px 9px;border-radius:8px;font-size:13.5px;font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums;">
               ${escapeHtmlText(badgeText)}
             </div>
           </div>
 
-          <div style="padding:10px 13px;">
+          <div style="padding:10px 12px;flex:1 1 auto;display:flex;flex-direction:column;justify-content:space-between;">
             <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;background-color:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:6px 9px;font-size:13px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;background-color:#f0fdfa;border:1px solid #5eead4;border-radius:7px;padding:5px 8px;font-size:13px;">
                 <span style="color:#115e59;font-weight:700;">মিল খরচ</span>
-                <span style="color:#0f766e;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                <span style="color:#0f766e;font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.mealCost))
                 )}</span>
               </div>
               ${expenseItemsHtml}
             </div>
 
-            <div style="margin-top:9px;padding-top:9px;border-top:1px dashed #cbd5e1;display:grid;grid-template-columns:repeat(${
+            <div style="margin-top:9px;padding-top:8px;border-top:1px solid #cbd5e1;display:grid;grid-template-columns:repeat(${
               row.totalGasCredit > 0 ? 4 : 3
             },minmax(0,1fr));gap:6px;text-align:center;">
-              <div style="background-color:#f1f5f9;border-radius:8px;padding:6px 4px;">
-                <div style="font-size:11px;font-weight:600;color:#475569;">সর্বমোট খরচ</div>
-                <div style="font-size:13.5px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+              <div style="background-color:#e2e8f0;border-radius:7px;padding:6px 4px;">
+                <div style="font-size:11.5px;font-weight:700;color:#334155;">মোট খরচ</div>
+                <div style="font-size:14px;font-weight:800;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.totalPayable))
                 )}</div>
               </div>
-              <div style="background-color:#ecfdf5;border-radius:8px;padding:6px 4px;">
-                <div style="font-size:11px;font-weight:600;color:#065f46;">বাজার জমা</div>
-                <div style="font-size:13.5px;font-weight:700;color:#047857;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+              <div style="background-color:#dcfce7;border-radius:7px;padding:6px 4px;">
+                <div style="font-size:11.5px;font-weight:700;color:#065f46;">বাজার জমা</div>
+                <div style="font-size:14px;font-weight:800;color:#047857;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.totalBazaarCredit))
                 )}</div>
               </div>
               ${
                 row.totalGasCredit > 0
-                  ? `<div style="background-color:#fffbeb;border-radius:8px;padding:6px 4px;">
-                      <div style="font-size:11px;font-weight:600;color:#92400e;">গ্যাস বাবদ</div>
-                      <div style="font-size:13.5px;font-weight:700;color:#b45309;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+                  ? `<div style="background-color:#fef3c7;border-radius:7px;padding:6px 4px;">
+                      <div style="font-size:11.5px;font-weight:700;color:#92400e;">গ্যাস বাবদ</div>
+                      <div style="font-size:14px;font-weight:800;color:#b45309;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                         formatTaka(Math.round(row.totalGasCredit))
                       )}</div>
                     </div>`
                   : ''
               }
-              <div style="background-color:#eff6ff;border-radius:8px;padding:6px 4px;">
-                <div style="font-size:11px;font-weight:600;color:#1e40af;">এডভান্স জমা</div>
-                <div style="font-size:13.5px;font-weight:700;color:#1d4ed8;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+              <div style="background-color:#dbeafe;border-radius:7px;padding:6px 4px;">
+                <div style="font-size:11.5px;font-weight:700;color:#1e40af;">এডভান্স</div>
+                <div style="font-size:14px;font-weight:800;color:#1d4ed8;font-variant-numeric:tabular-nums;">${escapeHtmlText(
                   formatTaka(Math.round(row.totalAdvanceDeposit))
                 )}</div>
               </div>
@@ -2063,9 +2066,9 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
   const totalsHeadHtml = calc.expenseHeadCalcs
     .map(
       (eCalc) => `
-        <div style="display:flex;justify-content:space-between;font-size:13.5px;color:#e2e8f0;">
+        <div style="display:flex;justify-content:space-between;background-color:rgba(255,255,255,0.08);border-radius:7px;padding:5px 10px;font-size:13.5px;color:#f1f5f9;">
           <span>${escapeHtmlText(eCalc.head.name)}</span>
-          <span style="font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+          <span style="font-weight:800;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
             formatTaka(Math.round(eCalc.effectiveTotal))
           )}</span>
         </div>
@@ -2074,63 +2077,74 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
     .join('');
 
   wrapper.innerHTML = `
-    <div style="background-color:#0f172a;color:#ffffff;padding:20px 18px 16px 18px;">
-      <div style="font-size:21px;font-weight:700;line-height:1.35;">
-        📊 সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব
+    <div style="background-color:#0f172a;color:#ffffff;padding:20px 22px 16px 22px;">
+      <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;">
+        <div>
+          <div style="font-size:24px;font-weight:800;line-height:1.25;">
+            📊 সদস্যভিত্তিক পূর্ণাঙ্গ হিসাব
+          </div>
+          <div style="font-size:15.5px;font-weight:600;color:#cbd5e1;margin-top:3px;">
+            ${escapeHtmlText(messName)} · ${escapeHtmlText(formatBengaliMonth(calc.monthKey))}
+          </div>
+        </div>
+        <div style="font-size:12.5px;color:#cbd5e1;text-align:right;font-weight:600;">
+          তৈরির সময়: ${escapeHtmlText(clock)} (ঢাকা)
+        </div>
       </div>
-      <div style="font-size:14.5px;font-weight:600;color:#cbd5e1;margin-top:3px;">
-        ${escapeHtmlText(messName)} · ${escapeHtmlText(formatBengaliMonth(calc.monthKey))}
-      </div>
-      <div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.22);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;text-align:center;">
-        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
-          <div style="font-size:11.5px;color:#cbd5e1;">মোট মিল</div>
-          <div style="font-size:16px;font-weight:700;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+      <div style="margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.25);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;text-align:center;">
+        <div style="background-color:rgba(255,255,255,0.12);border-radius:10px;padding:8px 6px;">
+          <div style="font-size:12px;color:#e2e8f0;font-weight:600;">মোট মিল</div>
+          <div style="font-size:18px;font-weight:800;font-variant-numeric:tabular-nums;">${escapeHtmlText(
             formatMealCount(calc.grandMeals)
           )}</div>
         </div>
-        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
-          <div style="font-size:11.5px;color:#cbd5e1;">মিল রেট</div>
-          <div style="font-size:16px;font-weight:700;color:#5eead4;font-variant-numeric:tabular-nums;">৳${escapeHtmlText(
+        <div style="background-color:rgba(255,255,255,0.12);border-radius:10px;padding:8px 6px;">
+          <div style="font-size:12px;color:#e2e8f0;font-weight:600;">মিল রেট</div>
+          <div style="font-size:18px;font-weight:800;color:#5eead4;font-variant-numeric:tabular-nums;">৳${escapeHtmlText(
             toBnDigits(calc.mealRate.toFixed(2))
           )}</div>
         </div>
-        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
-          <div style="font-size:11.5px;color:#cbd5e1;">মোট খরচ</div>
-          <div style="font-size:15.5px;font-weight:700;color:#fde68a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+        <div style="background-color:rgba(255,255,255,0.12);border-radius:10px;padding:8px 6px;">
+          <div style="font-size:12px;color:#e2e8f0;font-weight:600;">সর্বমোট খরচ</div>
+          <div style="font-size:18px;font-weight:800;color:#fde68a;font-variant-numeric:tabular-nums;">${escapeHtmlText(
             formatTaka(Math.round(calc.grandTotalCost))
           )}</div>
         </div>
-        <div style="background-color:rgba(255,255,255,0.1);border-radius:10px;padding:7px 4px;">
-          <div style="font-size:11.5px;color:#cbd5e1;">মোট জমা</div>
-          <div style="font-size:15.5px;font-weight:700;color:#86efac;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+        <div style="background-color:rgba(255,255,255,0.12);border-radius:10px;padding:8px 6px;">
+          <div style="font-size:12px;color:#e2e8f0;font-weight:600;">সর্বমোট জমা</div>
+          <div style="font-size:18px;font-weight:800;color:#86efac;font-variant-numeric:tabular-nums;">${escapeHtmlText(
             formatTaka(Math.round(calc.grandTotalCredit))
           )}</div>
         </div>
       </div>
     </div>
 
-    <div style="padding:16px;background-color:#f8fafc;display:flex;flex-direction:column;gap:11px;flex:1 1 auto;">
-      ${memberCardsHtml}
+    <div style="padding:16px 18px;background-color:#f8fafc;display:flex;flex-direction:column;gap:14px;">
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:stretch;">
+        ${memberCardsHtml}
+      </div>
 
-      <div style="background-color:#0f172a;color:#ffffff;border-radius:14px;padding:14px 16px;margin-top:4px;">
-        <div style="font-size:15px;font-weight:700;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.2);padding-bottom:6px;">
+      <div style="background-color:#0f172a;color:#ffffff;border-radius:12px;padding:14px 18px;">
+        <div style="font-size:15.5px;font-weight:800;margin-bottom:9px;border-bottom:1px solid rgba(255,255,255,0.22);padding-bottom:6px;">
           সর্বমোট মেস সারসংক্ষেপ — ${escapeHtmlText(formatBengaliMonth(calc.monthKey))}
         </div>
-        <div style="display:flex;flex-direction:column;gap:5px;">
-          <div style="display:flex;justify-content:space-between;font-size:13.5px;color:#e2e8f0;">
-            <span>মোট বাজার / মিল খরচ (${escapeHtmlText(formatMealCount(calc.grandMeals))} মিল)</span>
-            <span style="font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;">
+          <div style="display:flex;justify-content:space-between;background-color:rgba(255,255,255,0.08);border-radius:7px;padding:5px 10px;font-size:13.5px;color:#f1f5f9;">
+            <span>বাজার / মিল খরচ (${escapeHtmlText(formatMealCount(calc.grandMeals))} মিল)</span>
+            <span style="font-weight:800;color:#ffffff;font-variant-numeric:tabular-nums;">${escapeHtmlText(
               formatTaka(Math.round(calc.totalBazaarCost))
             )}</span>
           </div>
           ${totalsHeadHtml}
-          <div style="display:flex;justify-content:space-between;font-size:14.5px;font-weight:700;color:#fde68a;padding-top:6px;margin-top:4px;border-top:1px solid rgba(255,255,255,0.2);">
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:9px;padding-top:9px;border-top:1px solid rgba(255,255,255,0.22);">
+          <div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;color:#fde68a;">
             <span>সর্বমোট মাসিক খরচ</span>
             <span style="font-variant-numeric:tabular-nums;">${escapeHtmlText(
               formatTaka(Math.round(calc.grandTotalCost))
             )}</span>
           </div>
-          <div style="display:flex;justify-content:space-between;font-size:13.5px;font-weight:700;color:#86efac;">
+          <div style="display:flex;justify-content:space-between;font-size:15px;font-weight:800;color:#86efac;">
             <span>মোট জমা (বাজার ${escapeHtmlText(
               formatTaka(Math.round(calc.grandTotalBazaarCredit))
             )}${
@@ -2146,11 +2160,6 @@ function createMemberLedgerPortraitElement(payload: MemberLedgerPngPayload): HTM
           </div>
         </div>
       </div>
-
-      <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:#475569;padding-top:6px;">
-        <span>তৈরির সময়: ${escapeHtmlText(clock)} (ঢাকা)</span>
-        <span>${escapeHtmlText(messName)}</span>
-      </div>
     </div>
   `;
 
@@ -2163,7 +2172,7 @@ export async function captureMemberLedgerPng(
   const el = createMemberLedgerPortraitElement(payload);
   return captureOffscreenHtmlCard(
     el,
-    520,
+    880,
     `member-full-statement-${payload.calc.monthKey}.png`,
     () =>
       renderSimpleListCanvasFallback(

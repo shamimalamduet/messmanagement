@@ -136,11 +136,12 @@ service cloud.firestore {
 
     function isValidMember(data, messId) {
       return data.keys().hasAll(['messId', 'ownerId', 'name', 'enabled', 'isManager', 'order', 'updatedAt']) &&
-        data.keys().hasOnly(['messId', 'ownerId', 'name', 'photoUrl', 'enabled', 'isManager', 'order', 'updatedAt']) &&
+        data.keys().hasOnly(['messId', 'ownerId', 'name', 'photoUrl', 'joinedDate', 'enabled', 'isManager', 'order', 'updatedAt']) &&
         data.messId == messId &&
         isValidId(data.ownerId) &&
         data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
         (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 60000 && (data.photoUrl == '' || data.photoUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$')))) &&
+        (!('joinedDate' in data) || (data.joinedDate is string && (data.joinedDate == '' || isValidDateStr(data.joinedDate)))) &&
         data.enabled is bool &&
         data.isManager is bool &&
         data.order is number && data.order >= 0 && data.order <= 1000 &&
@@ -417,6 +418,27 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidHouseRentPayment(data, messId) {
+      return data.keys().hasAll([
+          'messId', 'ownerId', 'date', 'monthKey',
+          'memberId', 'memberName', 'amount', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messId', 'ownerId', 'date', 'monthKey',
+          'memberId', 'memberName', 'amount', 'note', 'submittedByUid', 'createdAt'
+        ]) &&
+        data.messId == messId &&
+        isValidId(data.ownerId) &&
+        isValidDateStr(data.date) &&
+        isValidMonthKey(data.monthKey) &&
+        isValidId(data.memberId) &&
+        data.memberName is string && data.memberName.size() >= 1 && data.memberName.size() <= 100 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+        isValidId(data.submittedByUid) &&
+        data.createdAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // Mess Workspace & Subcollections (Scoped to valid messId)
     // ---------------------------------------------------------
@@ -487,7 +509,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           messExists(messId) &&
           isManagerUnlocked(messId) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'enabled', 'isManager', 'order', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoUrl', 'joinedDate', 'enabled', 'isManager', 'order', 'updatedAt']);
         allow delete: if isValidId(messId) && isValidId(memberId) && messExists(messId) && isManagerUnlocked(messId);
       }
 
@@ -826,6 +848,31 @@ service cloud.firestore {
             'target', 'endpoint', 'p256dh', 'auth', 'memberId', 'updatedAt'
           ]);
         allow delete: if isValidId(messId) && isValidId(subId) && messExists(messId);
+      }
+
+      // Member-wise House Rent Payments Ledger (Editable by Manager)
+      match /houseRentPayments/{paymentId} {
+        allow get: if isValidId(messId) && isValidId(paymentId) && messExists(messId);
+        allow list: if existing().messId == messId;
+        allow create: if isValidId(messId) &&
+          isValidId(paymentId) &&
+          isValidHouseRentPayment(incoming(), messId) &&
+          incoming().createdAt == request.time &&
+          messExists(messId) &&
+          incoming().ownerId == messOwnerId(messId) &&
+          isManagerUnlocked(messId);
+        allow update: if isValidId(messId) &&
+          isValidId(paymentId) &&
+          isValidHouseRentPayment(incoming(), messId) &&
+          incoming().messId == existing().messId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          messExists(messId) &&
+          isManagerUnlocked(messId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'date', 'monthKey', 'memberId', 'memberName', 'amount', 'note', 'submittedByUid'
+          ]);
+        allow delete: if isValidId(messId) && isValidId(paymentId) && messExists(messId) && isManagerUnlocked(messId);
       }
     }
   }
