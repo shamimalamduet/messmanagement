@@ -7,6 +7,7 @@ import {
   ClipboardEdit,
   Coins,
   Home,
+  LayoutDashboard,
   Loader2,
   Lock,
   LogIn,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BazaarExpensesTab } from './components/BazaarExpensesTab';
 import { BorderPortalView } from './components/BorderPortalView';
+import { DashboardTab } from './components/DashboardTab';
 import { DuesCarryForwardTab } from './components/DuesCarryForwardTab';
 import { EstablishmentFundTab } from './components/EstablishmentFundTab';
 import { HouseRentTab } from './components/HouseRentTab';
@@ -144,12 +146,13 @@ const NAV_ITEMS: {
   mobileLabel: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
-  { id: 'entry', desktopLabel: 'মিল ও রিপোর্ট', mobileLabel: 'মিল', icon: ClipboardEdit },
+  { id: 'dashboard', desktopLabel: 'ড্যাশবোর্ড', mobileLabel: 'হোম', icon: LayoutDashboard },
+  { id: 'entry', desktopLabel: 'মিল', mobileLabel: 'মিল', icon: ClipboardEdit },
   { id: 'bazaar', desktopLabel: 'বাজার ও জমা', mobileLabel: 'বাজার', icon: ShoppingBasket },
+  { id: 'summary', desktopLabel: 'সামারি', mobileLabel: 'সামারি', icon: BarChart3 },
+  { id: 'balances', desktopLabel: 'দেনা-পাওনা', mobileLabel: 'জের', icon: Scale },
   { id: 'rent', desktopLabel: 'বাসা ভাড়া', mobileLabel: 'ভাড়া', icon: Home },
-  { id: 'fund', desktopLabel: 'সংস্থাপন ফান্ড', mobileLabel: 'ফান্ড', icon: Coins },
-  { id: 'balances', desktopLabel: 'দেনা-পাওনা জের', mobileLabel: 'জের', icon: Scale },
-  { id: 'summary', desktopLabel: 'মাসিক সামারি', mobileLabel: 'সামারি', icon: BarChart3 },
+  { id: 'fund', desktopLabel: 'সংস্থাপন', mobileLabel: 'ফান্ড', icon: Coins },
   { id: 'settings', desktopLabel: 'সেটিংস', mobileLabel: 'সেটিং', icon: Settings },
 ];
 
@@ -191,7 +194,7 @@ function checkIsBorderUrl(): boolean {
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadAppState());
-  const [activeTab, setActiveTab] = useState<ActiveTab>('entry');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
   const [scrollToReportToken, setScrollToReportToken] = useState<number>(0);
   const [selectedDate, setSelectedDate] = useState<string>(() => getDhakaDateString());
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
@@ -2331,6 +2334,53 @@ export default function App() {
     ]
   );
 
+  const handleToggleArchiveMemberSettled = useCallback(
+    (archiveKey: string, memberId: string) => {
+      if (!guardManagerAction()) return;
+      const targetArchive = state.archives[archiveKey];
+      if (!targetArchive) return;
+      const targetMonthKey = targetArchive.monthKey;
+      const prevSettled = targetArchive.settledMemberIds || [];
+      const isNowSettled = !prevSettled.includes(memberId);
+      const nextSettled = isNowSettled
+        ? [...prevSettled, memberId]
+        : prevSettled.filter((id) => id !== memberId);
+      const currentOpening = targetArchive.openingBalances || {};
+
+      setState((prev) => {
+        const nextArchives: Record<string, MonthlyArchive> = { ...prev.archives };
+        for (const [k, arch] of Object.entries(nextArchives)) {
+          if (arch?.monthKey === targetMonthKey) {
+            nextArchives[k] = {
+              ...arch,
+              settledMemberIds: nextSettled,
+            };
+          }
+        }
+        return {
+          ...prev,
+          archives: nextArchives,
+        };
+      });
+
+      runCloudWrite(
+        saveMonthMetaToCloud({
+          ownerId: ownerIdRef.current,
+          monthKey: targetMonthKey,
+          openingBalances: currentOpening,
+          settledMemberIds: nextSettled,
+        })
+      );
+      showToast(
+        isNowSettled
+          ? `✅ ${formatBengaliMonth(targetMonthKey)}-এর হিসাব পরিশোধিত করা হয়েছে!`
+          : `${formatBengaliMonth(targetMonthKey)}-এর হিসাব বাকি হিসেবে পরিবর্তন করা হয়েছে।`,
+        isNowSettled ? 'success' : 'info'
+      );
+    },
+    [guardManagerAction, state.archives, runCloudWrite, showToast]
+  );
+
   // Recurring Monthly Default Expense Head Templates (Settings Control)
   const handleAddExpenseTemplate = useCallback(
     (name: string, splitMode: 'equal' | 'meal_eaters' | 'custom') => {
@@ -3815,18 +3865,18 @@ export default function App() {
       {/* Desktop Top Navigation Bar (Strict 3-Zone Contract) */}
       <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200">
         {/* Desktop 3-Zone Header */}
-        <div className="hidden md:flex max-w-7xl mx-auto px-6 h-16 items-center justify-between gap-8">
+        <div className="hidden md:flex max-w-7xl mx-auto px-4 lg:px-6 h-16 items-center justify-between gap-4 lg:gap-6">
           {/* Zone 1: Single-line Brand Wordmark */}
           <button
             type="button"
-            onClick={() => setActiveTab('entry')}
-            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 hover:text-teal-700 transition"
+            onClick={() => setActiveTab('dashboard')}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 hover:text-teal-700 transition cursor-pointer"
           >
             {state.settings.messName}
           </button>
 
           {/* Zone 2: Clean Single-Line Nav Links */}
-          <nav className="flex items-center gap-5" aria-label="মূল নেভিগেশন">
+          <nav className="flex items-center gap-3.5 lg:gap-5 overflow-x-auto no-scrollbar" aria-label="মূল নেভিগেশন">
             {NAV_ITEMS.map((item) => {
               const isActive = activeTab === item.id;
               return (
@@ -3886,7 +3936,7 @@ export default function App() {
         <div className="flex md:hidden h-[54px] px-3 items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setActiveTab('entry')}
+            onClick={() => setActiveTab('dashboard')}
             className="min-w-0 flex-1 text-left text-base font-bold tracking-tight text-slate-900 truncate py-1"
           >
             {state.settings.messName}
@@ -3973,6 +4023,19 @@ export default function App() {
               </button>
             </div>
           </div>
+        )}
+
+        {activeTab === 'dashboard' && (
+          <DashboardTab
+            members={state.members}
+            activeMonth={state.activeMonth}
+            archives={state.archives}
+            fundTransactions={state.fundTransactions || []}
+            houseRentPayments={state.houseRentPayments || []}
+            mealLeaves={state.mealLeaves || []}
+            settings={state.settings}
+            onNavigateTab={setActiveTab}
+          />
         )}
 
         {activeTab === 'entry' && (
@@ -4072,6 +4135,7 @@ export default function App() {
             onUpdateOpeningBalance={handleUpdateOpeningBalance}
             onBatchUpdateOpeningBalances={handleBatchUpdateOpeningBalances}
             onToggleMemberSettled={handleToggleMemberSettled}
+            onToggleArchiveMemberSettled={handleToggleArchiveMemberSettled}
             onOpenMonthlySummary={() => setActiveTab('summary')}
             onToast={showToast}
           />
@@ -4205,7 +4269,7 @@ export default function App() {
         aria-label="মোবাইল নেভিগেশন"
         className="no-print md:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-2px_12px_rgba(15,23,42,0.05)] pb-safe"
       >
-        <div className="grid grid-cols-7 h-[60px]">
+        <div className="grid grid-cols-8 h-[60px]">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -4221,11 +4285,11 @@ export default function App() {
                 {isActive && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 left-1/2 -translate-x-1/2 w-7 h-[2.5px] rounded-b-full bg-teal-700"
+                    className="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-[2.5px] rounded-b-full bg-teal-700"
                   />
                 )}
-                <Icon className={`w-4.5 h-4.5 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
-                <span className={`text-[10px] leading-none whitespace-nowrap ${isActive ? 'font-bold' : 'font-semibold'}`}>
+                <Icon className={`w-4 h-4 ${isActive ? 'stroke-[2.3]' : 'stroke-[1.8]'}`} />
+                <span className={`text-[9.5px] leading-none whitespace-nowrap ${isActive ? 'font-bold' : 'font-semibold'}`}>
                   {item.mobileLabel}
                 </span>
               </button>

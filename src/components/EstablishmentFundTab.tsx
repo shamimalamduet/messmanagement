@@ -22,7 +22,7 @@ import {
   MonthlyArchive,
 } from '../types';
 import {
-  calculateEstablishmentFundSummary,
+  calculateClosedMonthsFundSummary,
   calculateMonthlySummary,
   round2,
 } from '../utils/calculations';
@@ -146,120 +146,20 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
   );
 
   // Auto-credited monthly establishment fees from CLOSED/ARCHIVED months ONLY ("মাস ক্লোজ ও নতুন মাস শুরু হলে জমা হবে")
-  // Running activeMonth is NOT credited to the fund balance yet until month close
-  const summaryEstByMonth = useMemo(() => {
-    const map = new Map<
-      string,
-      {
-        total: number;
-        headName: string;
-        isArchived: boolean;
-        byMember: Map<string, { member: Member; amount: number }>;
-      }
-    >();
-
-    const extract = (monthData: MonthData, membersList: Member[], isArchived: boolean) => {
-      const calc = calculateMonthlySummary(monthData, membersList);
-      const eCalc = calc.expenseHeadCalcs.find(
-        (e) => e.head.id === 'exp_establishment' || e.head.name.trim().includes('সংস্থাপন')
-      );
-      if (!eCalc || eCalc.effectiveTotal <= 0) return null;
-      const byMember = new Map<string, { member: Member; amount: number }>();
-      let sum = 0;
-      calc.rows.forEach((r) => {
-        const share = round2(Math.max(0, Number(r.fixedCostBreakdown[eCalc.head.id] ?? 0)));
-        if (share > 0) {
-          byMember.set(r.member.id, { member: r.member, amount: share });
-          sum = round2(sum + share);
-        }
-      });
-      if (sum <= 0) return null;
-      return {
-        total: round2(eCalc.effectiveTotal || sum),
-        headName: eCalc.head.name,
-        isArchived,
-        byMember,
-      };
-    };
-
-    const sortedArchives = Object.values(archives)
-      .filter((a) => a && a.monthKey && /^\d{4}-\d{2}$/.test(a.monthKey) && a.backupType !== 'manual_backup')
-      .sort((a, b) => (a.archivedAt || '').localeCompare(b.archivedAt || ''));
-
-    for (const arch of sortedArchives) {
-      if (arch.monthKey === activeMonth.monthKey) continue;
-      const mList =
-        Array.isArray(arch.membersSnapshot) && arch.membersSnapshot.length > 0
-          ? arch.membersSnapshot
-          : members;
-      const extracted = extract(arch, mList, true);
-      if (extracted) map.set(arch.monthKey, extracted);
-    }
-
-    return map;
-  }, [activeMonth.monthKey, archives, members]);
-
-  const rawFundSummary = useMemo(
-    () => calculateEstablishmentFundSummary(fundTransactions, activeMonth.monthKey),
-    [fundTransactions, activeMonth.monthKey]
+  // Shared calculation ensures EstablishmentFundTab and MonthlySummaryTab always agree 100%
+  const fundSummary = useMemo(
+    () =>
+      calculateClosedMonthsFundSummary(
+        archives,
+        activeMonth.monthKey,
+        fundTransactions,
+        members,
+        activeMonth.monthKey
+      ),
+    [archives, activeMonth.monthKey, fundTransactions, members]
   );
 
-  // Effective fund summary combining auto-synced summary monthly fees (zero double-counting) + admission/deposit inflows - expenses
-  const fundSummary = useMemo(() => {
-    let autoMonthlyAllTime = 0;
-    summaryEstByMonth.forEach((info) => {
-      autoMonthlyAllTime = round2(autoMonthlyAllTime + info.total);
-    });
-
-    let legacyMonthlyAllTime = 0;
-    let totalAdmission = 0;
-    let totalDeposits = 0;
-    let totalSpent = 0;
-    let monthSpent = 0;
-    let monthLegacyMonthly = 0;
-
-    for (const tx of fundTransactions) {
-      const amt = Math.max(0, Number(tx.amount) || 0);
-      if (amt <= 0) continue;
-      const mk = tx.monthKey || tx.date.slice(0, 7);
-      if (tx.type === 'expense') {
-        totalSpent = round2(totalSpent + amt);
-        if (mk === activeMonth.monthKey) monthSpent = round2(monthSpent + amt);
-      } else if (tx.type === 'admission_fee') {
-        totalAdmission = round2(totalAdmission + amt);
-      } else if (tx.type === 'deposit') {
-        totalDeposits = round2(totalDeposits + amt);
-      } else if (tx.type === 'monthly_fee') {
-        // Skip monthly_fee rows for months already auto-synced from Monthly Summary to prevent double-counting
-        if (!summaryEstByMonth.has(mk)) {
-          legacyMonthlyAllTime = round2(legacyMonthlyAllTime + amt);
-          if (mk === activeMonth.monthKey) {
-            monthLegacyMonthly = round2(monthLegacyMonthly + amt);
-          }
-        }
-      }
-    }
-
-    const effectiveMonthlyFeesAllTime = round2(autoMonthlyAllTime + legacyMonthlyAllTime);
-    const totalPooledCollected = round2(
-      effectiveMonthlyFeesAllTime + totalAdmission + totalDeposits
-    );
-    const remainingBalance = round2(totalPooledCollected - totalSpent);
-    const currentMonthAuto = summaryEstByMonth.get(activeMonth.monthKey);
-    const monthMonthlyFees = currentMonthAuto ? currentMonthAuto.total : monthLegacyMonthly;
-
-    return {
-      ...rawFundSummary,
-      totalPooledCollected,
-      totalPooledSpent: totalSpent,
-      remainingBalance,
-      monthSpentAmount: monthSpent,
-      monthMonthlyFees,
-      autoMonthCount: summaryEstByMonth.size,
-      totalAdmission,
-      totalDeposits,
-    };
-  }, [summaryEstByMonth, fundTransactions, activeMonth.monthKey, rawFundSummary]);
+  const summaryEstByMonth = fundSummary.closedEstByMonth;
 
   // Previous month reference (archived months are automatically credited regardless of overall dues/settlement)
   const prevMonthReference = useMemo(() => {
@@ -282,10 +182,16 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
 
     const prevKey = priorKeys[0];
     const prevAutoEst = summaryEstByMonth.get(prevKey);
-    const prevRawSummary = calculateEstablishmentFundSummary(fundTransactions, prevKey);
-    const collectedTotal = prevAutoEst ? prevAutoEst.total : round2(prevRawSummary.monthMonthlyFees);
+    const prevFundSummary = calculateClosedMonthsFundSummary(
+      archives,
+      activeMonth.monthKey,
+      fundTransactions,
+      members,
+      prevKey
+    );
+    const collectedTotal = prevAutoEst ? prevAutoEst.total : round2(prevFundSummary.monthMonthlyFees);
 
-    if (collectedTotal <= 0 && prevRawSummary.monthCollectedAmount <= 0) {
+    if (collectedTotal <= 0 && prevFundSummary.monthCollectedAmount <= 0) {
       return null;
     }
 
@@ -293,14 +199,9 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
       monthKey: prevKey,
       collectedTotal,
       isAutoSynced: Boolean(prevAutoEst),
-      totalMonthCollected: prevAutoEst
-        ? round2(
-            prevAutoEst.total +
-              (prevRawSummary.monthCollectedAmount - prevRawSummary.monthMonthlyFees)
-          )
-        : round2(prevRawSummary.monthCollectedAmount),
+      totalMonthCollected: round2(prevFundSummary.monthCollectedAmount),
     };
-  }, [summaryEstByMonth, archives, fundTransactions, activeMonth.monthKey]);
+  }, [summaryEstByMonth, archives, fundTransactions, activeMonth.monthKey, members]);
 
   // Per-member auto-credited status rows for the running month
   const memberAutoRows = useMemo(() => {
@@ -322,7 +223,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
     // No summary establishment head yet — show any legacy monthly_fee rows for activeMonth if present
     return activeMembers
       .map((member) => {
-        const legacyPaid = round2(rawFundSummary.paidAmountByMemberThisMonth[member.id] || 0);
+        const legacyPaid = round2(fundSummary.paidAmountByMemberThisMonth[member.id] || 0);
         return {
           member,
           amount: legacyPaid,
@@ -331,7 +232,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
         };
       })
       .filter((item) => item.amount > 0);
-  }, [establishmentHeadCalc, monthlyCalc.rows, activeMembers, rawFundSummary.paidAmountByMemberThisMonth]);
+  }, [establishmentHeadCalc, monthlyCalc.rows, activeMembers, fundSummary.paidAmountByMemberThisMonth]);
 
   const totalAutoThisMonth = useMemo(
     () => round2(memberAutoRows.reduce((s, r) => s + r.amount, 0)),
@@ -1284,7 +1185,9 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
                   className="w-full min-h-[42px] px-3 rounded-xl border border-slate-300 bg-white text-sm"
                 >
                   <option value="expense">সংস্থাপন তহবিল খরচ</option>
-                  <option value="monthly_fee">মাসিক সংস্থাপন ফি</option>
+                  {editingFund.type === 'monthly_fee' && (
+                    <option value="monthly_fee">মাসিক সংস্থাপন ফি (পুরোনো)</option>
+                  )}
                   <option value="admission_fee">নতুন বর্ডার ভর্তি ফি</option>
                   <option value="deposit">তহবিলে অতিরিক্ত জমা</option>
                 </select>

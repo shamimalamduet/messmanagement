@@ -632,11 +632,16 @@ export function subscribeToMessData(
     const archives: Record<string, MonthlyArchive> = {};
     for (const [archKey, meta] of Object.entries(archiveMetaMap)) {
       if (meta.snapshot) {
+        const snapMk = meta.snapshot.monthKey || meta.monthKey;
+        const metaForSnap = monthMetaByKey[snapMk];
         archives[archKey] = {
           ...meta.snapshot,
-          monthKey: meta.snapshot.monthKey || meta.monthKey,
+          monthKey: snapMk,
           archivedAt: meta.archivedAt || meta.snapshot.archivedAt,
           backupType: meta.backupType || meta.snapshot.backupType,
+          settledMemberIds: metaForSnap
+            ? metaForSnap.settledMemberIds
+            : meta.snapshot.settledMemberIds || [],
           membersSnapshot:
             Array.isArray(meta.snapshot.membersSnapshot) &&
             meta.snapshot.membersSnapshot.length > 0

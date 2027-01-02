@@ -2041,7 +2041,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       {(() => {
         const totalPayable = Math.round(selectedMemberCalcRow?.totalPayable ?? 0);
         const totalCredit = Math.round(memberFinanceSummary.totalCredit);
-        const netBal = Math.round(selectedMemberCalcRow?.balance ?? totalCredit - totalPayable);
+        const isSettled = Boolean(selectedMemberCalcRow?.isSettled);
+        const netBal = isSettled
+          ? 0
+          : Math.round(selectedMemberCalcRow?.balance ?? totalCredit - totalPayable);
         return (
           <button
             type="button"
@@ -2071,18 +2074,22 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               </div>
               <div className="pl-2.5 min-w-0">
                 <div className="text-[10.5px] text-slate-500 truncate">
-                  {netBal > 0 ? 'পাবে' : netBal < 0 ? 'দিবে' : 'হিসাব'}
+                  {isSettled ? 'পরিশোধিত' : netBal > 0 ? 'পাবে' : netBal < 0 ? 'দিবে' : 'হিসাব'}
                 </div>
                 <div
                   className={`text-sm font-bold font-bn-num truncate ${
-                    netBal > 0
+                    isSettled
+                      ? 'text-emerald-700'
+                      : netBal > 0
                       ? 'text-emerald-700'
                       : netBal < 0
                       ? 'text-rose-700'
                       : 'text-slate-600'
                   }`}
                 >
-                  {netBal > 0
+                  {isSettled
+                    ? '৳০'
+                    : netBal > 0
                     ? `+${formatTaka(netBal)}`
                     : netBal < 0
                     ? `-${formatTaka(Math.abs(netBal))}`
@@ -3568,9 +3575,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                   const mealCost = Math.round(selectedMemberCalcRow?.mealCost ?? 0);
                   const fixedCost = Math.max(0, totalPayable - mealCost);
                   const totalCredit = Math.round(memberFinanceSummary.totalCredit);
-                  const netBal = Math.round(
-                    selectedMemberCalcRow?.balance ?? totalCredit - totalPayable
-                  );
+                  const isSettled = Boolean(selectedMemberCalcRow?.isSettled);
+                  const openingBalance = Math.round(selectedMemberCalcRow?.openingBalance ?? 0);
+                  const netBal = isSettled
+                    ? 0
+                    : Math.round(selectedMemberCalcRow?.balance ?? totalCredit - totalPayable);
                   return (
                     <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs sm:text-sm">
                       <div className="font-bold text-slate-900 pb-1.5 border-b border-slate-200/80 flex items-center justify-between">
@@ -3603,6 +3612,20 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                           </span>
                         </div>
                       )}
+                      {openingBalance !== 0 && (
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>পূর্বের জের</span>
+                          <span
+                            className={`font-bn-num font-semibold ${
+                              openingBalance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {openingBalance > 0
+                              ? `+${formatTaka(openingBalance)}`
+                              : `-${formatTaka(Math.abs(openingBalance))}`}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between pt-1.5 border-t border-slate-200/80 font-bold text-emerald-800">
                         <span>সর্বমোট জমা</span>
                         <span className="font-bn-num">{formatTaka(totalCredit)}</span>
@@ -3631,18 +3654,22 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
                       <div className="flex items-center justify-between pt-1.5 border-t border-slate-300 font-bold">
                         <span className="text-slate-800">
-                          {netBal > 0 ? 'পাবে' : netBal < 0 ? 'দিবে' : 'ব্যালেন্স'}
+                          {isSettled ? 'ব্যালেন্স' : netBal > 0 ? 'পাবে' : netBal < 0 ? 'দিবে' : 'ব্যালেন্স'}
                         </span>
                         <span
                           className={`font-bn-num ${
-                            netBal > 0
+                            isSettled
+                              ? 'text-emerald-700'
+                              : netBal > 0
                               ? 'text-emerald-700'
                               : netBal < 0
                               ? 'text-rose-700'
                               : 'text-slate-700'
                           }`}
                         >
-                          {netBal > 0
+                          {isSettled
+                            ? '৳০ (পরিশোধিত)'
+                            : netBal > 0
                             ? `+${formatTaka(netBal)}`
                             : netBal < 0
                             ? `-${formatTaka(Math.abs(netBal))}`

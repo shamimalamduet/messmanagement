@@ -277,4 +277,12 @@ export interface AppState {
   houseRentPayments: HouseRentPayment[];
 }
 
-export type ActiveTab = 'entry' | 'bazaar' | 'rent' | 'fund' | 'balances' | 'summary' | 'settings';
+export type ActiveTab =
+  | 'dashboard'
+  | 'entry'
+  | 'bazaar'
+  | 'summary'
+  | 'balances'
+  | 'rent'
+  | 'fund'
+  | 'settings';

@@ -42,7 +42,7 @@ import { MonthlyAnalyticsCharts } from './MonthlyAnalyticsCharts';
 import { MemberAvatar } from './MemberAvatar';
 import {
   buildMonthlyPdfSheetData,
-  calculateEstablishmentFundSummary,
+  calculateClosedMonthsFundSummary,
   calculateMonthlySummary,
   round2,
 } from '../utils/calculations';
@@ -1006,8 +1006,13 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                   headers: ['মেম্বারের নাম', 'খরচ', 'জমা', 'জের'],
                   rows: calc.rows.map((r) => {
                     const b = Math.round(r.balance);
-                    const bText =
-                      b > 0 ? `+${formatTaka(b)}` : b < 0 ? `-${formatTaka(Math.abs(b))}` : '৳০';
+                    const bText = r.isSettled
+                      ? '৳০ (পরিশোধিত)'
+                      : b > 0
+                      ? `+${formatTaka(b)}`
+                      : b < 0
+                      ? `-${formatTaka(Math.abs(b))}`
+                      : '৳০';
                     return [
                       normalizeCellText(r.member.name),
                       formatTaka(Math.round(r.totalPayable)),
@@ -1020,7 +1025,9 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                     formatTaka(Math.round(calc.grandTotalCost)),
                     formatTaka(Math.round(calc.grandTotalCredit)),
                     (() => {
-                      const net = Math.round(calc.grandTotalCredit - calc.grandTotalCost);
+                      const net = Math.round(
+                        calc.rows.reduce((sum, r) => (r.isSettled ? sum : sum + r.balance), 0)
+                      );
                       return net > 0
                         ? `+${formatTaka(net)}`
                         : net < 0
@@ -2488,37 +2495,6 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       const isEstablishmentHead =
                         eCalc.head.id === 'exp_establishment' ||
                         eCalc.head.name.trim().includes('সংস্থাপন');
-                      const estFundSummaryForRow = isEstablishmentHead
-                        ? calculateEstablishmentFundSummary(fundTransactions, calc.monthKey)
-                        : null;
-                      const estPendingEntries =
-                        isEstablishmentHead && estFundSummaryForRow
-                          ? calc.rows
-                              .map((row) => {
-                                const share = round2(
-                                  Math.max(0, Number(row.fixedCostBreakdown[eCalc.head.id] ?? 0))
-                                );
-                                const already = round2(
-                                  estFundSummaryForRow.paidAmountByMemberThisMonth[row.member.id] ||
-                                    0
-                                );
-                                const rem = round2(Math.max(0, share - already));
-                                return {
-                                  memberId: row.member.id,
-                                  share,
-                                  already,
-                                  remaining: rem,
-                                };
-                              })
-                              .filter((item) => item.remaining > 0.01)
-                          : [];
-                      const estTotalPendingAmount = round2(
-                        estPendingEntries.reduce((sum, item) => sum + item.remaining, 0)
-                      );
-                      const estTotalPulledThisMonth =
-                        isEstablishmentHead && estFundSummaryForRow
-                          ? round2(estFundSummaryForRow.monthMonthlyFees)
-                          : 0;
                       const displayedAmount =
                         amountDrafts[eCalc.head.id] !== undefined
                           ? amountDrafts[eCalc.head.id]
@@ -3555,7 +3531,14 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
 
               {/* Separate Read-Only Establishment & Admission Fund Balance Strip (never alters Meal Rate) */}
               {(() => {
-                const fundSum = calculateEstablishmentFundSummary(fundTransactions, calc.monthKey);
+                const fundSum = calculateClosedMonthsFundSummary(
+                  archives,
+                  activeMonth.monthKey,
+                  fundTransactions,
+                  members,
+                  calc.monthKey
+                );
+                const isRunningMonthView = calc.monthKey === activeMonth.monthKey;
                 if (
                   fundSum.totalPooledCollected <= 0 &&
                   fundSum.totalPooledSpent <= 0 &&
@@ -3592,9 +3575,11 @@ export const MonthlySummaryTab: React.FC<MonthlySummaryTabProps> = ({
                       </span>
                       <span className="text-slate-300">·</span>
                       <span>
-                        চলতি মাসে জমা:{' '}
+                        {isRunningMonthView ? 'চলতি মাসে জমা:' : 'এই মাসে জমা:'}{' '}
                         <strong className="font-mono-num text-amber-900">
-                          {formatTaka(Math.round(fundSum.monthCollectedAmount))}
+                          {isRunningMonthView && fundSum.monthCollectedAmount <= 0
+                            ? 'চলমান (মাস শেষে জমা)'
+                            : formatTaka(Math.round(fundSum.monthCollectedAmount))}
                         </strong>
                       </span>
                       {onOpenFundTab && (

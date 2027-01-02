@@ -6,6 +6,7 @@ import {
   FundTransaction,
   Member,
   MonthData,
+  MonthlyArchive,
 } from '../types';
 
 export interface BazaarPaymentSplit {
@@ -811,6 +812,153 @@ export function calculateEstablishmentFundSummary(
     monthSpentAmount: round2(monthSpentAmount),
     paidMemberIdsThisMonth,
     paidAmountByMemberThisMonth,
+  };
+}
+
+/** True only for real closed/archived months (excludes manual backups & same-month resets). */
+export function isClosedMonthArchive(
+  arch: MonthlyArchive | null | undefined,
+  archiveKey?: string
+): boolean {
+  if (!arch || !arch.monthKey || !/^\d{4}-\d{2}$/.test(arch.monthKey)) return false;
+  if (arch.backupType === 'manual_backup' || arch.backupType === 'current_reset') return false;
+  if (archiveKey && (archiveKey.includes('__backup_') || archiveKey.includes('__reset_'))) {
+    return false;
+  }
+  return true;
+}
+
+export interface ClosedMonthEstablishmentInfo {
+  total: number;
+  headName: string;
+  isArchived: boolean;
+  byMember: Map<string, { member: Member; amount: number }>;
+}
+
+export interface ClosedMonthsFundSummary extends EstablishmentFundSummary {
+  autoMonthlyAllTime: number;
+  legacyMonthlyAllTime: number;
+  autoMonthCount: number;
+  totalAdmission: number;
+  totalDeposits: number;
+  closedEstByMonth: Map<string, ClosedMonthEstablishmentInfo>;
+}
+
+/**
+ * Shared establishment fund summary that auto-credits monthly establishment fees
+ * from CLOSED/ARCHIVED months ONLY (excluding running activeMonthKey, manual backups,
+ * and same-month resets), skipping legacy monthly_fee rows for months already covered
+ * by a closed archive so there is zero double-counting.
+ */
+export function calculateClosedMonthsFundSummary(
+  archives: Record<string, MonthlyArchive> | undefined,
+  activeMonthKey: string,
+  fundTransactions: FundTransaction[] | undefined,
+  fallbackMembers: Member[],
+  focusMonthKey?: string
+): ClosedMonthsFundSummary {
+  const targetMonth = focusMonthKey || activeMonthKey;
+  const raw = calculateEstablishmentFundSummary(fundTransactions, targetMonth);
+
+  const closedEstByMonth = new Map<string, ClosedMonthEstablishmentInfo>();
+  const sortedArchives = Object.entries(archives || {})
+    .filter(([key, arch]) => isClosedMonthArchive(arch, key))
+    .sort(([, a], [, b]) => (a.archivedAt || '').localeCompare(b.archivedAt || ''));
+
+  for (const [, arch] of sortedArchives) {
+    if (arch.monthKey === activeMonthKey) continue;
+    const mList =
+      Array.isArray(arch.membersSnapshot) && arch.membersSnapshot.length > 0
+        ? arch.membersSnapshot
+        : fallbackMembers;
+    const calc = calculateMonthlySummary(arch, mList);
+    const eCalc = calc.expenseHeadCalcs.find(
+      (e) => e.head.id === 'exp_establishment' || e.head.name.trim().includes('সংস্থাপন')
+    );
+    if (!eCalc || eCalc.effectiveTotal <= 0) continue;
+    const byMember = new Map<string, { member: Member; amount: number }>();
+    let sum = 0;
+    calc.rows.forEach((r) => {
+      const share = round2(Math.max(0, Number(r.fixedCostBreakdown[eCalc.head.id] ?? 0)));
+      if (share > 0) {
+        byMember.set(r.member.id, { member: r.member, amount: share });
+        sum = round2(sum + share);
+      }
+    });
+    if (sum <= 0) continue;
+    closedEstByMonth.set(arch.monthKey, {
+      total: round2(eCalc.effectiveTotal || sum),
+      headName: eCalc.head.name,
+      isArchived: true,
+      byMember,
+    });
+  }
+
+  let autoMonthlyAllTime = 0;
+  closedEstByMonth.forEach((info) => {
+    autoMonthlyAllTime = round2(autoMonthlyAllTime + info.total);
+  });
+
+  let legacyMonthlyAllTime = 0;
+  let totalAdmission = 0;
+  let totalDeposits = 0;
+  let totalSpent = 0;
+  let monthSpent = 0;
+  let monthLegacyMonthly = 0;
+  let monthAdmission = 0;
+  let monthDeposits = 0;
+
+  for (const tx of fundTransactions || []) {
+    const amt = Math.max(0, Number(tx.amount) || 0);
+    if (amt <= 0) continue;
+    const mk = tx.monthKey || tx.date.slice(0, 7);
+    if (tx.type === 'expense') {
+      totalSpent = round2(totalSpent + amt);
+      if (mk === targetMonth) monthSpent = round2(monthSpent + amt);
+    } else if (tx.type === 'admission_fee') {
+      totalAdmission = round2(totalAdmission + amt);
+      if (mk === targetMonth) monthAdmission = round2(monthAdmission + amt);
+    } else if (tx.type === 'deposit') {
+      totalDeposits = round2(totalDeposits + amt);
+      if (mk === targetMonth) monthDeposits = round2(monthDeposits + amt);
+    } else if (tx.type === 'monthly_fee') {
+      if (!closedEstByMonth.has(mk)) {
+        legacyMonthlyAllTime = round2(legacyMonthlyAllTime + amt);
+        if (mk === targetMonth) {
+          monthLegacyMonthly = round2(monthLegacyMonthly + amt);
+        }
+      }
+    }
+  }
+
+  const totalMonthlyFeesAllTime = round2(autoMonthlyAllTime + legacyMonthlyAllTime);
+  const totalPooledCollected = round2(
+    totalMonthlyFeesAllTime + totalAdmission + totalDeposits
+  );
+  const remainingBalance = round2(totalPooledCollected - totalSpent);
+  const focusMonthAuto = closedEstByMonth.get(targetMonth);
+  const monthMonthlyFees = focusMonthAuto ? focusMonthAuto.total : monthLegacyMonthly;
+  const monthCollectedAmount = round2(monthMonthlyFees + monthAdmission + monthDeposits);
+
+  return {
+    ...raw,
+    totalPooledCollected,
+    totalPooledSpent: totalSpent,
+    remainingBalance,
+    totalMonthlyFeesAllTime,
+    totalAdmissionFeesAllTime: totalAdmission,
+    totalDepositsAllTime: totalDeposits,
+    monthCollectedAmount,
+    monthMonthlyFees,
+    monthAdmissionFees: monthAdmission,
+    monthDeposits,
+    monthSpentAmount: monthSpent,
+    autoMonthlyAllTime,
+    legacyMonthlyAllTime,
+    autoMonthCount: closedEstByMonth.size,
+    totalAdmission,
+    totalDeposits,
+    closedEstByMonth,
   };
 }
 

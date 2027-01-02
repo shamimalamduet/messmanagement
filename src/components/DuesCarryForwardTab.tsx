@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppSettings, Member, MonthData, MonthlyArchive } from '../types';
-import { calculateMonthlySummary, round2 } from '../utils/calculations';
+import { calculateMonthlySummary, isClosedMonthArchive, round2 } from '../utils/calculations';
 import {
   formatBengaliMonth,
   formatTaka,
@@ -34,6 +34,7 @@ interface DuesCarryForwardTabProps {
   onUpdateOpeningBalance: (memberId: string, amount: number) => void;
   onBatchUpdateOpeningBalances: (nextOpening: Record<string, number>, message?: string) => void;
   onToggleMemberSettled: (memberId: string) => void;
+  onToggleArchiveMemberSettled?: (archiveKey: string, memberId: string) => void;
   onOpenMonthlySummary?: () => void;
   onToast: (message: string, type?: 'success' | 'info' | 'error') => void;
 }
@@ -91,12 +92,14 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
   onUpdateOpeningBalance,
   onBatchUpdateOpeningBalances,
   onToggleMemberSettled,
+  onToggleArchiveMemberSettled,
   onOpenMonthlySummary,
   onToast,
 }) => {
   const showMemberPhotos = settings.showMemberPhotos !== false;
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [draftAmount, setDraftAmount] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'active' | 'archive'>('active');
   const [selectedArchiveKey, setSelectedArchiveKey] = useState<string>('');
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
@@ -121,10 +124,13 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
     });
   }, [archives]);
 
-  // Latest prior archived month (e.g., December when active month is January)
+  // Latest prior archived month (prefers real month_close archive over reset/manual backups)
   const latestPriorArchiveEntry = useMemo(() => {
-    const prior = archiveList.find(([, arch]) => arch.monthKey < activeMonth.monthKey);
-    return prior || null;
+    const closedPrior = archiveList.find(
+      ([key, arch]) => arch.monthKey < activeMonth.monthKey && isClosedMonthArchive(arch, key)
+    );
+    if (closedPrior) return closedPrior;
+    return archiveList.find(([, arch]) => arch.monthKey < activeMonth.monthKey) || null;
   }, [archiveList, activeMonth.monthKey]);
 
   const activeArchiveEntry = useMemo(() => {
@@ -197,12 +203,14 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
     let unsettledCount = 0;
     for (const r of calc.rows) {
       const bal = Math.round(r.balance);
-      if (bal > 0) totalCredit = round2(totalCredit + bal);
-      if (bal < 0) totalDue = round2(totalDue + Math.abs(bal));
+      const isSettled = r.isSettled || settledSet.has(r.member.id);
       if (Math.abs(bal) >= 1) {
-        if (r.isSettled || settledSet.has(r.member.id)) settledCount += 1;
+        if (isSettled) settledCount += 1;
         else unsettledCount += 1;
       }
+      if (isSettled) continue;
+      if (bal > 0) totalCredit = round2(totalCredit + bal);
+      if (bal < 0) totalDue = round2(totalDue + Math.abs(bal));
     }
     return {
       archiveKey: key,
@@ -237,23 +245,83 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
     };
   }, [activeMonth.openingBalances]);
 
-  // KPI metrics for Active Month (counts only unsettled/বাকি balances so marking পরিশোধিত clears the due/credit immediately)
+  // Combines running-month balance with unsettled previous-month balance (without double-counting if exact balance was already imported into openingBalances)
+  const getCombinedMemberBalance = (
+    row: { balance: number; openingBalance: number; isSettled: boolean },
+    prevRef?: { balance: number; isSettled: boolean }
+  ) => {
+    const ob = Math.round(row.openingBalance);
+    const activeRawBal = Math.round(row.balance);
+    const activeUnpaid = row.isSettled ? 0 : activeRawBal;
+    const prevRawBal = prevRef ? Math.round(prevRef.balance) : 0;
+    const prevUnpaid = prevRef && !prevRef.isSettled ? prevRawBal : 0;
+
+    const prevAlreadyImported =
+      prevRawBal !== 0 &&
+      ob !== 0 &&
+      Math.sign(prevRawBal) === Math.sign(ob) &&
+      Math.abs(ob - prevRawBal) <= 1;
+
+    const extraPrevUnpaid = prevAlreadyImported ? 0 : prevUnpaid;
+    const totalDueOrCredit = activeUnpaid + extraPrevUnpaid;
+    const allSettled =
+      Math.abs(totalDueOrCredit) === 0 &&
+      ((Math.abs(activeRawBal) >= 1 && row.isSettled) ||
+        (Math.abs(prevRawBal) >= 1 && Boolean(prevRef?.isSettled)));
+
+    return {
+      ob,
+      activeRawBal,
+      activeUnpaid,
+      prevRawBal,
+      prevUnpaid,
+      extraPrevUnpaid,
+      prevAlreadyImported,
+      totalDueOrCredit,
+      allSettled,
+    };
+  };
+
+  // Settles or re-opens ALL unpaid portions (active month + previous month) from the single অবস্থা button
+  const handleToggleCombinedSettled = (
+    row: { member: Member; balance: number; openingBalance: number; isSettled: boolean },
+    prevRef?: { balance: number; isSettled: boolean }
+  ) => {
+    const comb = getCombinedMemberBalance(row, prevRef);
+    const prevKey = latestPriorArchiveEntry?.[0];
+    const hasPrevBalance = Math.abs(comb.prevRawBal) >= 1;
+    const hasActiveBalance = Math.abs(comb.activeRawBal) >= 1;
+
+    if (comb.allSettled) {
+      if (hasActiveBalance && row.isSettled) {
+        onToggleMemberSettled(row.member.id);
+      }
+      if (hasPrevBalance && prevRef?.isSettled && prevKey && onToggleArchiveMemberSettled) {
+        onToggleArchiveMemberSettled(prevKey, row.member.id);
+      }
+    } else {
+      if (comb.activeUnpaid !== 0) {
+        onToggleMemberSettled(row.member.id);
+      }
+      if (comb.prevUnpaid !== 0 && prevKey && onToggleArchiveMemberSettled) {
+        onToggleArchiveMemberSettled(prevKey, row.member.id);
+      }
+    }
+  };
+
+  // KPI metrics for Active tab (includes unsettled previous-month balances so totals always match the row's চূড়ান্ত পাওনা / দেনা)
   const activeKpis = useMemo(() => {
     let totalWillReceive = 0;
     let totalWillPay = 0;
     let settledCount = 0;
     let pendingCount = 0;
     for (const r of activeCalc.rows) {
-      const bal = Math.round(r.balance);
-      if (Math.abs(bal) >= 1) {
-        if (r.isSettled) {
-          settledCount += 1;
-          continue;
-        }
+      const comb = getCombinedMemberBalance(r, prevBalanceMap.get(r.member.id));
+      if (Math.abs(comb.totalDueOrCredit) >= 1) {
         pendingCount += 1;
-        if (bal > 0) totalWillReceive += bal;
-        if (bal < 0) totalWillPay += Math.abs(bal);
-      } else if (r.isSettled) {
+        if (comb.totalDueOrCredit > 0) totalWillReceive += comb.totalDueOrCredit;
+        if (comb.totalDueOrCredit < 0) totalWillPay += Math.abs(comb.totalDueOrCredit);
+      } else if (comb.allSettled) {
         settledCount += 1;
       }
     }
@@ -264,7 +332,7 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
       settledCount,
       pendingCount,
     };
-  }, [activeCalc.rows]);
+  }, [activeCalc.rows, prevBalanceMap]);
 
   // When active month has no balances yet, surface the prior archive KPI figures in a subtle subline
   const startInlineEdit = (memberId: string, currentOpening: number) => {
@@ -309,8 +377,11 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
         .map((r) => {
           const bal = Math.round(r.balance);
           const settled = r.isSettled || selectedArchiveCalc.settledSet.has(r.member.id);
+          if (settled) {
+            return `• ${r.member.name}: ৳০ (পরিশোধিত · মূল ${formatSignedTaka(bal)})`;
+          }
           const label = bal > 0 ? 'পাবে' : 'দিবে';
-          return `• ${r.member.name}: ${formatSignedTaka(bal)} (${label}${settled ? ' • পরিশোধিত' : ''})`;
+          return `• ${r.member.name}: ${formatSignedTaka(bal)} (${label})`;
         });
       return [
         `⚖️ *দেনা-পাওনা জের (আর্কাইভ) — ${settings.messName}*`,
@@ -328,15 +399,26 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
       ['যুক্ত পূর্বের জের', `${toBnDigits(attachedOpeningStats.count)} জন`],
     ];
     const memberLines = activeCalc.rows
-      .filter((r) => Math.abs(Math.round(r.balance)) >= 1 || Math.abs(Math.round(r.openingBalance)) >= 1)
-      .map((r) => {
-        const bal = Math.round(r.balance);
-        const ob = Math.round(r.openingBalance);
-        const obNote = ob !== 0 ? ` [পূর্বের জের: ${formatSignedTaka(ob)}]` : '';
-        if (r.isSettled) {
-          return `• ${r.member.name}: ৳০ (পরিশোধিত · মূল ${formatSignedTaka(bal)})${obNote}`;
+      .map((r) => ({ r, comb: getCombinedMemberBalance(r, prevBalanceMap.get(r.member.id)) }))
+      .filter(
+        ({ comb }) =>
+          Math.abs(comb.totalDueOrCredit) >= 1 ||
+          comb.allSettled ||
+          Math.abs(comb.ob) >= 1
+      )
+      .map(({ r, comb }) => {
+        if (comb.allSettled) {
+          return `• ${r.member.name}: ৳০ (পরিশোধিত)`;
         }
-        return `• ${r.member.name}: ${formatSignedTaka(bal)}${obNote}`;
+        const parts: string[] = [];
+        if (comb.extraPrevUnpaid !== 0) {
+          parts.push(`গত মাস: ${formatSignedTaka(comb.extraPrevUnpaid)}`);
+        }
+        if (comb.activeUnpaid !== 0) {
+          parts.push(`চলতি: ${formatSignedTaka(comb.activeUnpaid)}`);
+        }
+        const note = parts.length > 1 ? ` [${parts.join(' + ')}]` : '';
+        return `• ${r.member.name}: ${formatSignedTaka(comb.totalDueOrCredit)}${note}`;
       });
     return [
       `⚖️ *দেনা-পাওনা ও জের — ${settings.messName}*`,
@@ -385,14 +467,14 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => void handleCopyShare('active')}
+            onClick={() => void handleCopyShare(viewMode)}
             className="min-h-[40px] px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
           >
             <Copy className="w-3.5 h-3.5" />
             কপি করুন
           </button>
           <a
-            href={buildWhatsAppShareUrl(buildShareText('active'))}
+            href={buildWhatsAppShareUrl(buildShareText(viewMode))}
             target="_blank"
             rel="noopener noreferrer"
             className="min-h-[40px] px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
@@ -412,162 +494,201 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
         </div>
       </div>
 
-      {/* Top 4 KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="bg-white border border-emerald-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-emerald-800">মোট পাবে (+)</div>
-          <div className="mt-1 text-xl sm:text-2xl font-bold text-emerald-700 font-mono-num">
-            {formatTaka(activeKpis.totalWillReceive)}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {prevArchiveCalc
-              ? `গত মাস (${formatBengaliMonth(prevArchiveCalc.monthKey)}): ${formatTaka(
-                  Array.from(prevBalanceMap.values()).reduce(
-                    (s, v) => (v.balance > 0 ? s + v.balance : s),
-                    0
-                  )
-                )}`
-              : 'চলতি মাসের মোট পাওনা'}
-          </div>
-        </div>
-
-        <div className="bg-white border border-rose-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-rose-800">মোট দিবে (-)</div>
-          <div className="mt-1 text-xl sm:text-2xl font-bold text-rose-700 font-mono-num">
-            {formatTaka(activeKpis.totalWillPay)}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {prevArchiveCalc
-              ? `গত মাস (${formatBengaliMonth(prevArchiveCalc.monthKey)}): ${formatTaka(
-                  Array.from(prevBalanceMap.values()).reduce(
-                    (s, v) => (v.balance < 0 ? s + Math.abs(v.balance) : s),
-                    0
-                  )
-                )}`
-              : 'চলতি মাসের মোট দেনা'}
-          </div>
-        </div>
-
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-slate-600">নিট জের</div>
-          <div
-            className={`mt-1 text-xl sm:text-2xl font-bold font-mono-num ${
-              activeKpis.net > 0
-                ? 'text-emerald-700'
-                : activeKpis.net < 0
-                ? 'text-rose-700'
-                : 'text-slate-800'
-            }`}
-          >
-            {formatSignedTaka(activeKpis.net)}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {attachedOpeningStats.count > 0
-              ? `পূর্বের জের যুক্ত: ${toBnDigits(attachedOpeningStats.count)} জন`
-              : 'চলতি মাসে পূর্বের জের যুক্ত নেই'}
-          </div>
-        </div>
-
-        <div className="bg-white border border-teal-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-teal-800">পরিশোধ অবস্থা</div>
-          <div className="mt-1 text-xl sm:text-2xl font-bold text-teal-800 font-mono-num">
-            {toBnDigits(activeKpis.settledCount)} / {toBnDigits(activeKpis.settledCount + activeKpis.pendingCount)}
-          </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            {activeKpis.pendingCount > 0
-              ? `${toBnDigits(activeKpis.pendingCount)} জন সদস্যের লেনদেন বাকি`
-              : 'কোনো অমীমাংসিত লেনদেন নেই'}
-          </div>
-        </div>
-      </div>
-
-      {/* Active-Month Status & Quick Action Bar */}
-      <div
-        className={`rounded-2xl border p-4 flex flex-col md:flex-row md:items-center justify-between gap-3 ${
-          attachedOpeningStats.count > 0
-            ? 'bg-amber-50 border-amber-200'
-            : 'bg-teal-50/70 border-teal-200'
-        }`}
-      >
-        <div className="text-xs sm:text-sm leading-relaxed">
-          {attachedOpeningStats.count > 0 ? (
-            <div className="text-amber-950">
-              <strong>
-                চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)})-এর মিল শিটে {toBnDigits(attachedOpeningStats.count)} জন সদস্যের পূর্বের জের যুক্ত আছে
-              </strong>{' '}
-              <span className="text-amber-800">
-                (পাবে +{formatTaka(attachedOpeningStats.totalPositive)} • দিবে -{formatTaka(attachedOpeningStats.totalNegative)})।
-                মাসিক সামারিতে “পাওনা / দেনা” পরিষ্কার রাখতে চাইলে নিচের বাটন দিয়ে সব জের সরিয়ে দিন — গত মাসের হিসাব নিচের রেফারেন্স ভল্টে নিরাপদ থাকবে।
-              </span>
+      {/* Top 4 KPI Cards (synced to active viewMode) */}
+      {(() => {
+        const isArchiveView = viewMode === 'archive' && Boolean(selectedArchiveCalc);
+        const kpiReceive = isArchiveView ? selectedArchiveCalc!.totalCredit : activeKpis.totalWillReceive;
+        const kpiPay = isArchiveView ? selectedArchiveCalc!.totalDue : activeKpis.totalWillPay;
+        const kpiNet = isArchiveView ? selectedArchiveCalc!.net : activeKpis.net;
+        const kpiSettled = isArchiveView ? selectedArchiveCalc!.settledCount : activeKpis.settledCount;
+        const kpiPending = isArchiveView ? selectedArchiveCalc!.unsettledCount : activeKpis.pendingCount;
+        return (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-white border border-emerald-200 rounded-2xl p-4">
+              <div className="text-xs font-semibold text-emerald-800">মোট পাবে (+)</div>
+              <div className="mt-1 text-xl sm:text-2xl font-bold text-emerald-700 font-mono-num">
+                {formatTaka(kpiReceive)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {isArchiveView
+                  ? `${formatBengaliMonth(selectedArchiveCalc!.archive.monthKey)} (আর্কাইভ)`
+                  : prevArchiveCalc
+                  ? `গত মাস (${formatBengaliMonth(prevArchiveCalc.monthKey)}): ${formatTaka(
+                      Array.from(prevBalanceMap.values()).reduce(
+                        (s, v) => (!v.isSettled && v.balance > 0 ? s + v.balance : s),
+                        0
+                      )
+                    )}`
+                  : 'চলতি মাসের মোট পাওনা'}
+              </div>
             </div>
-          ) : (
-            <div className="text-teal-950">
-              <strong>
-                চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)}) জের-মুক্ত ও পরিষ্কার আছে।
-              </strong>{' '}
-              <span className="text-teal-800">
-                মাসিক সামারিতে আগের মাসের কোনো জের যোগ হবে না। প্রয়োজন হলে এখান থেকে নির্দিষ্ট সদস্যের বা পুরো মাসের জের যুক্ত করতে পারবেন।
-              </span>
+
+            <div className="bg-white border border-rose-200 rounded-2xl p-4">
+              <div className="text-xs font-semibold text-rose-800">মোট দিবে (-)</div>
+              <div className="mt-1 text-xl sm:text-2xl font-bold text-rose-700 font-mono-num">
+                {formatTaka(kpiPay)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {isArchiveView
+                  ? `${formatBengaliMonth(selectedArchiveCalc!.archive.monthKey)} (আর্কাইভ)`
+                  : prevArchiveCalc
+                  ? `গত মাস (${formatBengaliMonth(prevArchiveCalc.monthKey)}): ${formatTaka(
+                      Array.from(prevBalanceMap.values()).reduce(
+                        (s, v) => (!v.isSettled && v.balance < 0 ? s + Math.abs(v.balance) : s),
+                        0
+                      )
+                    )}`
+                  : 'চলতি মাসের মোট দেনা'}
+              </div>
             </div>
-          )}
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {attachedOpeningStats.count > 0 && (
-            <button
-              type="button"
-              onClick={() => guardManagerAction(() => setConfirmAction({ type: 'clear_all' }))}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <Eraser className="w-3.5 h-3.5" />
-              চলতি মাসের সব জের সরান
-            </button>
-          )}
-          {prevArchiveCalc && prevImportCount > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                guardManagerAction(() =>
-                  setConfirmAction({
-                    type: 'import_prev',
-                    monthKey: prevArchiveCalc.monthKey,
-                    map: prevUnsettledImportMap,
-                    count: prevImportCount,
-                  })
-                )
-              }
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <ArrowDownToLine className="w-3.5 h-3.5" />
-              গত মাসের ({formatBengaliMonth(prevArchiveCalc.monthKey)}) জের আনুন
-            </button>
-          )}
-        </div>
-      </div>
+            <div className="bg-white border border-slate-200 rounded-2xl p-4">
+              <div className="text-xs font-semibold text-slate-600">নিট জের</div>
+              <div
+                className={`mt-1 text-xl sm:text-2xl font-bold font-mono-num ${
+                  kpiNet > 0
+                    ? 'text-emerald-700'
+                    : kpiNet < 0
+                    ? 'text-rose-700'
+                    : 'text-slate-800'
+                }`}
+              >
+                {formatSignedTaka(kpiNet)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {isArchiveView
+                  ? 'আর্কাইভ মাসের বাকি নিট জের'
+                  : attachedOpeningStats.count > 0
+                  ? `পূর্বের জের যুক্ত: ${toBnDigits(attachedOpeningStats.count)} জন`
+                  : 'চলতি মাসে পূর্বের জের যুক্ত নেই'}
+              </div>
+            </div>
 
-      {/* Section 1: Active Month Member-by-Member Dues & Carry-Forward Editor */}
+            <div className="bg-white border border-teal-200 rounded-2xl p-4">
+              <div className="text-xs font-semibold text-teal-800">পরিশোধ অবস্থা</div>
+              <div className="mt-1 text-xl sm:text-2xl font-bold text-teal-800 font-mono-num">
+                {toBnDigits(kpiSettled)} / {toBnDigits(kpiSettled + kpiPending)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {kpiPending > 0
+                  ? `${toBnDigits(kpiPending)} জন সদস্যের লেনদেন বাকি`
+                  : 'কোনো অমীমাংসিত লেনদেন নেই'}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Unified Single Table Card with Segmented Toggle */}
       <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              চলতি মাসের সদস্যভিত্তিক জের ও দেনা-পাওনা ({formatBengaliMonth(activeMonth.monthKey)})
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              প্লাস (+) মানে সদস্য টাকা পাবে, মাইনাস (-) মানে সদস্য টাকা দিবে। ০ দিলে পূর্বের জের মুছে যাবে।
-            </p>
-          </div>
-          {isManagerLocked && (
+        <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Clean Segmented Toggle: চলতি মাস | পূর্বের মাস */}
+          <div className="inline-flex items-center p-1 bg-slate-100 rounded-xl self-start">
             <button
               type="button"
-              onClick={() => onRequireManagerLogin?.()}
-              className="min-h-[34px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              onClick={() => setViewMode('active')}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
+                viewMode === 'active'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
             >
-              <Lock className="w-3.5 h-3.5" />
-              এডিট করতে লগইন করুন
+              চলতি মাস ({formatBengaliMonth(activeMonth.monthKey)})
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setViewMode('archive')}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition cursor-pointer inline-flex items-center gap-1.5 ${
+                viewMode === 'archive'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Archive className="w-3.5 h-3.5" />
+              <span>
+                পূর্বের মাস{archiveList.length > 0 ? ` (${toBnDigits(archiveList.length)})` : ''}
+              </span>
+            </button>
+          </div>
+
+          {/* Contextual Controls for Active Mode vs Archive Mode */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {viewMode === 'active' ? (
+              <>
+                {attachedOpeningStats.count > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => guardManagerAction(() => setConfirmAction({ type: 'clear_all' }))}
+                    className="min-h-[36px] px-3 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Eraser className="w-3.5 h-3.5" />
+                    সব জের সরান ({toBnDigits(attachedOpeningStats.count)})
+                  </button>
+                )}
+                {prevArchiveCalc && prevImportCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      guardManagerAction(() =>
+                        setConfirmAction({
+                          type: 'import_prev',
+                          monthKey: prevArchiveCalc.monthKey,
+                          map: prevUnsettledImportMap,
+                          count: prevImportCount,
+                        })
+                      )
+                    }
+                    className="min-h-[36px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <ArrowDownToLine className="w-3.5 h-3.5" />
+                    গত মাসের জের আনুন
+                  </button>
+                )}
+                {isManagerLocked && (
+                  <button
+                    type="button"
+                    onClick={() => onRequireManagerLogin?.()}
+                    className="min-h-[36px] px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Lock className="w-3.5 h-3.5" />
+                    এডিট করতে লগইন
+                  </button>
+                )}
+              </>
+            ) : (
+              archiveList.length > 0 && (
+                <select
+                  value={activeArchiveEntry?.[0] || ''}
+                  onChange={(e) => setSelectedArchiveKey(e.target.value)}
+                  className="min-h-[36px] px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+                >
+                  {archiveList.map(([key, arch]) => (
+                    <option key={key} value={key}>
+                      {formatBengaliMonth(arch.monthKey)}
+                      {arch.backupType === 'manual_backup' || key.includes('__backup_')
+                        ? ' (ব্যাকআপ)'
+                        : arch.backupType === 'current_reset' || key.includes('__reset_')
+                        ? ' (রিসেট ব্যাকআপ)'
+                        : ''}
+                    </option>
+                  ))}
+                </select>
+              )
+            )}
+          </div>
         </div>
 
+        {/* One-line contextual hint */}
+        <div className="px-4 py-2 bg-slate-50/70 border-b border-slate-100 text-[11px] sm:text-xs text-slate-600">
+          {viewMode === 'active'
+            ? attachedOpeningStats.count > 0
+              ? `চলতি মাসে ${toBnDigits(attachedOpeningStats.count)} জন সদস্যের পূর্বের জের যুক্ত আছে (+${formatTaka(attachedOpeningStats.totalPositive)} / -${formatTaka(attachedOpeningStats.totalNegative)})। প্লাস (+) মানে পাবে, মাইনাস (-) মানে দিবে।`
+              : 'প্লাস (+) মানে সদস্য টাকা পাবে, মাইনাস (-) মানে সদস্য টাকা দিবে। ০ দিলে পূর্বের জের মুছে যাবে।'
+            : 'পূর্ববর্তী মাসের সংরক্ষিত দেনা-পাওনার রেকর্ড — বাকি থাকলে “চলতি মাসে আনুন” দিয়ে সরাসরি যুক্ত করতে পারবেন।'}
+        </div>
+
+        {viewMode === 'active' ? (
+          <>
         {/* Desktop Table */}
         <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-sm border-collapse">
@@ -613,17 +734,48 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
 
                     <td className="py-3 px-3 text-right font-mono-num">
                       {prevRef && Math.abs(prevRef.balance) >= 1 ? (
-                        <div>
-                          <span
-                            className={`font-semibold ${
-                              prevRef.balance > 0 ? 'text-emerald-700' : 'text-rose-700'
-                            }`}
-                          >
-                            {formatSignedTaka(prevRef.balance)}
-                          </span>
-                          <div className="text-[11px] text-slate-500">
-                            {prevRef.isSettled ? 'পরিশোধিত' : prevRef.balance > 0 ? 'পাবে' : 'দিবে'}
-                          </div>
+                        <div className="inline-flex flex-col items-end gap-1">
+                          {prevRef.isSettled ? (
+                            <div className="inline-flex flex-col items-end leading-tight">
+                              <span className="font-bold text-emerald-700">৳০</span>
+                              <span className="text-[10px] text-slate-400 line-through">
+                                {formatSignedTaka(prevRef.balance)}
+                              </span>
+                            </div>
+                          ) : (
+                            <span
+                              className={`font-semibold ${
+                                prevRef.balance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {formatSignedTaka(prevRef.balance)}
+                            </span>
+                          )}
+                          {onToggleArchiveMemberSettled && latestPriorArchiveEntry ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                guardManagerAction(() =>
+                                  onToggleArchiveMemberSettled(
+                                    latestPriorArchiveEntry[0],
+                                    r.member.id
+                                  )
+                                )
+                              }
+                              className={`min-h-[24px] px-2 py-0.5 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                prevRef.isSettled
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              {prevRef.isSettled ? 'পরিশোধিত' : 'বাকি'}
+                            </button>
+                          ) : (
+                            <div className="text-[11px] text-slate-500">
+                              {prevRef.isSettled ? 'পরিশোধিত' : prevRef.balance > 0 ? 'পাবে' : 'দিবে'}
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <span className="text-slate-400">—</span>
@@ -709,56 +861,81 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono-num">
-                      {r.isSettled ? (
-                        <div>
-                          <span className="font-bold text-emerald-700">৳০</span>
-                          <div className="text-[11px] text-slate-400 line-through">
-                            {finalBal === 0 ? 'পরিশোধিত' : formatSignedTaka(finalBal)}
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <span
-                            className={`font-bold ${
-                              finalBal > 0
-                                ? 'text-emerald-700'
-                                : finalBal < 0
-                                ? 'text-rose-700'
-                                : 'text-slate-500'
-                            }`}
-                          >
-                            {finalBal === 0 ? '৳০' : formatSignedTaka(finalBal)}
-                          </span>
-                          {finalBal !== 0 && (
-                            <div
-                              className={`text-[11px] font-semibold ${
-                                finalBal > 0 ? 'text-emerald-700' : 'text-rose-700'
+                      {(() => {
+                        const comb = getCombinedMemberBalance(r, prevRef);
+                        if (comb.allSettled) {
+                          const origRef = comb.activeRawBal !== 0 ? comb.activeRawBal : comb.prevRawBal;
+                          return (
+                            <div>
+                              <span className="font-bold text-emerald-700">৳০</span>
+                              <div className="text-[11px] text-slate-400 line-through">
+                                {origRef === 0 ? 'পরিশোধিত' : formatSignedTaka(origRef)}
+                              </div>
+                            </div>
+                          );
+                        }
+                        return (
+                          <>
+                            <span
+                              className={`font-bold ${
+                                comb.totalDueOrCredit > 0
+                                  ? 'text-emerald-700'
+                                  : comb.totalDueOrCredit < 0
+                                  ? 'text-rose-700'
+                                  : 'text-slate-500'
                               }`}
                             >
-                              {finalBal > 0 ? 'টাকা পাবে' : 'টাকা দিবে'}
-                            </div>
-                          )}
-                        </>
-                      )}
+                              {comb.totalDueOrCredit === 0
+                                ? '৳০'
+                                : formatSignedTaka(comb.totalDueOrCredit)}
+                            </span>
+                            {comb.totalDueOrCredit !== 0 && (
+                              <div
+                                className={`text-[11px] font-semibold ${
+                                  comb.totalDueOrCredit > 0 ? 'text-emerald-700' : 'text-rose-700'
+                                }`}
+                              >
+                                {comb.totalDueOrCredit > 0 ? 'টাকা পাবে' : 'টাকা দিবে'}
+                              </div>
+                            )}
+                            {comb.extraPrevUnpaid !== 0 && comb.activeUnpaid !== 0 && (
+                              <div className="text-[10px] text-slate-400 font-normal mt-0.5">
+                                {formatSignedTaka(comb.extraPrevUnpaid)} + {formatSignedTaka(comb.activeUnpaid)}
+                              </div>
+                            )}
+                            {comb.prevAlreadyImported && (
+                              <div className="text-[10px] text-slate-400 font-normal mt-0.5">
+                                গত মাস যুক্ত আছে
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()}
                     </td>
 
                     <td className="py-3 px-4 text-center">
-                      {Math.abs(finalBal) >= 1 || r.isSettled ? (
-                        <button
-                          type="button"
-                          onClick={() => guardManagerAction(() => onToggleMemberSettled(r.member.id))}
-                          className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
-                            r.isSettled
-                              ? 'bg-emerald-600 text-white hover:bg-emerald-700 border border-emerald-600'
-                              : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
-                          }`}
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          {r.isSettled ? 'পরিশোধিত' : 'বাকি'}
-                        </button>
-                      ) : (
-                        <span className="text-xs text-slate-400">সমান</span>
-                      )}
+                      {(() => {
+                        const comb = getCombinedMemberBalance(r, prevRef);
+                        if (Math.abs(comb.totalDueOrCredit) >= 1 || comb.allSettled) {
+                          return (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                guardManagerAction(() => handleToggleCombinedSettled(r, prevRef))
+                              }
+                              className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                comb.allSettled
+                                  ? 'bg-emerald-600 text-white hover:bg-emerald-700 border border-emerald-600'
+                                  : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {comb.allSettled ? 'পরিশোধিত' : 'বাকি'}
+                            </button>
+                          );
+                        }
+                        return <span className="text-xs text-slate-400">সমান</span>;
+                      })()}
                     </td>
                   </tr>
                 );
@@ -790,48 +967,90 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                         {r.member.name}
                       </div>
                       {prevRef && Math.abs(prevRef.balance) >= 1 && (
-                        <div className="text-[11px] text-slate-500 font-mono-num">
-                          গত মাস:{' '}
-                          <span
-                            className={`font-semibold ${
-                              prevRef.balance > 0 ? 'text-emerald-700' : 'text-rose-700'
-                            }`}
-                          >
-                            {formatSignedTaka(prevRef.balance)}
-                          </span>
-                          {prevRef.isSettled ? ' (পরিশোধিত)' : ''}
+                        <div className="text-[11px] text-slate-500 font-mono-num flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span>গত মাস:</span>
+                          {prevRef.isSettled ? (
+                            <span className="inline-flex items-center gap-1">
+                              <span className="font-bold text-emerald-700">৳০</span>
+                              <span className="line-through text-slate-400">
+                                {formatSignedTaka(prevRef.balance)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span
+                              className={`font-semibold ${
+                                prevRef.balance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {formatSignedTaka(prevRef.balance)}
+                            </span>
+                          )}
+                          {onToggleArchiveMemberSettled && latestPriorArchiveEntry && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                guardManagerAction(() =>
+                                  onToggleArchiveMemberSettled(
+                                    latestPriorArchiveEntry[0],
+                                    r.member.id
+                                  )
+                                )
+                              }
+                              className={`min-h-[24px] px-2 py-0.5 rounded-md text-[10.5px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+                                prevRef.isSettled
+                                  ? 'bg-emerald-600 text-white'
+                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3 h-3" />
+                              {prevRef.isSettled ? 'পরিশোধিত' : 'বাকি'}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    {r.isSettled ? (
-                      <>
-                        <div className="text-base font-bold font-mono-num text-emerald-700">
-                          ৳০
-                        </div>
-                        <div className="text-[11px] text-slate-400 line-through">
-                          {finalBal === 0 ? 'পরিশোধিত' : formatSignedTaka(finalBal)}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div
-                          className={`text-base font-bold font-mono-num ${
-                            finalBal > 0
-                              ? 'text-emerald-700'
-                              : finalBal < 0
-                              ? 'text-rose-700'
-                              : 'text-slate-500'
-                          }`}
-                        >
-                          {finalBal === 0 ? '৳০' : formatSignedTaka(finalBal)}
-                        </div>
-                        <div className="text-[11px] text-slate-500">
-                          {finalBal > 0 ? 'টাকা পাবে' : finalBal < 0 ? 'টাকা দিবে' : 'সমান'}
-                        </div>
-                      </>
-                    )}
+                    {(() => {
+                      const comb = getCombinedMemberBalance(r, prevRef);
+                      if (comb.allSettled) {
+                        const origRef = comb.activeRawBal !== 0 ? comb.activeRawBal : comb.prevRawBal;
+                        return (
+                          <>
+                            <div className="text-base font-bold font-mono-num text-emerald-700">
+                              ৳০
+                            </div>
+                            <div className="text-[11px] text-slate-400 line-through">
+                              {origRef === 0 ? 'পরিশোধিত' : formatSignedTaka(origRef)}
+                            </div>
+                          </>
+                        );
+                      }
+                      return (
+                        <>
+                          <div
+                            className={`text-base font-bold font-mono-num ${
+                              comb.totalDueOrCredit > 0
+                                ? 'text-emerald-700'
+                                : comb.totalDueOrCredit < 0
+                                ? 'text-rose-700'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {comb.totalDueOrCredit === 0
+                              ? '৳০'
+                              : formatSignedTaka(comb.totalDueOrCredit)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {comb.totalDueOrCredit > 0
+                              ? 'টাকা পাবে'
+                              : comb.totalDueOrCredit < 0
+                              ? 'টাকা দিবে'
+                              : 'সমান'}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -901,73 +1120,42 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                       <Pencil className="w-3.5 h-3.5" />
                       জের এডিট করুন
                     </button>
-                    {(Math.abs(finalBal) >= 1 || r.isSettled) && (
-                      <button
-                        type="button"
-                        onClick={() => guardManagerAction(() => onToggleMemberSettled(r.member.id))}
-                        className={`flex-1 min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
-                          r.isSettled
-                            ? 'bg-emerald-600 text-white border border-emerald-600'
-                            : 'bg-slate-100 text-slate-700 border border-slate-200'
-                        }`}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                        {r.isSettled ? 'পরিশোধিত' : 'বাকি'}
-                      </button>
-                    )}
+                    {(() => {
+                      const comb = getCombinedMemberBalance(r, prevRef);
+                      if (Math.abs(comb.totalDueOrCredit) >= 1 || comb.allSettled) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              guardManagerAction(() => handleToggleCombinedSettled(r, prevRef))
+                            }
+                            className={`flex-1 min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                              comb.allSettled
+                                ? 'bg-emerald-600 text-white border border-emerald-600'
+                                : 'bg-slate-100 text-slate-700 border border-slate-200'
+                            }`}
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {comb.allSettled ? 'পরিশোধিত' : 'বাকি'}
+                          </button>
+                        );
+                      }
+                      return null;
+                    })()}
                   </div>
                 )}
               </div>
             );
           })}
         </div>
-      </div>
-
-      {/* Section 2: Permanent Previous-Month Reference Ledger (Archive Vault) */}
-      <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="px-4 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
-              <Archive className="w-4 h-4 text-slate-600 shrink-0" />
-              <span>গত মাসের দেনা-পাওনা রেফারেন্স খাতা (আর্কাইভ)</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              নতুন মাস শুরু বা রিসেট করলেও আগের মাসের দেনা-পাওনার পূর্ণাঙ্গ রেকর্ড এখানে সংরক্ষিত থাকে।
-            </p>
-          </div>
-          {archiveList.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <select
-                value={activeArchiveEntry?.[0] || ''}
-                onChange={(e) => setSelectedArchiveKey(e.target.value)}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800"
-              >
-                {archiveList.map(([key, arch]) => (
-                  <option key={key} value={key}>
-                    {formatBengaliMonth(arch.monthKey)}
-                    {arch.backupType === 'manual_backup' ? ' (ব্যাকআপ)' : ''}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => void handleCopyShare('archive')}
-                className="min-h-[38px] px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                কপি
-              </button>
-            </div>
-          )}
-        </div>
-
-        {!selectedArchiveCalc ? (
+          </>
+        ) : !selectedArchiveCalc ? (
           <div className="p-8 text-center text-sm text-slate-500">
             এখনো কোনো পূর্ববর্তী মাসের আর্কাইভ রেকর্ড পাওয়া যায়নি। নতুন মাস শুরু বা ব্যাকআপ নিলে সেই মাসের দেনা-পাওনা এখানে দেখা যাবে।
           </div>
         ) : (
           <>
-            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
+            <div className="px-4 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
               <div>
                 <span className="text-slate-500">মোট পাবে (+):</span>{' '}
                 <strong className="text-emerald-700 font-mono-num">
@@ -1033,38 +1221,79 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                         </td>
                         <td
                           className={`py-2.5 px-3 text-right font-mono-num font-bold whitespace-nowrap ${
-                            bal > 0
+                            isSettled
+                              ? 'text-emerald-700'
+                              : bal > 0
                               ? 'text-emerald-700'
                               : bal < 0
                               ? 'text-rose-700'
                               : 'text-slate-400'
                           }`}
                         >
-                          {bal === 0 ? '৳০' : formatSignedTaka(bal)}
+                          {isSettled ? (
+                            <div className="inline-flex flex-col items-end leading-tight">
+                              <span>৳০</span>
+                              {Math.abs(bal) >= 1 && (
+                                <span className="text-[10px] font-normal text-slate-400 line-through">
+                                  {formatSignedTaka(bal)}
+                                </span>
+                              )}
+                            </div>
+                          ) : bal === 0 ? (
+                            '৳০'
+                          ) : (
+                            formatSignedTaka(bal)
+                          )}
                         </td>
                         <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                          <span
-                            className={`text-xs font-semibold ${
-                              bal === 0
-                                ? 'text-slate-400'
+                          {Math.abs(bal) >= 1 && onToggleArchiveMemberSettled ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                guardManagerAction(() =>
+                                  onToggleArchiveMemberSettled(
+                                    selectedArchiveCalc.archiveKey,
+                                    r.member.id
+                                  )
+                                )
+                              }
+                              className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
+                                isSettled
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 border border-slate-200'
+                              }`}
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {isSettled ? 'পরিশোধিত' : 'বাকি'}
+                            </button>
+                          ) : (
+                            <span
+                              className={`text-xs font-semibold ${
+                                bal === 0
+                                  ? 'text-slate-400'
+                                  : isSettled
+                                  ? 'text-emerald-700'
+                                  : bal > 0
+                                  ? 'text-emerald-700'
+                                  : 'text-rose-700'
+                              }`}
+                            >
+                              {bal === 0
+                                ? 'সমান'
                                 : isSettled
-                                ? 'text-emerald-700'
+                                ? 'পরিশোধিত'
                                 : bal > 0
-                                ? 'text-emerald-700'
-                                : 'text-rose-700'
-                            }`}
-                          >
-                            {bal === 0
-                              ? 'সমান'
-                              : isSettled
-                              ? 'পরিশোধিত'
-                              : bal > 0
-                              ? 'টাকা পাবে'
-                              : 'টাকা দিবে'}
-                          </span>
+                                ? 'টাকা পাবে'
+                                : 'টাকা দিবে'}
+                            </span>
+                          )}
                         </td>
                         <td className="py-2.5 px-4 text-right whitespace-nowrap">
-                          {Math.abs(bal) >= 1 ? (
+                          {isSettled ? (
+                            <span className="text-[11px] font-semibold text-emerald-700">
+                              পরিশোধিত
+                            </span>
+                          ) : Math.abs(bal) >= 1 ? (
                             <button
                               type="button"
                               onClick={() =>
