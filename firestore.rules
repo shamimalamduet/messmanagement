@@ -572,7 +572,7 @@ service cloud.firestore {
           (isPortalMealEntryOpen(messId) || isBootstrappedAdmin());
       }
 
-      // Bazaar Entries (Borders can create, edit, or delete while pending; approving or modifying approved items requires Manager Lock)
+      // Bazaar Entries (Borders can create, edit, or delete while pending when portal is enabled; approving or modifying approved items requires Manager Lock; when portal is off only admin can write)
       match /bazaar/{bazaarId} {
         allow get: if isValidId(messId) && isValidId(bazaarId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -582,7 +582,10 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           messExists(messId) &&
           incoming().ownerId == messOwnerId(messId) &&
-          (isManagerUnlocked(messId) || ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending'));
+          (isBootstrappedAdmin() || (
+            isPortalMealEntryOpen(messId) &&
+            (isManagerUnlocked(messId) || ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending'))
+          ));
         allow update: if isValidId(messId) &&
           isValidId(bazaarId) &&
           isValidBazaar(incoming(), messId) &&
@@ -591,11 +594,14 @@ service cloud.firestore {
           incoming().monthKey == existing().monthKey &&
           incoming().createdAt == existing().createdAt &&
           messExists(messId) &&
-          (isManagerUnlocked(messId) || (
-            'approvalStatus' in existing() &&
-            existing().approvalStatus == 'pending' &&
-            'approvalStatus' in incoming() &&
-            incoming().approvalStatus == 'pending'
+          (isBootstrappedAdmin() || (
+            isPortalMealEntryOpen(messId) &&
+            (isManagerUnlocked(messId) || (
+              'approvalStatus' in existing() &&
+              existing().approvalStatus == 'pending' &&
+              'approvalStatus' in incoming() &&
+              incoming().approvalStatus == 'pending'
+            ))
           )) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'date', 'memberId', 'category', 'description', 'amount', 'advanceAmount', 'cashAmount', 'linkedDepositId', 'receiptImage', 'approvalStatus', 'submittedByUid'
@@ -603,10 +609,13 @@ service cloud.firestore {
         allow delete: if isValidId(messId) &&
           isValidId(bazaarId) &&
           messExists(messId) &&
-          (isManagerUnlocked(messId) || ('approvalStatus' in existing() && existing().approvalStatus == 'pending'));
+          (isBootstrappedAdmin() || (
+            isPortalMealEntryOpen(messId) &&
+            (isManagerUnlocked(messId) || ('approvalStatus' in existing() && existing().approvalStatus == 'pending'))
+          ));
       }
 
-      // Deposits (Borders can create, edit, or delete while pending; approving or modifying approved items requires Manager Lock)
+      // Deposits (Borders can create, edit, or delete while pending when portal is enabled; approving or modifying approved items requires Manager Lock; when portal is off only admin can write)
       match /deposits/{depositId} {
         allow get: if isValidId(messId) && isValidId(depositId) && messExists(messId);
         allow list: if existing().messId == messId;
@@ -616,7 +625,10 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           messExists(messId) &&
           incoming().ownerId == messOwnerId(messId) &&
-          (isManagerUnlocked(messId) || ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending'));
+          (isBootstrappedAdmin() || (
+            isPortalMealEntryOpen(messId) &&
+            (isManagerUnlocked(messId) || ('approvalStatus' in incoming() && incoming().approvalStatus == 'pending'))
+          ));
         allow update: if isValidId(messId) &&
           isValidId(depositId) &&
           isValidDeposit(incoming(), messId) &&
@@ -625,11 +637,14 @@ service cloud.firestore {
           incoming().monthKey == existing().monthKey &&
           incoming().createdAt == existing().createdAt &&
           messExists(messId) &&
-          (isManagerUnlocked(messId) || (
-            'approvalStatus' in existing() &&
-            existing().approvalStatus == 'pending' &&
-            'approvalStatus' in incoming() &&
-            incoming().approvalStatus == 'pending'
+          (isBootstrappedAdmin() || (
+            isPortalMealEntryOpen(messId) &&
+            (isManagerUnlocked(messId) || (
+              'approvalStatus' in existing() &&
+              existing().approvalStatus == 'pending' &&
+              'approvalStatus' in incoming() &&
+              incoming().approvalStatus == 'pending'
+            ))
           )) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'date', 'memberId', 'amount', 'note', 'source', 'approvalStatus', 'submittedByUid'
@@ -637,7 +652,10 @@ service cloud.firestore {
         allow delete: if isValidId(messId) &&
           isValidId(depositId) &&
           messExists(messId) &&
-          (isManagerUnlocked(messId) || ('approvalStatus' in existing() && existing().approvalStatus == 'pending'));
+          (isBootstrappedAdmin() || (
+            isPortalMealEntryOpen(messId) &&
+            (isManagerUnlocked(messId) || ('approvalStatus' in existing() && existing().approvalStatus == 'pending'))
+          ));
       }
 
       // Monthly Expense Heads (Manager-protected when lock is ON)

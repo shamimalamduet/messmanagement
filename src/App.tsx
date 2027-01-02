@@ -208,6 +208,7 @@ export default function App() {
   const cloudReadyRef = useRef<boolean>(false);
   const hasCloudSnapshotRef = useRef<boolean>(false);
   const migratedEstRef = useRef<boolean>(false);
+  const resetInFlightRef = useRef<string | null>(null);
   const initialLocalStateRef = useRef<AppState>(state);
   const firedRemindersRef = useRef<Set<string>>(new Set());
   const toastTimeoutRef = useRef<number | null>(null);
@@ -277,6 +278,13 @@ export default function App() {
             if (cancelled) return;
             if (latestOwnerId) ownerIdRef.current = latestOwnerId;
             hasCloudSnapshotRef.current = true;
+            // Ignore stale intermediate snapshots while a month reset/archive commit is still in flight
+            if (resetInFlightRef.current && cloudState.activeMonth.monthKey !== resetInFlightRef.current) {
+              return;
+            }
+            if (resetInFlightRef.current && cloudState.activeMonth.monthKey === resetInFlightRef.current) {
+              resetInFlightRef.current = null;
+            }
             setState(cloudState);
           },
           onError: (err) => {
@@ -496,6 +504,25 @@ export default function App() {
       setShowManagerLoginModal(true);
       showToast(
         '🔒 পোর্টাল বন্ধ আছে — মিল পরিবর্তন করতে ম্যানেজার Google অ্যাকাউন্টে লগইন করুন অথবা আগে পোর্টাল চালু করুন।',
+        'info'
+      );
+      return false;
+    },
+    [state.settings.borderPortalEnabled, isAuthenticatedAdmin, showToast]
+  );
+
+  // Firestore rules block bazaar and deposit writes when borderPortalEnabled is false unless signed in as the admin manager.
+  const guardBazaarDepositWrite = useCallback(
+    (fromPortal = false): boolean => {
+      if (state.settings.borderPortalEnabled !== false) return true;
+      if (!fromPortal && isAuthenticatedAdmin) return true;
+      if (fromPortal) {
+        showToast('🔒 বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — বাজার বা জমা এন্ট্রি পরিবর্তন করা যাবে না।', 'error');
+        return false;
+      }
+      setShowManagerLoginModal(true);
+      showToast(
+        '🔒 পোর্টাল বন্ধ আছে — বাজার বা জমা এন্ট্রি পরিবর্তন করতে ম্যানেজার Google অ্যাকাউন্টে লগইন করুন অথবা আগে পোর্টাল চালু করুন।',
         'info'
       );
       return false;
@@ -1103,6 +1130,7 @@ export default function App() {
       receiptImage?: string;
       requiresApproval?: boolean;
     }) => {
+      if (!guardBazaarDepositWrite(Boolean(entry.requiresApproval))) return;
       const approvalStatus: 'pending' | 'approved' = entry.requiresApproval
         ? 'pending'
         : 'approved';
@@ -1301,6 +1329,7 @@ export default function App() {
       );
     },
     [
+      guardBazaarDepositWrite,
       state.members,
       state.activeMonth.monthKey,
       state.activeMonth.mealsByDate,
@@ -1330,6 +1359,7 @@ export default function App() {
       const existing = state.activeMonth.bazaarEntries.find((b) => b.id === entry.id);
       if (!existing) return;
       const isPending = existing.approvalStatus === 'pending';
+      if (!guardBazaarDepositWrite(isPending && isBorderUrlMode)) return;
       if (!isPending && !guardManagerAction()) return;
 
       const prevIsGas = existing.category === 'gas';
@@ -1493,6 +1523,8 @@ export default function App() {
     },
     [
       guardManagerAction,
+      guardBazaarDepositWrite,
+      isBorderUrlMode,
       state.activeMonth.bazaarEntries,
       state.activeMonth.deposits,
       state.activeMonth.expenseHeads,
@@ -1533,6 +1565,7 @@ export default function App() {
     (id: string) => {
       const target = state.activeMonth.bazaarEntries.find((b) => b.id === id);
       const isPending = target?.approvalStatus === 'pending';
+      if (!guardBazaarDepositWrite(isPending && isBorderUrlMode)) return;
       if (!isPending && !guardManagerAction()) return;
       const isGas = target?.category === 'gas';
       const wasApproved = !isPending;
@@ -1583,6 +1616,8 @@ export default function App() {
     },
     [
       guardManagerAction,
+      guardBazaarDepositWrite,
+      isBorderUrlMode,
       state.activeMonth.bazaarEntries,
       state.activeMonth.expenseHeads,
       state.activeMonth.monthKey,
@@ -1833,6 +1868,7 @@ export default function App() {
 
   const handleAddDeposit = useCallback(
     (entry: { date: string; memberId: string; amount: number; note?: string }) => {
+      if (!guardBazaarDepositWrite(false)) return;
       const nowMs = Date.now();
       const depositId = `dep_${nowMs}_${Math.random().toString(36).slice(2, 6)}`;
       setState((prev) => ({
@@ -1867,7 +1903,7 @@ export default function App() {
       );
       showToast('✅ টাকা জমা সফলভাবে যুক্ত হয়েছে!', 'success');
     },
-    [state.activeMonth.monthKey, showToast, runCloudWrite]
+    [guardBazaarDepositWrite, state.activeMonth.monthKey, showToast, runCloudWrite]
   );
 
   const handleUpdateDeposit = useCallback(
@@ -1875,6 +1911,7 @@ export default function App() {
       const existing = state.activeMonth.deposits.find((d) => d.id === entry.id);
       if (!existing) return;
       const isPending = existing.approvalStatus === 'pending';
+      if (!guardBazaarDepositWrite(isPending && isBorderUrlMode)) return;
       if (!isPending && !guardManagerAction()) return;
 
       setState((prev) => ({
@@ -1909,7 +1946,7 @@ export default function App() {
       );
       showToast('✅ জমা এন্ট্রি আপডেট হয়েছে!', 'success');
     },
-    [guardManagerAction, state.activeMonth.deposits, authUser?.uid, runCloudWrite, showToast]
+    [guardManagerAction, guardBazaarDepositWrite, isBorderUrlMode, state.activeMonth.deposits, authUser?.uid, runCloudWrite, showToast]
   );
 
   const handleApproveBazaar = useCallback(
@@ -2004,6 +2041,7 @@ export default function App() {
     (id: string) => {
       const target = state.activeMonth.deposits.find((d) => d.id === id);
       const isPending = target?.approvalStatus === 'pending';
+      if (!guardBazaarDepositWrite(isPending && isBorderUrlMode)) return;
       if (!isPending && !guardManagerAction()) return;
       setState((prev) => ({
         ...prev,
@@ -2015,7 +2053,7 @@ export default function App() {
       runCloudWrite(deleteDepositFromCloud(id));
       showToast('জমা এন্ট্রি মুছে ফেলা হয়েছে।', 'info');
     },
-    [guardManagerAction, state.activeMonth.deposits, showToast, runCloudWrite]
+    [guardManagerAction, guardBazaarDepositWrite, isBorderUrlMode, state.activeMonth.deposits, showToast, runCloudWrite]
   );
 
   // Copy Yesterday's Meals (for all active members skipping existing entries & active leaves)
@@ -3138,6 +3176,10 @@ export default function App() {
         };
       });
 
+      if (!isSameMonthReset) {
+        resetInFlightRef.current = nextMonthKey;
+      }
+
       runCloudWrite(
         archiveAndResetMonthInCloud({
           ownerId: ownerIdRef.current,
@@ -3150,14 +3192,20 @@ export default function App() {
           expenseTemplates: state.expenseTemplates,
           members: state.members,
           nextOpeningBalances: nextOpening,
-        }).then((res) => {
-          if (res?.strippedMedia) {
-            showToast(
-              'ℹ️ ছবির সাইজ বেশি হওয়ায় হিসাবের সম্পূর্ণ ডেটা নিরাপদে সংরক্ষিত হয়েছে (রশিদ/প্রোফাইল ছবি বাদে)।',
-              'info'
-            );
-          }
         })
+          .then((res) => {
+            if (res?.strippedMedia) {
+              showToast(
+                'ℹ️ ছবির সাইজ বেশি হওয়ায় হিসাবের সম্পূর্ণ ডেটা নিরাপদে সংরক্ষিত হয়েছে (রশিদ/প্রোফাইল ছবি বাদে)।',
+                'info'
+              );
+            }
+          })
+          .finally(() => {
+            if (resetInFlightRef.current === nextMonthKey) {
+              resetInFlightRef.current = null;
+            }
+          })
       );
 
       // Keep Meal Entry selectedDate aligned with the newly chosen month
@@ -3713,11 +3761,26 @@ export default function App() {
             }
             return handleSaveMealAndDeposit(payload);
           }}
-          onAddBazaar={handleAddBazaar}
-          onUpdateBazaar={handleUpdateBazaar}
-          onDeleteBazaar={handleDeleteBazaar}
-          onUpdateDeposit={handleUpdateDeposit}
-          onDeleteDeposit={handleDeleteDeposit}
+          onAddBazaar={(entry) => {
+            if (!guardBazaarDepositWrite(true)) return;
+            handleAddBazaar(entry);
+          }}
+          onUpdateBazaar={(entry) => {
+            if (!guardBazaarDepositWrite(true)) return;
+            handleUpdateBazaar(entry);
+          }}
+          onDeleteBazaar={(id) => {
+            if (!guardBazaarDepositWrite(true)) return;
+            handleDeleteBazaar(id);
+          }}
+          onUpdateDeposit={(entry) => {
+            if (!guardBazaarDepositWrite(true)) return;
+            handleUpdateDeposit(entry);
+          }}
+          onDeleteDeposit={(id) => {
+            if (!guardBazaarDepositWrite(true)) return;
+            handleDeleteDeposit(id);
+          }}
           onAddMealLeave={handleAddMealLeave}
           onDeleteMealLeave={handleBorderDeleteMealLeave}
         />

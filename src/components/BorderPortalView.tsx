@@ -1650,6 +1650,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   };
 
   const startEditPendingBazaar = (item: BazaarEntry) => {
+    if (!isPortalMealEntryEnabled) {
+      notify('বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — বাজার এন্ট্রি এডিট করা যাবে না।', 'error');
+      return;
+    }
     if (!isPendingApproval(item)) {
       notify('এই এন্ট্রিটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর এডিট করা যাবে না।', 'error');
       return;
@@ -1671,6 +1675,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const handleConfirmDeletePendingBazaar = (item: BazaarEntry) => {
     if (!onDeleteBazaar) return;
+    if (!isPortalMealEntryEnabled) {
+      setConfirmDeleteBazaarId(null);
+      notify('বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — বাজার এন্ট্রি মুছে ফেলা যাবে না।', 'error');
+      return;
+    }
     if (!isPendingApproval(item)) {
       setConfirmDeleteBazaarId(null);
       notify('এই এন্ট্রিটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর ডিলিট করা যাবে না।', 'error');
@@ -1684,6 +1693,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
   };
 
   const startEditPendingDeposit = (dep: DepositEntry) => {
+    if (!isPortalMealEntryEnabled) {
+      notify('বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — জমা এডিট করা যাবে না।', 'error');
+      return;
+    }
     if (!isPendingApproval(dep)) {
       notify('এই জমাটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর এডিট করা যাবে না।', 'error');
       return;
@@ -1697,6 +1710,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const handleSavePendingDeposit = (dep: DepositEntry) => {
     if (!onUpdateDeposit) return;
+    if (!isPortalMealEntryEnabled) {
+      setEditingDepositId(null);
+      notify('বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — জমা এডিট করা যাবে না।', 'error');
+      return;
+    }
     if (!isPendingApproval(dep)) {
       setEditingDepositId(null);
       notify('এই জমাটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর এডিট করা যাবে না।', 'error');
@@ -1719,6 +1737,11 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const handleConfirmDeletePendingDeposit = (dep: DepositEntry) => {
     if (!onDeleteDeposit) return;
+    if (!isPortalMealEntryEnabled) {
+      setConfirmDeleteDepositId(null);
+      notify('বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — জমা ডিলিট করা যাবে না।', 'error');
+      return;
+    }
     if (!isPendingApproval(dep)) {
       setConfirmDeleteDepositId(null);
       notify('এই জমাটি ইতিমধ্যে এপ্রুভ হয়ে গেছে, আর ডিলিট করা যাবে না।', 'error');
@@ -1733,6 +1756,10 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
 
   const handleBazaarSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isPortalMealEntryEnabled) {
+      notify('বর্ডার পোর্টাল বর্তমানে বন্ধ আছে — নতুন করে বাজার এন্ট্রি দেওয়া যাবে না।', 'error');
+      return;
+    }
     const amt = parseBnOrEnNumber(bazaarAmount);
     if (!memberId || Number.isNaN(amt) || amt <= 0) return;
 
@@ -2084,33 +2111,35 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setPortalBellOpen((v) => !v);
-                markAllPortalPushesRead();
-              }}
-              aria-label="পোর্টাল নোটিফিকেশন"
-              className={`relative min-h-[32px] px-2 py-1 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition ${
-                portalBellOpen
-                  ? 'border-sky-600 bg-sky-600 text-white'
-                  : unreadPushCount > 0 || notifPermission === 'default'
-                  ? 'border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800'
-                  : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
-              }`}
-            >
-              {unreadPushCount > 0 ? (
-                <BellRing className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <Bell className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="hidden sm:inline">অ্যালার্ট</span>
-              {unreadPushCount > 0 && (
-                <span className="px-1.5 py-0.2 rounded-md bg-rose-600 text-white text-[10px] font-bold">
-                  {toBnDigits(unreadPushCount)}
-                </span>
-              )}
-            </button>
+            {isPortalMealEntryEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPortalBellOpen((v) => !v);
+                  markAllPortalPushesRead();
+                }}
+                aria-label="পোর্টাল নোটিফিকেশন"
+                className={`relative min-h-[32px] px-2 py-1 rounded-xl border text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition ${
+                  portalBellOpen
+                    ? 'border-sky-600 bg-sky-600 text-white'
+                    : unreadPushCount > 0 || notifPermission === 'default'
+                    ? 'border-sky-200 bg-sky-50 hover:bg-sky-100 text-sky-800'
+                    : 'border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700'
+                }`}
+              >
+                {unreadPushCount > 0 ? (
+                  <BellRing className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <Bell className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="hidden sm:inline">অ্যালার্ট</span>
+                {unreadPushCount > 0 && (
+                  <span className="px-1.5 py-0.2 rounded-md bg-rose-600 text-white text-[10px] font-bold">
+                    {toBnDigits(unreadPushCount)}
+                  </span>
+                )}
+              </button>
+            )}
             <PWAInstallButton
               compact
               isPortal
@@ -2141,7 +2170,27 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
       </header>
 
       {/* Main Centered Fresh Interface */}
-      <main className="flex-1 w-full max-w-2xl mx-auto px-2.5 sm:px-4 py-2 sm:py-3.5 space-y-2 sm:space-y-3">
+      <main
+        className={`flex-1 w-full max-w-2xl mx-auto px-2.5 sm:px-4 py-2 sm:py-3.5 ${
+          !isPortalMealEntryEnabled ? 'flex flex-col justify-center' : 'space-y-2 sm:space-y-3'
+        }`}
+      >
+        {!isPortalMealEntryEnabled ? (
+          <section className="py-10 sm:py-16">
+            <div className="w-full max-w-md mx-auto p-6 sm:p-8 rounded-2xl bg-rose-50 border border-rose-200 text-center space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-rose-100 text-rose-700 mx-auto flex items-center justify-center">
+                <Lock className="w-6 h-6" />
+              </div>
+              <h2 className="text-base sm:text-lg font-bold text-rose-950">
+                মিল এন্ট্রি সাময়িকভাবে বন্ধ আছে
+              </h2>
+              <p className="text-xs sm:text-sm text-rose-800 leading-relaxed">
+                ম্যানেজার বর্তমানে পোর্টাল থেকে নতুন মিল, বাজার ও জমা এন্ট্রি বন্ধ রেখেছেন। আবার চালু হলে এখান থেকে ব্যবহার করতে পারবেন।
+              </p>
+            </div>
+          </section>
+        ) : (
+          <>
         {/* Compact One-Tap Notification Permission Bar */}
         {notifPermission === 'default' && !dismissedPermissionPrompt && (
           <section className="rounded-xl border border-sky-200 bg-sky-50/90 px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -3087,14 +3136,16 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                       <p className="text-xs sm:text-sm text-slate-500">
                         এই মাসে এখনো কোনো বাজার এন্ট্রি নেই।
                       </p>
-                      <button
-                        type="button"
-                        onClick={() => setPortalMode('bazaar')}
-                        className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        বাজার এন্ট্রি দিন
-                      </button>
+                      {isPortalMealEntryEnabled && (
+                        <button
+                          type="button"
+                          onClick={() => setPortalMode('bazaar')}
+                          className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          বাজার এন্ট্রি দিন
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -4406,6 +4457,19 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               </div>
             )}
 
+            {!isPortalMealEntryEnabled ? (
+              <div className="p-4 sm:p-5 rounded-xl bg-rose-50 border border-rose-200 text-center space-y-2">
+                <div className="w-11 h-11 rounded-2xl bg-rose-100 text-rose-700 mx-auto flex items-center justify-center">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <h3 className="text-sm sm:text-base font-bold text-rose-950">
+                  বাজার এন্ট্রি সাময়িকভাবে বন্ধ আছে
+                </h3>
+                <p className="text-xs sm:text-sm text-rose-800 leading-relaxed max-w-md mx-auto">
+                  ম্যানেজার বর্তমানে বর্ডার পোর্টাল বন্ধ রেখেছেন। পোর্টাল আবার চালু হলে এখান থেকে নতুন বাজার এন্ট্রি বা পেন্ডিং এন্ট্রি পরিবর্তন করতে পারবেন।
+                </p>
+              </div>
+            ) : (
             <form onSubmit={handleBazaarSubmit} className="space-y-3.5">
               <div>
                 <label
@@ -4658,6 +4722,7 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
                 )}
               </button>
             </form>
+            )}
 
             {bazaarSavedNotice && (
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-medium space-y-2">
@@ -4820,6 +4885,8 @@ export const BorderPortalView: React.FC<BorderPortalViewProps> = ({
               </div>
             )}
           </section>
+        )}
+          </>
         )}
       </main>
 

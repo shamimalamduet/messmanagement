@@ -4,10 +4,8 @@ import {
   Check,
   CheckCircle2,
   Home,
-  Lock,
   MessageCircle,
   Pencil,
-  Plus,
   Search,
   Trash2,
   X,
@@ -25,7 +23,6 @@ import {
   formatBengaliDate,
   formatBengaliMonth,
   formatTaka,
-  getDhakaDateString,
   parseBnOrEnNumber,
   sanitizeBnNumberInput,
   toBnDigits,
@@ -76,10 +73,8 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
   settings,
   isManagerLocked = false,
   onRequireManagerLogin,
-  onAddRentPayment,
   onUpdateRentPayment,
   onDeleteRentPayment,
-  onCollectBatchRentPayments,
   onSetMemberRentShare,
   onApplyRentHeadFromArchive,
   onOpenMonthlySummary,
@@ -88,17 +83,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
   const showMemberPhotos = settings.showMemberPhotos !== false;
   const [selectedMonthKey, setSelectedMonthKey] = useState<string>(activeMonth.monthKey);
 
-  // Add payment form state
-  const [formDate, setFormDate] = useState<string>(() => getDhakaDateString());
-  const [formMonthKey, setFormMonthKey] = useState<string>(activeMonth.monthKey);
-  const [formMemberId, setFormMemberId] = useState<string>(() => {
-    const first = [...members].filter((m) => m.enabled).sort((a, b) => a.order - b.order)[0];
-    return first?.id || members[0]?.id || '';
-  });
-  const [formAmount, setFormAmount] = useState<string>('');
-  const [formNote, setFormNote] = useState<string>('');
-
-  // Ledger filter state
+  // Ledger filter state (only used when legacy manual records exist)
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [monthFilter, setMonthFilter] = useState<string>('ALL');
   const [memberFilter, setMemberFilter] = useState<string>('ALL');
@@ -190,7 +175,56 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
     return monthSummaryCalc.expenseHeadCalcs.find((e) => isHouseRentHead(e.head)) || null;
   }, [monthSummaryCalc]);
 
-  // Paid totals indexed by monthKey -> memberId
+  // Auto-credited house rent shares from CLOSED/ARCHIVED months ONLY ("মাস ক্লোজ ও নতুন মাস শুরু হলে জমা হবে")
+  // Running activeMonth is NOT credited yet — only shown as pending/scheduled until month close
+  const summaryRentByMonth = useMemo(() => {
+    const result = new Map<
+      string,
+      {
+        total: number;
+        headId: string;
+        byMember: Map<string, { member: Member; amount: number }>;
+      }
+    >();
+
+    const extractForMonth = (monthData: MonthData, membersList: Member[]) => {
+      const calc = calculateMonthlySummary(monthData, membersList);
+      const rCalc = calc.expenseHeadCalcs.find((e) => isHouseRentHead(e.head));
+      if (!rCalc || rCalc.effectiveTotal <= 0) return null;
+      const byMember = new Map<string, { member: Member; amount: number }>();
+      let sum = 0;
+      calc.rows.forEach((r) => {
+        const share = round2(Math.max(0, Number(r.fixedCostBreakdown[rCalc.head.id] ?? 0)));
+        if (share > 0) {
+          byMember.set(r.member.id, { member: r.member, amount: share });
+          sum = round2(sum + share);
+        }
+      });
+      if (sum <= 0) return null;
+      return { total: round2(rCalc.effectiveTotal || sum), headId: rCalc.head.id, byMember };
+    };
+
+    // Only closed (non-manual) archives count as deposited
+    const sortedArchives = Object.values(archives)
+      .filter((a) => a && a.monthKey && /^\d{4}-\d{2}$/.test(a.monthKey) && a.backupType !== 'manual_backup')
+      .sort((a, b) => (a.archivedAt || '').localeCompare(b.archivedAt || ''));
+
+    for (const arch of sortedArchives) {
+      if (arch.monthKey === activeMonth.monthKey) continue;
+      const mList =
+        Array.isArray(arch.membersSnapshot) && arch.membersSnapshot.length > 0
+          ? arch.membersSnapshot
+          : members;
+      const extracted = extractForMonth(arch, mList);
+      if (extracted) {
+        result.set(arch.monthKey, extracted);
+      }
+    }
+
+    return result;
+  }, [activeMonth.monthKey, archives, members]);
+
+  // Legacy manual payments indexed by monthKey -> memberId (used ONLY when no summary rent exists, preventing double-counting)
   const paymentsByMonthAndMember = useMemo(() => {
     const map = new Map<string, Map<string, number>>();
     for (const p of houseRentPayments) {
@@ -204,6 +238,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
     return map;
   }, [houseRentPayments]);
 
+  const selectedMonthSummaryRent = summaryRentByMonth.get(effectiveMonthKey) || null;
   const selectedMonthPaidMap = useMemo(
     () => paymentsByMonthAndMember.get(effectiveMonthKey) || new Map<string, number>(),
     [paymentsByMonthAndMember, effectiveMonthKey]
@@ -221,10 +256,12 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
       Object.values(archives).find(
         (a) => a?.monthKey === prevKey && a.backupType !== 'manual_backup'
       ) || Object.values(archives).find((a) => a?.monthKey === prevKey);
-    const prevPaidMap = paymentsByMonthAndMember.get(prevKey) || new Map<string, number>();
+    const prevSummaryRent = summaryRentByMonth.get(prevKey) || null;
+    const prevLegacyPaidMap = paymentsByMonthAndMember.get(prevKey) || new Map<string, number>();
 
     let prevHead: ExpenseHead | null = null;
     const prevTargetByMember = new Map<string, number>();
+    const prevPaidMap = new Map<string, number>();
     let targetTotal = 0;
 
     if (prevArchive) {
@@ -245,10 +282,18 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
     }
 
     let paidTotal = 0;
-    prevPaidMap.forEach((v) => {
-      paidTotal = round2(paidTotal + v);
-    });
-    const remainingTotal = round2(Math.max(0, targetTotal - paidTotal));
+    if (prevSummaryRent && prevSummaryRent.total > 0) {
+      // Auto-credited from Monthly Summary — no double counting
+      prevSummaryRent.byMember.forEach((entry, memberId) => {
+        prevPaidMap.set(memberId, entry.amount);
+        paidTotal = round2(paidTotal + entry.amount);
+      });
+    } else {
+      prevLegacyPaidMap.forEach((v, memberId) => {
+        prevPaidMap.set(memberId, v);
+        paidTotal = round2(paidTotal + v);
+      });
+    }
 
     if (targetTotal <= 0 && paidTotal <= 0) return null;
     return {
@@ -256,13 +301,13 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
       prevHead,
       targetTotal,
       paidTotal,
-      remainingTotal,
+      isAutoSynced: Boolean(prevSummaryRent && prevSummaryRent.total > 0),
       prevPaidMap,
       prevTargetByMember,
     };
-  }, [availableMonthKeys, effectiveMonthKey, archives, members, paymentsByMonthAndMember]);
+  }, [availableMonthKeys, effectiveMonthKey, archives, members, summaryRentByMonth, paymentsByMonthAndMember]);
 
-  // Per-member status rows for the selected month
+  // Per-member status rows for the selected month (auto-credited from Monthly Summary)
   const memberMonthRows = useMemo(() => {
     const headId = rentHeadCalc?.head.id || '';
     const seenIds = new Set<string>();
@@ -270,11 +315,10 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
       member: Member;
       targetAmount: number;
       paidAmount: number;
-      remainingAmount: number;
       isPaid: boolean;
+      source: 'auto_closed' | 'pending_close' | 'legacy_manual' | 'none';
       isCustomShare: boolean;
-      latestPayment: HouseRentPayment | null;
-      paymentCount: number;
+      legacyPaymentCount: number;
     }> = [];
 
     const sourceList = monthSummaryCalc
@@ -288,11 +332,23 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
 
     for (const item of sourceList) {
       seenIds.add(item.member.id);
-      const paidAmount = round2(selectedMonthPaidMap.get(item.member.id) || 0);
-      const remainingAmount = round2(Math.max(0, item.targetAmount - paidAmount));
-      const memberPayments = houseRentPayments
-        .filter((p) => p.monthKey === effectiveMonthKey && p.memberId === item.member.id)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+      const legacyPaid = round2(selectedMonthPaidMap.get(item.member.id) || 0);
+      const memberPayments = houseRentPayments.filter(
+        (p) => p.monthKey === effectiveMonthKey && p.memberId === item.member.id
+      );
+
+      // Closed/archived month -> auto-credited (never double-counted with legacy manual payments)
+      // Running activeMonth -> NOT credited yet until month close (unless legacy manual exists)
+      const isClosedCredited = Boolean(selectedMonthSummaryRent && item.targetAmount > 0);
+      const source: 'auto_closed' | 'pending_close' | 'legacy_manual' | 'none' = isClosedCredited
+        ? 'auto_closed'
+        : legacyPaid > 0
+        ? 'legacy_manual'
+        : item.targetAmount > 0
+        ? 'pending_close'
+        : 'none';
+      const paidAmount = isClosedCredited ? item.targetAmount : legacyPaid;
+
       const isCustomShare = Boolean(
         rentHeadCalc &&
           rentHeadCalc.head.customMemberAmounts &&
@@ -303,21 +359,20 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
           member: item.member,
           targetAmount: item.targetAmount,
           paidAmount,
-          remainingAmount,
-          isPaid: item.targetAmount > 0 && remainingAmount <= 0.01,
+          isPaid: isClosedCredited || legacyPaid > 0,
+          source,
           isCustomShare,
-          latestPayment: memberPayments[0] || null,
-          paymentCount: memberPayments.length,
+          legacyPaymentCount: memberPayments.length,
         });
       }
     }
 
-    // Include any member who paid in this month even if missing from snapshot
+    // Include any member who has legacy payment in this month even if missing from snapshot
     selectedMonthPaidMap.forEach((paidAmt, memberId) => {
       if (seenIds.has(memberId) || paidAmt <= 0) return;
-      const memberPayments = houseRentPayments
-        .filter((p) => p.monthKey === effectiveMonthKey && p.memberId === memberId)
-        .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+      const memberPayments = houseRentPayments.filter(
+        (p) => p.monthKey === effectiveMonthKey && p.memberId === memberId
+      );
       const fallbackMember: Member = memberByIdMap.get(memberId) || {
         id: memberId,
         name: memberPayments[0]?.memberName || memberId,
@@ -328,11 +383,10 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
         member: fallbackMember,
         targetAmount: 0,
         paidAmount: round2(paidAmt),
-        remainingAmount: 0,
         isPaid: true,
+        source: 'legacy_manual',
         isCustomShare: false,
-        latestPayment: memberPayments[0] || null,
-        paymentCount: memberPayments.length,
+        legacyPaymentCount: memberPayments.length,
       });
     });
 
@@ -340,6 +394,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
   }, [
     rentHeadCalc,
     monthSummaryCalc,
+    selectedMonthSummaryRent,
     sortedMembers,
     selectedMonthPaidMap,
     houseRentPayments,
@@ -350,15 +405,12 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
   const monthTotals = useMemo(() => {
     const targetTotal = round2(memberMonthRows.reduce((s, r) => s + r.targetAmount, 0));
     const paidTotal = round2(memberMonthRows.reduce((s, r) => s + r.paidAmount, 0));
-    const remainingTotal = round2(memberMonthRows.reduce((s, r) => s + r.remainingAmount, 0));
-    const dueCount = memberMonthRows.filter((r) => r.remainingAmount > 0.01).length;
     const paidCount = memberMonthRows.filter((r) => r.isPaid).length;
     const eligibleCount = memberMonthRows.filter((r) => r.targetAmount > 0).length;
-    const pct = targetTotal > 0 ? Math.min(100, Math.round((paidTotal / targetTotal) * 100)) : 0;
-    return { targetTotal, paidTotal, remainingTotal, dueCount, paidCount, eligibleCount, pct };
+    return { targetTotal, paidTotal, paidCount, eligibleCount };
   }, [memberMonthRows]);
 
-  // All-time member-wise rent payment summary
+  // All-time member-wise rent summary (auto-synced summary months + non-overlapping legacy months)
   const allTimeSummary = useMemo(() => {
     interface Acc {
       memberId: string;
@@ -366,7 +418,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
       name: string;
       order: number;
       totalPaid: number;
-      paymentCount: number;
+      autoMonths: number;
       monthsSet: Set<string>;
       selectedMonthPaid: number;
       selectedMonthTarget: number;
@@ -380,35 +432,61 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
         name: m.name,
         order: m.order ?? 999,
         totalPaid: 0,
-        paymentCount: 0,
+        autoMonths: 0,
         monthsSet: new Set<string>(),
         selectedMonthPaid: 0,
         selectedMonthTarget: 0,
       });
     });
 
-    for (const p of houseRentPayments) {
-      const amt = Math.max(0, Number(p.amount) || 0);
-      if (amt <= 0) continue;
-      let acc = map.get(p.memberId);
+    const getOrCreateAcc = (memberId: string, fallbackName: string, fallbackMember?: Member) => {
+      let acc = map.get(memberId);
       if (!acc) {
         acc = {
-          memberId: p.memberId,
-          member: memberByIdMap.get(p.memberId),
-          name: p.memberName || p.memberId,
+          memberId,
+          member: fallbackMember || memberByIdMap.get(memberId),
+          name: fallbackName || memberByIdMap.get(memberId)?.name || memberId,
           order: 5000,
           totalPaid: 0,
-          paymentCount: 0,
+          autoMonths: 0,
           monthsSet: new Set<string>(),
           selectedMonthPaid: 0,
           selectedMonthTarget: 0,
         };
-        map.set(p.memberId, acc);
+        map.set(memberId, acc);
       }
+      return acc;
+    };
+
+    // Track (monthKey::memberId) covered by auto-summary so legacy manual rows never double-count
+    const coveredKeys = new Set<string>();
+    const allCreditedMonths = new Set<string>();
+
+    summaryRentByMonth.forEach((info, mk) => {
+      allCreditedMonths.add(mk);
+      info.byMember.forEach((entry, memberId) => {
+        coveredKeys.add(`${mk}::${memberId}`);
+        const acc = getOrCreateAcc(memberId, entry.member.name, entry.member);
+        acc.totalPaid = round2(acc.totalPaid + entry.amount);
+        acc.autoMonths += 1;
+        acc.monthsSet.add(mk);
+        if (mk === effectiveMonthKey) {
+          acc.selectedMonthPaid = round2(acc.selectedMonthPaid + entry.amount);
+        }
+      });
+    });
+
+    // Legacy manual payments only for (monthKey, memberId) NOT already covered by Monthly Summary
+    for (const p of houseRentPayments) {
+      const amt = Math.max(0, Number(p.amount) || 0);
+      if (amt <= 0) continue;
+      const mk = p.monthKey || p.date.slice(0, 7);
+      if (coveredKeys.has(`${mk}::${p.memberId}`)) continue;
+      allCreditedMonths.add(mk);
+      const acc = getOrCreateAcc(p.memberId, p.memberName);
       acc.totalPaid = round2(acc.totalPaid + amt);
-      acc.paymentCount += 1;
-      if (p.monthKey) acc.monthsSet.add(p.monthKey);
-      if (p.monthKey === effectiveMonthKey) {
+      acc.monthsSet.add(mk);
+      if (mk === effectiveMonthKey) {
         acc.selectedMonthPaid = round2(acc.selectedMonthPaid + amt);
       }
     }
@@ -427,17 +505,18 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
     const grandTotalPaid = round2(rows.reduce((s, r) => s + r.totalPaid, 0));
     const grandSelectedPaid = round2(rows.reduce((s, r) => s + r.selectedMonthPaid, 0));
     const grandSelectedTarget = round2(rows.reduce((s, r) => s + r.selectedMonthTarget, 0));
-    const grandPaymentsCount = rows.reduce((s, r) => s + r.paymentCount, 0);
 
-    return { rows, grandTotalPaid, grandSelectedPaid, grandSelectedTarget, grandPaymentsCount };
-  }, [sortedMembers, houseRentPayments, memberByIdMap, effectiveMonthKey, memberMonthRows]);
+    return {
+      rows,
+      grandTotalPaid,
+      grandSelectedPaid,
+      grandSelectedTarget,
+      autoMonthCount: summaryRentByMonth.size,
+      totalCreditedMonthCount: allCreditedMonths.size,
+    };
+  }, [sortedMembers, summaryRentByMonth, houseRentPayments, memberByIdMap, effectiveMonthKey, memberMonthRows]);
 
-  const pendingDueRows = useMemo(
-    () => memberMonthRows.filter((r) => r.remainingAmount > 0.01),
-    [memberMonthRows]
-  );
-
-  // Filtered ledger list
+  // Filtered legacy manual ledger list (kept for cleanup/audit only)
   const sortedPayments = useMemo(
     () =>
       [...houseRentPayments].sort(
@@ -474,67 +553,6 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
     () => round2(filteredPayments.reduce((s, p) => s + (Number(p.amount) || 0), 0)),
     [filteredPayments]
   );
-
-  const handleSubmitNewPayment = (e: React.FormEvent) => {
-    e.preventDefault();
-    guardManagerAction(() => {
-      if (!formMemberId) {
-        onToast('দয়া করে সদস্য নির্বাচন করুন।', 'error');
-        return;
-      }
-      const amt = parseBnOrEnNumber(formAmount);
-      if (Number.isNaN(amt) || amt <= 0) {
-        onToast('সঠিক টাকার পরিমাণ লিখুন।', 'error');
-        return;
-      }
-      const targetMem = memberByIdMap.get(formMemberId);
-      const chosenMonthKey = /^\d{4}-\d{2}$/.test(formMonthKey)
-        ? formMonthKey
-        : formDate.slice(0, 7) || effectiveMonthKey;
-      onAddRentPayment({
-        date: formDate || getDhakaDateString(),
-        monthKey: chosenMonthKey,
-        memberId: formMemberId,
-        memberName: targetMem?.name || 'বর্ডার',
-        amount: round2(amt),
-        note: formNote.trim() ? toBnDigits(formNote.trim()) : '',
-      });
-      setFormAmount('');
-      setFormNote('');
-    });
-  };
-
-  const handleQuickCollectMember = (member: Member, amount: number) => {
-    guardManagerAction(() => {
-      if (amount <= 0) return;
-      onAddRentPayment({
-        date: getDhakaDateString(),
-        monthKey: effectiveMonthKey,
-        memberId: member.id,
-        memberName: member.name,
-        amount: round2(amount),
-        note: `${formatBengaliMonth(effectiveMonthKey)} বাসা ভাড়া পরিশোধ`,
-      });
-    });
-  };
-
-  const handleCollectAllDue = () => {
-    guardManagerAction(() => {
-      if (pendingDueRows.length === 0) {
-        onToast('এই মাসের সবার বাসা ভাড়া পরিশোধ হয়ে গেছে!', 'info');
-        return;
-      }
-      onCollectBatchRentPayments(
-        pendingDueRows.map((r) => ({
-          memberId: r.member.id,
-          memberName: r.member.name,
-          amount: round2(r.remainingAmount),
-        })),
-        effectiveMonthKey,
-        `${formatBengaliMonth(effectiveMonthKey)} বাসা ভাড়া পরিশোধ`
-      );
-    });
-  };
 
   const openTargetEditor = (memberId: string, currentVal: number) => {
     guardManagerAction(() => {
@@ -604,26 +622,28 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
 
   const buildRentWhatsAppText = () => {
     const infoPairs: Array<[string, string]> = [
-      ['মাস', formatBengaliMonth(effectiveMonthKey)],
-      ['মোট নির্ধারিত', formatTaka(Math.round(monthTotals.targetTotal))],
-      ['মোট আদায়', formatTaka(Math.round(monthTotals.paidTotal))],
-      ['মোট বাকি', formatTaka(Math.round(monthTotals.remainingTotal))],
-      ['পরিশোধিত', `${toBnDigits(monthTotals.paidCount)}/${toBnDigits(monthTotals.eligibleCount)} জন`],
+      ['মাস', `${formatBengaliMonth(effectiveMonthKey)}${isViewingActiveMonth ? ' (চলমান)' : ' (ক্লোজড)'}`],
+      ['নির্ধারিত ভাড়া', formatTaka(Math.round(monthTotals.targetTotal))],
+      ['জমা হয়েছে', formatTaka(Math.round(monthTotals.paidTotal))],
+      ['সর্বমোট জমা (ক্লোজড মাস)', formatTaka(Math.round(allTimeSummary.grandTotalPaid))],
     ];
     const memberLines = memberMonthRows.map((r, idx) => {
-      const statusText = r.isPaid
-        ? '✓ পরিশোধিত'
-        : r.remainingAmount > 0
-        ? `বাকি ${formatTaka(Math.round(r.remainingAmount))}`
-        : '-';
-      return `${toBnDigits(idx + 1)}. ${r.member.name}: জমা ${formatTaka(
-        Math.round(r.paidAmount)
-      )}${r.targetAmount > 0 ? ` / ${formatTaka(Math.round(r.targetAmount))}` : ''} (${statusText})`;
+      const statusText =
+        r.source === 'auto_closed'
+          ? '✓ জমা হয়েছে'
+          : r.source === 'legacy_manual'
+          ? '✓ পূর্বের রেকর্ড'
+          : r.source === 'pending_close'
+          ? 'চলমান (মাস শেষে জমা)'
+          : '-';
+      return `${toBnDigits(idx + 1)}. ${r.member.name}: ${formatTaka(
+        Math.round(r.source === 'pending_close' ? r.targetAmount : r.paidAmount)
+      )} (${statusText})`;
     });
     return [
       `🏠 *বাসা ভাড়ার হিসাব — ${settings.messName}*`,
-      ...wrapCodeBlock(formatAlignedKeyValueBlock(infoPairs, { style: 'colon', minLabelWidth: 13 })),
-      '📋 সদস্যভিত্তিক বিবরণ:',
+      ...wrapCodeBlock(formatAlignedKeyValueBlock(infoPairs, { style: 'colon', minLabelWidth: 16 })),
+      `📋 সদস্যভিত্তিক বিবরণ (${isViewingActiveMonth ? 'মাস ক্লোজ হলে অটো জমা হবে' : 'ক্লোজড মাসের জমা'}):`,
       ...memberLines,
     ].join('\n');
   };
@@ -638,7 +658,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
             <span>বাসা ভাড়ার হিসাব ({formatBengaliMonth(effectiveMonthKey)})</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            কে কত টাকা বাসা ভাড়া দিয়েছে, কার কত বাকি এবং যেকোনো হিসাব এডিট/আপডেট করুন
+            মাস ক্লোজ করে নতুন মাস শুরু করলেই কেবল সেই মাসের বাসা ভাড়া স্বয়ংক্রিয়ভাবে জমা হিসেবে যুক্ত হয় — চলতি মাসের ভাড়া মাস শেষে জমা হবে
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -646,14 +666,13 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
             value={effectiveMonthKey}
             onChange={(e) => {
               setSelectedMonthKey(e.target.value);
-              setFormMonthKey(e.target.value);
             }}
             className="min-h-[40px] px-3 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-800"
           >
             {availableMonthKeys.map((mk) => (
               <option key={mk} value={mk}>
                 {formatBengaliMonth(mk)}
-                {mk === activeMonth.monthKey ? ' (চলতি)' : ''}
+                {mk === activeMonth.monthKey ? ' (চলমান)' : ' (জমা)'}
               </option>
             ))}
           </select>
@@ -673,57 +692,55 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
           <div className="text-xs font-semibold text-slate-600">
-            নির্ধারিত মোট ভাড়া
+            নির্ধারিত ভাড়া ({isViewingActiveMonth ? 'চলমান মাস' : 'ক্লোজড মাস'})
           </div>
           <div className="mt-1 text-xl sm:text-2xl font-bold text-slate-900 font-mono-num">
             {formatTaka(monthTotals.targetTotal)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
             {rentHeadCalc
-              ? `${toBnDigits(monthTotals.eligibleCount)} জন সদস্যের ভাড়া`
+              ? `${toBnDigits(monthTotals.eligibleCount)} জন সদস্যের নির্ধারিত ভাড়া`
               : 'মোট খরচের হিসাবে ভাড়া সেট করা হয়নি'}
           </div>
         </div>
 
         <div className="bg-white border border-emerald-200 rounded-2xl p-4">
           <div className="text-xs font-semibold text-emerald-800">
-            এই মাসে আদায় হয়েছে
+            এই মাসে জমা হয়েছে
           </div>
-          <div className="mt-1 text-xl sm:text-2xl font-bold text-emerald-700 font-mono-num">
+          <div className={`mt-1 text-xl sm:text-2xl font-bold font-mono-num ${monthTotals.paidTotal > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
             {formatTaka(monthTotals.paidTotal)}
           </div>
-          <div className="text-[11px] text-emerald-700/80 mt-1 font-medium">
-            {monthTotals.targetTotal > 0
-              ? `${toBnDigits(monthTotals.pct)}% আদায় (${toBnDigits(monthTotals.paidCount)}/${toBnDigits(monthTotals.eligibleCount)} জন)`
-              : `${toBnDigits(memberMonthRows.filter((r) => r.paidAmount > 0).length)} জন জমা দিয়েছে`}
+          <div className="text-[11px] text-slate-600 mt-1 font-medium">
+            {selectedMonthSummaryRent
+              ? `✓ ক্লোজড মাস · ${toBnDigits(monthTotals.paidCount)} জন জমা`
+              : isViewingActiveMonth
+              ? 'মাস ক্লোজ হলে অটো জমা হবে'
+              : monthTotals.paidTotal > 0
+              ? `${toBnDigits(monthTotals.paidCount)} জনের পূর্বের রেকর্ড`
+              : 'কোনো জমা নেই'}
           </div>
         </div>
 
-        <div className="bg-white border border-rose-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-rose-800">বাকি আছে</div>
-          <div
-            className={`mt-1 text-xl sm:text-2xl font-bold font-mono-num ${
-              monthTotals.remainingTotal > 0 ? 'text-rose-700' : 'text-emerald-700'
-            }`}
-          >
-            {formatTaka(monthTotals.remainingTotal)}
+        <div className="bg-white border border-slate-200 rounded-2xl p-4">
+          <div className="text-xs font-semibold text-slate-600">জমাকৃত ক্লোজড মাস</div>
+          <div className="mt-1 text-xl sm:text-2xl font-bold text-teal-700 font-mono-num">
+            {toBnDigits(allTimeSummary.totalCreditedMonthCount)} মাস
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            {monthTotals.dueCount > 0
-              ? `${toBnDigits(monthTotals.dueCount)} জন সদস্যের বাকি আছে`
-              : 'কোনো বাকি নেই'}
+            ক্লোজড মাস: {toBnDigits(allTimeSummary.autoMonthCount)} টি
           </div>
         </div>
 
         <div className="bg-white border border-teal-200 rounded-2xl p-4">
           <div className="text-xs font-semibold text-teal-800">
-            সর্বমোট আদায় (সব মাস)
+            সর্বমোট জমা (ক্লোজড মাস)
           </div>
           <div className="mt-1 text-xl sm:text-2xl font-bold text-teal-800 font-mono-num">
             {formatTaka(allTimeSummary.grandTotalPaid)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            মোট {toBnDigits(allTimeSummary.grandPaymentsCount)} টি পেমেন্ট এন্ট্রি
+            চলতি মাসের ভাড়া মাস শেষে যোগ হবে
           </div>
         </div>
       </div>
@@ -733,19 +750,16 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
         <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="text-xs sm:text-sm font-bold text-amber-950">
-              গত মাসের রেফারেন্স — {formatBengaliMonth(prevMonthReference.monthKey)}
+              গত মাসের জমা সংরক্ষিত — {formatBengaliMonth(prevMonthReference.monthKey)}
             </div>
             <div className="text-xs text-amber-900 font-mono-num">
-              নির্ধারিত: <strong>{formatTaka(prevMonthReference.targetTotal)}</strong> · আদায়:{' '}
-              <strong className="text-emerald-800">{formatTaka(prevMonthReference.paidTotal)}</strong> ·
-              বাকি:{' '}
-              <strong
-                className={
-                  prevMonthReference.remainingTotal > 0 ? 'text-rose-700' : 'text-emerald-800'
-                }
-              >
-                {formatTaka(prevMonthReference.remainingTotal)}
-              </strong>
+              মোট ভাড়া: <strong>{formatTaka(prevMonthReference.targetTotal || prevMonthReference.paidTotal)}</strong> · জমা:{' '}
+              <strong className="text-emerald-800">{formatTaka(prevMonthReference.paidTotal)}</strong>
+              {prevMonthReference.isAutoSynced && (
+                <span className="ml-1.5 text-emerald-800 font-semibold">
+                  (✓ নতুন মাস শুরু হওয়ায় জমা হিসেবে সংরক্ষিত · দেনা-পাওনা আলাদা)
+                </span>
+              )}
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -774,7 +788,6 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
               type="button"
               onClick={() => {
                 setSelectedMonthKey(prevMonthReference.monthKey);
-                setFormMonthKey(prevMonthReference.monthKey);
               }}
               className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-amber-300 bg-white hover:bg-amber-100/60 text-amber-900 text-xs font-semibold transition cursor-pointer"
             >
@@ -784,45 +797,54 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
         </div>
       )}
 
-      {/* Section 1: Selected Month Member-wise Rent Status (Inline Editable Target + Quick Collect) */}
+      {/* Section 1: Selected Month Member-wise Auto-Synced Rent Status */}
       <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900">
-              {formatBengaliMonth(effectiveMonthKey)} — সদস্যভিত্তিক বাসা ভাড়া (আদায় ও বাকি)
+              {formatBengaliMonth(effectiveMonthKey)} — সদস্যভিত্তিক বাসা ভাড়া ({isViewingActiveMonth ? 'চলমান মাস' : 'জমা হয়েছে'})
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              {isViewingActiveMonth && rentHeadCalc
-                ? 'নির্ধারিত ভাড়া সরাসরি এডিট করলে মাসিক সামারির "মোট খরচের হিসাব" টেবিলেও আপডেট হবে'
-                : 'মাসিক সামারি থেকে নির্ধারিত ভাড়া না থাকলেও নিচের ফর্ম থেকে জমা এন্ট্রি ও এডিট করতে পারবেন'}
+              {isViewingActiveMonth
+                ? 'চলতি মাসের ভাড়া এখনো জমা হিসেবে যোগ হয়নি; মাস শেষে নতুন মাস শুরু করে এই মাস ক্লোজ করলেই অটো জমা হবে'
+                : 'মাস ক্লোজ হওয়ার পর এই মাসের ভাড়া স্বয়ংক্রিয়ভাবে জমা হিসেবে সংরক্ষিত হয়েছে'}
             </p>
           </div>
-          {pendingDueRows.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleCollectAllDue}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer shrink-0"
+              onClick={async () => {
+                const ok = await copyTextToClipboard(buildRentWhatsAppText());
+                onToast(
+                  ok ? '📋 বাসা ভাড়ার রিপোর্ট কপি হয়েছে!' : 'কপি করা যায়নি।',
+                  ok ? 'success' : 'error'
+                );
+              }}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer"
             >
-              {isManagerLocked && <Lock className="w-3.5 h-3.5" />}
-              <ArrowDownToLine className="w-4 h-4" />
-              <span>
-                বাকি সবার জমা নিন ({toBnDigits(pendingDueRows.length)} জন ·{' '}
-                {formatTaka(monthTotals.remainingTotal)})
-              </span>
+              রিপোর্ট কপি
             </button>
-          )}
+            <a
+              href={buildWhatsAppShareUrl(buildRentWhatsAppText())}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              WhatsApp
+            </a>
+          </div>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left min-w-[640px]">
+          <table className="w-full text-sm text-left min-w-[580px]">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
                 <th className="py-3 px-4 w-12">ক্রম</th>
                 <th className="py-3 px-3">সদস্যের নাম</th>
                 <th className="py-3 px-3 text-right">নির্ধারিত ভাড়া</th>
-                <th className="py-3 px-3 text-right">জমা দিয়েছে</th>
-                <th className="py-3 px-3 text-right">বাকি</th>
-                <th className="py-3 px-4 text-right">অ্যাকশন</th>
+                <th className="py-3 px-3 text-right">জমা (অটো)</th>
+                <th className="py-3 px-4 text-right">অবস্থা</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -855,19 +877,11 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
                             )}
                           </div>
                           {prevMonthReference && (() => {
-                            const pTarget = prevMonthReference.prevTargetByMember.get(row.member.id) || 0;
                             const pPaid = prevMonthReference.prevPaidMap.get(row.member.id) || 0;
-                            if (pTarget <= 0 && pPaid <= 0) return null;
-                            const pDue = round2(Math.max(0, pTarget - pPaid));
+                            if (pPaid <= 0) return null;
                             return (
                               <div className="text-[10.5px] text-slate-500 font-mono-num">
-                                গত মাস: নির্ধারিত {formatTaka(pTarget)} · জমা {formatTaka(pPaid)}
-                                {pDue > 0.01 ? (
-                                  <span className="text-rose-600 font-semibold">
-                                    {' '}
-                                    (বাকি {formatTaka(pDue)})
-                                  </span>
-                                ) : null}
+                                গত মাস: {formatTaka(pPaid)} জমা
                               </div>
                             );
                           })()}
@@ -933,53 +947,28 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
                     </td>
                     <td className="py-2.5 px-3 text-right font-mono-num text-xs sm:text-sm font-bold text-emerald-700">
                       {row.paidAmount > 0 ? (
-                        <span>
-                          {formatTaka(row.paidAmount)}
-                          {row.paymentCount > 1 && (
-                            <span className="text-[10.5px] font-medium text-slate-500 ml-1">
-                              ({toBnDigits(row.paymentCount)} বার)
-                            </span>
-                          )}
-                        </span>
+                        <span>{formatTaka(row.paidAmount)}</span>
                       ) : (
                         <span className="text-slate-400 font-normal">৳০</span>
                       )}
                     </td>
-                    <td className="py-2.5 px-3 text-right font-mono-num text-xs sm:text-sm font-bold">
-                      {row.isPaid ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-700 text-xs font-bold">
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          পরিশোধিত
-                        </span>
-                      ) : row.remainingAmount > 0.01 ? (
-                        <span className="text-rose-700">{formatTaka(row.remainingAmount)}</span>
-                      ) : (
-                        <span className="text-slate-400 font-normal">-</span>
-                      )}
-                    </td>
                     <td className="py-2.5 px-4 text-right">
-                      <div className="inline-flex items-center gap-1.5 justify-end">
-                        {row.remainingAmount > 0.01 && (
-                          <button
-                            type="button"
-                            onClick={() => handleQuickCollectMember(row.member, row.remainingAmount)}
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[11.5px] font-semibold transition cursor-pointer whitespace-nowrap"
-                          >
-                            {formatTaka(row.remainingAmount)} জমা নিন
-                          </button>
-                        )}
-                        {row.latestPayment && (
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(row.latestPayment!)}
-                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-slate-700 text-[11.5px] font-semibold inline-flex items-center gap-1 transition cursor-pointer"
-                            title="জমার এন্ট্রি এডিট করুন"
-                          >
-                            <Pencil className="w-3 h-3" />
-                            এডিট
-                          </button>
-                        )}
-                      </div>
+                      {row.source === 'auto_closed' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          জমা হয়েছে
+                        </span>
+                      ) : row.source === 'pending_close' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-100 text-amber-800 text-[11px] font-semibold">
+                          মাস শেষে জমা
+                        </span>
+                      ) : row.source === 'legacy_manual' ? (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">
+                          পূর্বের রেকর্ড
+                        </span>
+                      ) : (
+                        <span className="text-xs text-slate-400">-</span>
+                      )}
                     </td>
                   </tr>
                 );
@@ -996,162 +985,106 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
                 <td className="py-3 px-3 text-right font-mono-num text-emerald-800">
                   {formatTaka(monthTotals.paidTotal)}
                 </td>
-                <td className="py-3 px-3 text-right font-mono-num text-rose-700">
-                  {formatTaka(monthTotals.remainingTotal)}
+                <td className="py-3 px-4 text-right text-xs font-semibold text-emerald-800">
+                  {monthTotals.paidCount > 0 ? `${toBnDigits(monthTotals.paidCount)} জন জমা` : '-'}
                 </td>
-                <td className="py-3 px-4" />
               </tr>
             </tfoot>
           </table>
         </div>
       </section>
 
-      {/* Section 2: Add Payment Form + Editable Payment History Ledger */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Left: Add House Rent Payment Form */}
-        <section className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-4 sm:p-6">
-          <div className="pb-4 border-b border-slate-100">
+      {/* Section 2: All-Time Cumulative Member-wise House Rent Summary */}
+      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+          <div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900">
-              নতুন বাসা ভাড়া জমা এন্ট্রি
+              সদস্যভিত্তিক সর্বমোট বাসা ভাড়া হিসাব (এ পর্যন্ত মোট জমা)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              পুরো বা আংশিক (কিস্তিতে) ভাড়া পরিশোধের হিসাব যুক্ত করুন
+              কেবল ক্লোজড মাসের বাসা ভাড়া জমা ধরা হয়েছে — চলতি মাসের ভাড়া মাস ক্লোজ হলে যোগ হবে
             </p>
           </div>
+          <div className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 font-mono-num">
+            সর্বমোট জমা (ক্লোজড): {formatTaka(allTimeSummary.grandTotalPaid)}
+          </div>
+        </div>
 
-          <form onSubmit={handleSubmitNewPayment} className="mt-4 space-y-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  জমার তারিখ
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={formDate}
-                  onChange={(e) => setFormDate(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  কোন মাসের ভাড়া?
-                </label>
-                <input
-                  type="month"
-                  required
-                  value={formMonthKey}
-                  onChange={(e) => setFormMonthKey(e.target.value)}
-                  className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 text-sm"
-                />
-              </div>
-            </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm text-left min-w-[540px]">
+            <thead>
+              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
+                <th className="py-3 px-4 w-12">ক্রম</th>
+                <th className="py-3 px-3">সদস্যের নাম</th>
+                <th className="py-3 px-3 text-center">জমাকৃত মাস</th>
+                <th className="py-3 px-3 text-right">{formatBengaliMonth(effectiveMonthKey)}</th>
+                <th className="py-3 px-4 text-right">এ পর্যন্ত মোট জমা</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {allTimeSummary.rows.map((row, idx) => (
+                <tr key={row.memberId} className="hover:bg-slate-50">
+                  <td className="py-2.5 px-4 text-xs font-mono-num text-slate-500">
+                    {toBnDigits(idx + 1)}
+                  </td>
+                  <td className="py-2.5 px-3">
+                    <div className="flex items-center gap-2 font-semibold text-slate-900 text-xs sm:text-sm">
+                      {row.member && (
+                        <MemberAvatar member={row.member} show={showMemberPhotos} size="xs" />
+                      )}
+                      <span>{row.name}</span>
+                    </div>
+                  </td>
+                  <td className="py-2.5 px-3 text-center text-xs text-slate-600 font-mono-num">
+                    {row.monthsSet.size > 0 ? `${toBnDigits(row.monthsSet.size)} মাস` : '-'}
+                  </td>
+                  <td className="py-2.5 px-3 text-right font-mono-num text-xs font-semibold">
+                    {row.selectedMonthPaid > 0 ? (
+                      <span className="text-emerald-700">{formatTaka(row.selectedMonthPaid)}</span>
+                    ) : isViewingActiveMonth && row.selectedMonthTarget > 0 ? (
+                      <span className="text-amber-700">চলমান</span>
+                    ) : (
+                      <span className="text-slate-400">-</span>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono-num text-sm font-bold text-teal-800">
+                    {formatTaka(row.totalPaid)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-slate-100 border-t-2 border-slate-300 text-xs sm:text-sm font-bold text-slate-900">
+                <td colSpan={3} className="py-3 px-4">
+                  সর্বমোট (সব সদস্য)
+                </td>
+                <td className="py-3 px-3 text-right font-mono-num text-emerald-800">
+                  {formatTaka(allTimeSummary.grandSelectedPaid)}
+                </td>
+                <td className="py-3 px-4 text-right font-mono-num text-teal-900">
+                  {formatTaka(allTimeSummary.grandTotalPaid)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                সদস্য / বর্ডার
-              </label>
-              <select
-                required
-                value={formMemberId}
-                onChange={(e) => {
-                  const nextId = e.target.value;
-                  setFormMemberId(nextId);
-                  const rowMatch = memberMonthRows.find((r) => r.member.id === nextId);
-                  if (rowMatch && rowMatch.remainingAmount > 0 && !formAmount) {
-                    setFormAmount(toBnDigits(rowMatch.remainingAmount));
-                  }
-                }}
-                className="w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-sm"
-              >
-                <option value="">সদস্য নির্বাচন করুন</option>
-                {sortedMembers.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                    {!m.enabled ? ' (নিষ্ক্রিয়)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-slate-800 mb-1">
-                টাকার পরিমাণ (৳)
-              </label>
-              <input
-                type="text"
-                inputMode="decimal"
-                required
-                value={formAmount}
-                onChange={(e) => setFormAmount(sanitizeBnNumberInput(e.target.value, true))}
-                placeholder="যেমন: ৩৫০০"
-                className="w-full min-h-[44px] px-3.5 rounded-xl border-2 border-slate-300 text-base font-extrabold font-bn-num text-slate-950"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                নোট / মাধ্যম (ঐচ্ছিক)
-              </label>
-              <input
-                type="text"
-                maxLength={200}
-                value={formNote}
-                onChange={(e) => setFormNote(e.target.value)}
-                placeholder="যেমন: বিকাশ, নগদ, হাতে জমা, আংশিক..."
-                className="w-full min-h-[44px] px-3.5 rounded-xl border border-slate-300 text-sm"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="w-full min-h-[46px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition cursor-pointer"
-            >
-              {isManagerLocked && <Lock className="w-3.5 h-3.5" />}
-              <Plus className="w-4 h-4" />
-              বাসা ভাড়া জমা সেভ করুন
-            </button>
-          </form>
-        </section>
-
-        {/* Right: Searchable & Editable Payment Ledger */}
-        <section className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl overflow-hidden">
+      {/* Section 3: Legacy Manual Records (only shown if historical manual entries already exist) */}
+      {houseRentPayments.length > 0 && (
+        <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
           <div className="p-4 sm:p-5 border-b border-slate-100 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               <div>
                 <h3 className="text-base sm:text-lg font-bold text-slate-900">
-                  বাসা ভাড়া পেমেন্ট খাতা ({toBnDigits(filteredPayments.length)} টি এন্ট্রি)
+                  পুরোনো ম্যানুয়াল বাসা ভাড়া রেকর্ড ({toBnDigits(filteredPayments.length)} টি)
                 </h3>
-                <p className="text-xs text-slate-500">
-                  ফিল্টারকৃত মোট:{' '}
-                  <strong className="font-mono-num text-emerald-700">
+                <p className="text-xs text-slate-500 mt-0.5">
+                  যেসব মাসে মাসিক সামারিতে বাসা ভাড়া রয়েছে, সেখানে এই পুরোনো রেকর্ডগুলো ডাবল-কাউন্ট হয় না। প্রয়োজনে এখান থেকে এডিট বা ডিলিট করতে পারবেন। ফিল্টারকৃত যোগফল:{' '}
+                  <strong className="font-mono-num text-slate-800">
                     {formatTaka(filteredLedgerTotal)}
                   </strong>
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const ok = await copyTextToClipboard(buildRentWhatsAppText());
-                    onToast(
-                      ok ? '📋 বাসা ভাড়ার রিপোর্ট কপি হয়েছে!' : 'কপি করা যায়নি।',
-                      ok ? 'success' : 'error'
-                    );
-                  }}
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 cursor-pointer"
-                >
-                  রিপোর্ট কপি
-                </button>
-                <a
-                  href={buildWhatsAppShareUrl(buildRentWhatsAppText())}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  WhatsApp
-                </a>
               </div>
             </div>
 
@@ -1194,10 +1127,8 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
           </div>
 
           {filteredPayments.length === 0 ? (
-            <div className="p-10 text-center text-sm text-slate-500">
-              {houseRentPayments.length === 0
-                ? 'এখনো কোনো বাসা ভাড়া জমা রেকর্ড হয়নি। উপরের "জমা নিন" বা বাম পাশের ফর্ম দিয়ে শুরু করুন।'
-                : 'ফিল্টারের সাথে কোনো এন্ট্রি পাওয়া যায়নি।'}
+            <div className="p-8 text-center text-sm text-slate-500">
+              ফিল্টারের সাথে কোনো পুরোনো এন্ট্রি পাওয়া যায়নি।
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -1214,6 +1145,9 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
                 <tbody className="divide-y divide-slate-100">
                   {filteredPayments.map((payment) => {
                     const memberObj = memberByIdMap.get(payment.memberId);
+                    const isCoveredBySummary = Boolean(
+                      summaryRentByMonth.get(payment.monthKey)?.byMember.has(payment.memberId)
+                    );
                     return (
                       <tr key={payment.id} className="hover:bg-slate-50">
                         <td className="py-2.5 px-3 whitespace-nowrap">
@@ -1236,12 +1170,17 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
                             <span className="text-xs sm:text-sm font-semibold text-slate-900">
                               {memberObj?.name || payment.memberName}
                             </span>
+                            {isCoveredBySummary && (
+                              <span className="text-[10px] font-semibold text-slate-400">
+                                (সামারিতে অটো যুক্ত)
+                              </span>
+                            )}
                           </div>
                         </td>
-                        <td className="py-2.5 px-3 text-xs text-slate-600 max-w-[160px] truncate">
+                        <td className="py-2.5 px-3 text-xs text-slate-600 max-w-[180px] truncate">
                           {payment.note || '-'}
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono-num text-xs sm:text-sm font-bold text-emerald-700 whitespace-nowrap">
+                        <td className="py-2.5 px-3 text-right font-mono-num text-xs sm:text-sm font-bold text-slate-700 whitespace-nowrap">
                           {formatTaka(payment.amount)}
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap">
@@ -1276,85 +1215,7 @@ export const HouseRentTab: React.FC<HouseRentTabProps> = ({
             </div>
           )}
         </section>
-      </div>
-
-      {/* Section 3: All-Time Cumulative Member-wise House Rent Summary */}
-      <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
-        <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
-          <div>
-            <h3 className="text-base sm:text-lg font-bold text-slate-900">
-              সদস্যভিত্তিক সর্বমোট বাসা ভাড়া হিসাব (এ পর্যন্ত কে কত টাকা দিয়েছে)
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              সব মাসের রেকর্ড করা বাসা ভাড়া জমার সমন্বিত সারাংশ
-            </p>
-          </div>
-          <div className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 font-mono-num">
-            সর্বমোট প্রাপ্তি: {formatTaka(allTimeSummary.grandTotalPaid)}
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm text-left min-w-[540px]">
-            <thead>
-              <tr className="bg-slate-50 border-b border-slate-200 text-xs font-bold text-slate-700">
-                <th className="py-3 px-4 w-12">ক্রম</th>
-                <th className="py-3 px-3">সদস্যের নাম</th>
-                <th className="py-3 px-3 text-center">কত মাস / কয়টি জমা</th>
-                <th className="py-3 px-3 text-right">{formatBengaliMonth(effectiveMonthKey)}</th>
-                <th className="py-3 px-4 text-right">এ পর্যন্ত মোট জমা</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {allTimeSummary.rows.map((row, idx) => (
-                <tr key={row.memberId} className="hover:bg-slate-50">
-                  <td className="py-2.5 px-4 text-xs font-mono-num text-slate-500">
-                    {toBnDigits(idx + 1)}
-                  </td>
-                  <td className="py-2.5 px-3">
-                    <div className="flex items-center gap-2 font-semibold text-slate-900 text-xs sm:text-sm">
-                      {row.member && (
-                        <MemberAvatar member={row.member} show={showMemberPhotos} size="xs" />
-                      )}
-                      <span>{row.name}</span>
-                    </div>
-                  </td>
-                  <td className="py-2.5 px-3 text-center text-xs text-slate-600 font-mono-num">
-                    {row.paymentCount > 0
-                      ? `${toBnDigits(row.monthsSet.size)} মাস (${toBnDigits(row.paymentCount)} বার)`
-                      : '-'}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-mono-num text-xs font-semibold">
-                    {row.selectedMonthPaid > 0 ? (
-                      <span className="text-emerald-700">{formatTaka(row.selectedMonthPaid)}</span>
-                    ) : row.selectedMonthTarget > 0 ? (
-                      <span className="text-rose-600">বাকি</span>
-                    ) : (
-                      <span className="text-slate-400">-</span>
-                    )}
-                  </td>
-                  <td className="py-2.5 px-4 text-right font-mono-num text-sm font-bold text-teal-800">
-                    {formatTaka(row.totalPaid)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="bg-slate-100 border-t-2 border-slate-300 text-xs sm:text-sm font-bold text-slate-900">
-                <td colSpan={3} className="py-3 px-4">
-                  সর্বমোট (সব সদস্য)
-                </td>
-                <td className="py-3 px-3 text-right font-mono-num text-emerald-800">
-                  {formatTaka(allTimeSummary.grandSelectedPaid)}
-                </td>
-                <td className="py-3 px-4 text-right font-mono-num text-teal-900">
-                  {formatTaka(allTimeSummary.grandTotalPaid)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </section>
+      )}
 
       {/* Edit Rent Payment Modal */}
       {editingPayment && (

@@ -2986,7 +2986,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                     </div>
                     <div>
                       <div className="text-sm font-bold text-slate-900">
-                        বর্ডার পোর্টাল মিল এন্ট্রি মডিউল:{' '}
+                        বর্ডার পোর্টাল এন্ট্রি মডিউল:{' '}
                         <span
                           className={
                             settings.borderPortalEnabled === false
@@ -2999,8 +2999,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                       </div>
                       <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                         {settings.borderPortalEnabled === false
-                          ? 'পোর্টাল বন্ধ রয়েছে — এখন নতুন করে কেউ মিল দিতে পারবে না। শুধু পূর্বের হিসাব ও রিপোর্ট দেখা যাবে।'
-                          : 'বন্ধ করলে বর্ডার পোর্টাল থেকে নতুন করে কেউ মিল দিতে পারবে না (সার্ভার লেভেলেও ব্লক থাকবে)।'}
+                          ? 'পোর্টাল বন্ধ রয়েছে — এখন নতুন করে কেউ মিল, বাজার বা জমা এন্ট্রি দিতে পারবে না। শুধু পূর্বের হিসাব ও রিপোর্ট দেখা যাবে।'
+                          : 'বন্ধ করলে বর্ডার পোর্টাল থেকে নতুন করে কেউ মিল, বাজার বা জমা এন্ট্রি দিতে পারবে না (সার্ভার লেভেলেও ব্লক থাকবে)।'}
                       </p>
                     </div>
                   </div>

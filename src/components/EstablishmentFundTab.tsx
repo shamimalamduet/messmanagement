@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowDownToLine,
   CheckCircle2,
   Coins,
   Download,
@@ -107,7 +106,6 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
   onAddFundTransaction,
   onUpdateFundTransaction,
   onDeleteFundTransaction,
-  onCollectMonthlyEstablishmentShares,
   onOpenMonthlySummary,
   onToast,
 }) => {
@@ -141,21 +139,134 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
     );
   }, [monthlyCalc.expenseHeadCalcs]);
 
-  const fallbackMonthlyFee = Math.max(0, Number(settings.establishmentMonthlyFee ?? 100) || 100);
   const newMemberAdmissionFee = Math.max(0, Number(settings.newMemberAdmissionFee ?? 500) || 500);
 
   const isLinkedToSummaryTable = Boolean(
     establishmentHeadCalc && establishmentHeadCalc.effectiveTotal > 0
   );
 
-  const fundSummary = useMemo(
+  // Auto-credited monthly establishment fees from CLOSED/ARCHIVED months ONLY ("মাস ক্লোজ ও নতুন মাস শুরু হলে জমা হবে")
+  // Running activeMonth is NOT credited to the fund balance yet until month close
+  const summaryEstByMonth = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        total: number;
+        headName: string;
+        isArchived: boolean;
+        byMember: Map<string, { member: Member; amount: number }>;
+      }
+    >();
+
+    const extract = (monthData: MonthData, membersList: Member[], isArchived: boolean) => {
+      const calc = calculateMonthlySummary(monthData, membersList);
+      const eCalc = calc.expenseHeadCalcs.find(
+        (e) => e.head.id === 'exp_establishment' || e.head.name.trim().includes('সংস্থাপন')
+      );
+      if (!eCalc || eCalc.effectiveTotal <= 0) return null;
+      const byMember = new Map<string, { member: Member; amount: number }>();
+      let sum = 0;
+      calc.rows.forEach((r) => {
+        const share = round2(Math.max(0, Number(r.fixedCostBreakdown[eCalc.head.id] ?? 0)));
+        if (share > 0) {
+          byMember.set(r.member.id, { member: r.member, amount: share });
+          sum = round2(sum + share);
+        }
+      });
+      if (sum <= 0) return null;
+      return {
+        total: round2(eCalc.effectiveTotal || sum),
+        headName: eCalc.head.name,
+        isArchived,
+        byMember,
+      };
+    };
+
+    const sortedArchives = Object.values(archives)
+      .filter((a) => a && a.monthKey && /^\d{4}-\d{2}$/.test(a.monthKey) && a.backupType !== 'manual_backup')
+      .sort((a, b) => (a.archivedAt || '').localeCompare(b.archivedAt || ''));
+
+    for (const arch of sortedArchives) {
+      if (arch.monthKey === activeMonth.monthKey) continue;
+      const mList =
+        Array.isArray(arch.membersSnapshot) && arch.membersSnapshot.length > 0
+          ? arch.membersSnapshot
+          : members;
+      const extracted = extract(arch, mList, true);
+      if (extracted) map.set(arch.monthKey, extracted);
+    }
+
+    return map;
+  }, [activeMonth.monthKey, archives, members]);
+
+  const rawFundSummary = useMemo(
     () => calculateEstablishmentFundSummary(fundTransactions, activeMonth.monthKey),
     [fundTransactions, activeMonth.monthKey]
   );
 
-  // Previous month reference (e.g., December shown inside January) so uncollected or historical fund amounts are never hidden after month reset
+  // Effective fund summary combining auto-synced summary monthly fees (zero double-counting) + admission/deposit inflows - expenses
+  const fundSummary = useMemo(() => {
+    let autoMonthlyAllTime = 0;
+    summaryEstByMonth.forEach((info) => {
+      autoMonthlyAllTime = round2(autoMonthlyAllTime + info.total);
+    });
+
+    let legacyMonthlyAllTime = 0;
+    let totalAdmission = 0;
+    let totalDeposits = 0;
+    let totalSpent = 0;
+    let monthSpent = 0;
+    let monthLegacyMonthly = 0;
+
+    for (const tx of fundTransactions) {
+      const amt = Math.max(0, Number(tx.amount) || 0);
+      if (amt <= 0) continue;
+      const mk = tx.monthKey || tx.date.slice(0, 7);
+      if (tx.type === 'expense') {
+        totalSpent = round2(totalSpent + amt);
+        if (mk === activeMonth.monthKey) monthSpent = round2(monthSpent + amt);
+      } else if (tx.type === 'admission_fee') {
+        totalAdmission = round2(totalAdmission + amt);
+      } else if (tx.type === 'deposit') {
+        totalDeposits = round2(totalDeposits + amt);
+      } else if (tx.type === 'monthly_fee') {
+        // Skip monthly_fee rows for months already auto-synced from Monthly Summary to prevent double-counting
+        if (!summaryEstByMonth.has(mk)) {
+          legacyMonthlyAllTime = round2(legacyMonthlyAllTime + amt);
+          if (mk === activeMonth.monthKey) {
+            monthLegacyMonthly = round2(monthLegacyMonthly + amt);
+          }
+        }
+      }
+    }
+
+    const effectiveMonthlyFeesAllTime = round2(autoMonthlyAllTime + legacyMonthlyAllTime);
+    const totalPooledCollected = round2(
+      effectiveMonthlyFeesAllTime + totalAdmission + totalDeposits
+    );
+    const remainingBalance = round2(totalPooledCollected - totalSpent);
+    const currentMonthAuto = summaryEstByMonth.get(activeMonth.monthKey);
+    const monthMonthlyFees = currentMonthAuto ? currentMonthAuto.total : monthLegacyMonthly;
+
+    return {
+      ...rawFundSummary,
+      totalPooledCollected,
+      totalPooledSpent: totalSpent,
+      remainingBalance,
+      monthSpentAmount: monthSpent,
+      monthMonthlyFees,
+      autoMonthCount: summaryEstByMonth.size,
+      totalAdmission,
+      totalDeposits,
+    };
+  }, [summaryEstByMonth, fundTransactions, activeMonth.monthKey, rawFundSummary]);
+
+  // Previous month reference (archived months are automatically credited regardless of overall dues/settlement)
   const prevMonthReference = useMemo(() => {
     const keySet = new Set<string>();
+    summaryEstByMonth.forEach((_, mk) => {
+      if (mk < activeMonth.monthKey) keySet.add(mk);
+    });
     Object.values(archives).forEach((arch) => {
       if (arch?.monthKey && /^\d{4}-\d{2}$/.test(arch.monthKey) && arch.monthKey < activeMonth.monthKey) {
         keySet.add(arch.monthKey);
@@ -170,130 +281,69 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
     if (priorKeys.length === 0) return null;
 
     const prevKey = priorKeys[0];
-    const prevArchive =
-      Object.values(archives).find(
-        (a) => a?.monthKey === prevKey && a.backupType !== 'manual_backup'
-      ) || Object.values(archives).find((a) => a?.monthKey === prevKey);
+    const prevAutoEst = summaryEstByMonth.get(prevKey);
+    const prevRawSummary = calculateEstablishmentFundSummary(fundTransactions, prevKey);
+    const collectedTotal = prevAutoEst ? prevAutoEst.total : round2(prevRawSummary.monthMonthlyFees);
 
-    const prevFundSummary = calculateEstablishmentFundSummary(fundTransactions, prevKey);
-    const targetByMember: Record<string, number> = {};
-    let targetTotal = 0;
-
-    if (prevArchive) {
-      const pMembers =
-        Array.isArray(prevArchive.membersSnapshot) && prevArchive.membersSnapshot.length > 0
-          ? prevArchive.membersSnapshot
-          : members;
-      const pCalc = calculateMonthlySummary(prevArchive, pMembers);
-      const pEstCalc = pCalc.expenseHeadCalcs.find(
-        (e) => e.head.id === 'exp_establishment' || e.head.name.trim().includes('সংস্থাপন')
-      );
-      if (pEstCalc && pEstCalc.effectiveTotal > 0) {
-        targetTotal = round2(pEstCalc.effectiveTotal);
-        pCalc.rows.forEach((r) => {
-          const share = round2(Math.max(0, Number(r.fixedCostBreakdown[pEstCalc.head.id] ?? 0)));
-          if (share > 0) targetByMember[r.member.id] = share;
-        });
-      }
-    }
-
-    const collectedTotal = round2(prevFundSummary.monthMonthlyFees);
-    const pendingEntries = Object.entries(targetByMember)
-      .map(([memberId, target]) => {
-        const paid = round2(prevFundSummary.paidAmountByMemberThisMonth[memberId] || 0);
-        const remaining = round2(Math.max(0, target - paid));
-        return { memberId, amount: remaining };
-      })
-      .filter((e) => e.amount > 0.01);
-    const pendingTotal = round2(pendingEntries.reduce((s, e) => s + e.amount, 0));
-
-    if (targetTotal <= 0 && collectedTotal <= 0 && prevFundSummary.monthCollectedAmount <= 0) {
+    if (collectedTotal <= 0 && prevRawSummary.monthCollectedAmount <= 0) {
       return null;
     }
 
     return {
       monthKey: prevKey,
-      targetTotal,
       collectedTotal,
-      totalMonthCollected: round2(prevFundSummary.monthCollectedAmount),
-      pendingTotal,
-      pendingEntries,
-      targetByMember,
-      paidByMember: prevFundSummary.paidAmountByMemberThisMonth,
+      isAutoSynced: Boolean(prevAutoEst),
+      totalMonthCollected: prevAutoEst
+        ? round2(
+            prevAutoEst.total +
+              (prevRawSummary.monthCollectedAmount - prevRawSummary.monthMonthlyFees)
+          )
+        : round2(prevRawSummary.monthCollectedAmount),
     };
-  }, [archives, fundTransactions, activeMonth.monthKey, members]);
+  }, [summaryEstByMonth, archives, fundTransactions, activeMonth.monthKey]);
 
-  // Build per-member pull targets from "মোট খরচের হিসাব" (or fallback to settings monthly fee)
-  const memberPullRows = useMemo(() => {
+  // Per-member auto-credited status rows for the running month
+  const memberAutoRows = useMemo(() => {
     if (establishmentHeadCalc && establishmentHeadCalc.effectiveTotal > 0) {
       const headId = establishmentHeadCalc.head.id;
       return monthlyCalc.rows
         .map((row) => {
           const targetAmount = round2(Math.max(0, Number(row.fixedCostBreakdown[headId] ?? 0)));
-          const paidAmount = round2(fundSummary.paidAmountByMemberThisMonth[row.member.id] || 0);
-          const remainingAmount = round2(Math.max(0, targetAmount - paidAmount));
-          const isExcluded = targetAmount <= 0;
-          const isPaid = !isExcluded && remainingAmount <= 0.01;
           return {
             member: row.member,
-            targetAmount,
-            paidAmount,
-            remainingAmount,
-            isExcluded,
-            isPaid,
+            amount: targetAmount,
+            isAutoSynced: targetAmount > 0,
+            isLegacy: false,
           };
         })
-        .filter((item) => !item.isExcluded || item.paidAmount > 0);
+        .filter((item) => item.amount > 0);
     }
 
-    return activeMembers.map((member) => {
-      const targetAmount = round2(fallbackMonthlyFee);
-      const paidAmount = round2(fundSummary.paidAmountByMemberThisMonth[member.id] || 0);
-      const remainingAmount = round2(Math.max(0, targetAmount - paidAmount));
-      const isPaid = targetAmount > 0 && remainingAmount <= 0.01;
-      return {
-        member,
-        targetAmount,
-        paidAmount,
-        remainingAmount,
-        isExcluded: false,
-        isPaid,
-      };
-    });
-  }, [
-    establishmentHeadCalc,
-    monthlyCalc.rows,
-    fundSummary.paidAmountByMemberThisMonth,
-    activeMembers,
-    fallbackMonthlyFee,
-  ]);
+    // No summary establishment head yet — show any legacy monthly_fee rows for activeMonth if present
+    return activeMembers
+      .map((member) => {
+        const legacyPaid = round2(rawFundSummary.paidAmountByMemberThisMonth[member.id] || 0);
+        return {
+          member,
+          amount: legacyPaid,
+          isAutoSynced: false,
+          isLegacy: legacyPaid > 0,
+        };
+      })
+      .filter((item) => item.amount > 0);
+  }, [establishmentHeadCalc, monthlyCalc.rows, activeMembers, rawFundSummary.paidAmountByMemberThisMonth]);
 
-  const pendingPullRows = useMemo(
-    () => memberPullRows.filter((r) => r.remainingAmount > 0.01),
-    [memberPullRows]
+  const totalAutoThisMonth = useMemo(
+    () => round2(memberAutoRows.reduce((s, r) => s + r.amount, 0)),
+    [memberAutoRows]
   );
 
-  const totalPendingPullAmount = useMemo(
-    () => round2(pendingPullRows.reduce((s, r) => s + r.remainingAmount, 0)),
-    [pendingPullRows]
+  const creditedMemberCount = useMemo(
+    () => memberAutoRows.filter((r) => r.amount > 0).length,
+    [memberAutoRows]
   );
 
-  const totalTargetThisMonth = useMemo(
-    () => round2(memberPullRows.reduce((s, r) => s + r.targetAmount, 0)),
-    [memberPullRows]
-  );
-
-  const paidMemberCount = useMemo(
-    () => memberPullRows.filter((r) => r.isPaid).length,
-    [memberPullRows]
-  );
-
-  const eligibleMemberCount = useMemo(
-    () => memberPullRows.filter((r) => r.targetAmount > 0).length,
-    [memberPullRows]
-  );
-
-  // All-time cumulative member-wise contribution summary ("কে এ পর্যন্ত কত টাকা দিয়েছে")
+  // All-time cumulative member-wise contribution summary (auto-synced summary months + non-overlapping legacy + admission/deposits)
   const memberContributionSummary = useMemo(() => {
     interface ContribAcc {
       key: string;
@@ -326,21 +376,16 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
       });
     });
 
-    for (const tx of fundTransactions) {
-      if (tx.type === 'expense') continue;
-      const amt = Math.max(0, Number(tx.amount) || 0);
-      if (amt <= 0) continue;
-
-      const key = tx.memberId && tx.memberId.trim() ? tx.memberId.trim() : '__MESS_GENERAL__';
+    const getOrCreate = (key: string, fallbackName: string, fallbackMember?: Member) => {
       let acc = byKey.get(key);
       if (!acc) {
         acc = {
           key,
-          member: memberByIdMap.get(key),
+          member: fallbackMember || memberByIdMap.get(key),
           name:
             key === '__MESS_GENERAL__'
               ? 'মেস সাধারণ (অনির্ধারিত)'
-              : tx.memberName || memberNameMap.get(key) || key,
+              : fallbackName || memberNameMap.get(key) || key,
           order: key === '__MESS_GENERAL__' ? 10000 : 5000,
           monthlyFeeTotal: 0,
           monthlyFeeCount: 0,
@@ -351,6 +396,36 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
         };
         byKey.set(key, acc);
       }
+      return acc;
+    };
+
+    // 1. Add auto-synced monthly fees from Monthly Summary (active + archived months)
+    summaryEstByMonth.forEach((info, mk) => {
+      info.byMember.forEach((entry, memberId) => {
+        const acc = getOrCreate(memberId, entry.member.name, entry.member);
+        acc.monthlyFeeTotal = round2(acc.monthlyFeeTotal + entry.amount);
+        acc.monthlyFeeCount += 1;
+        acc.totalPaid = round2(acc.monthlyFeeTotal + acc.admissionFeeTotal + acc.depositTotal);
+        if (mk === activeMonth.monthKey) {
+          acc.thisMonthPaid = round2(acc.thisMonthPaid + entry.amount);
+        }
+      });
+    });
+
+    // 2. Add admission_fee, deposit, and non-overlapping legacy monthly_fee transactions
+    for (const tx of fundTransactions) {
+      if (tx.type === 'expense') continue;
+      const amt = Math.max(0, Number(tx.amount) || 0);
+      if (amt <= 0) continue;
+      const mk = tx.monthKey || tx.date.slice(0, 7);
+
+      if (tx.type === 'monthly_fee' && summaryEstByMonth.has(mk)) {
+        // Already auto-credited from Monthly Summary for this month — avoid double-counting
+        continue;
+      }
+
+      const key = tx.memberId && tx.memberId.trim() ? tx.memberId.trim() : '__MESS_GENERAL__';
+      const acc = getOrCreate(key, tx.memberName || memberNameMap.get(key) || key);
 
       if (tx.type === 'monthly_fee') {
         acc.monthlyFeeTotal = round2(acc.monthlyFeeTotal + amt);
@@ -361,7 +436,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
         acc.depositTotal = round2(acc.depositTotal + amt);
       }
       acc.totalPaid = round2(acc.monthlyFeeTotal + acc.admissionFeeTotal + acc.depositTotal);
-      if (tx.monthKey === activeMonth.monthKey) {
+      if (mk === activeMonth.monthKey) {
         acc.thisMonthPaid = round2(acc.thisMonthPaid + amt);
       }
     }
@@ -388,9 +463,9 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
     );
 
     return { rows, totals };
-  }, [members, memberByIdMap, memberNameMap, fundTransactions, activeMonth.monthKey]);
+  }, [members, memberByIdMap, memberNameMap, summaryEstByMonth, fundTransactions, activeMonth.monthKey]);
 
-  // Form & Ledger state
+  // Form & Ledger state (monthly_fee is auto-synced from Monthly Summary, no longer manual)
   const [fundType, setFundType] = useState<FundTransactionType>('expense');
   const [fundDate, setFundDate] = useState<string>(() => getDhakaDateString());
   const [fundMemberId, setFundMemberId] = useState<string>('');
@@ -445,43 +520,6 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
       return mName.includes(q) || desc.includes(q) || dt.includes(q) || amtStr.includes(q);
     });
   }, [sortedFundTransactions, fundTypeFilter, fundSearch, memberNameMap]);
-
-  const handlePullAllPending = () => {
-    guardManagerAction(() => {
-      if (pendingPullRows.length === 0) {
-        onToast('চলতি মাসের সব সদস্যের সংস্থাপন ফান্ড আগেই উত্তোলন হয়ে গেছে।', 'info');
-        return;
-      }
-      onCollectMonthlyEstablishmentShares(
-        pendingPullRows.map((r) => ({
-          memberId: r.member.id,
-          amount: r.remainingAmount,
-        })),
-        activeMonth.monthKey,
-        isLinkedToSummaryTable ? '(মোট খরচের হিসাব থেকে উত্তোলন)' : ''
-      );
-    });
-  };
-
-  const handlePullSingleMember = (member: Member, amount: number) => {
-    guardManagerAction(() => {
-      if (amount <= 0) {
-        onToast('উত্তোলনের জন্য সঠিক টাকার পরিমাণ নেই।', 'error');
-        return;
-      }
-      onAddFundTransaction({
-        type: 'monthly_fee',
-        date: getDhakaDateString(),
-        monthKey: activeMonth.monthKey,
-        amount: round2(amount),
-        memberId: member.id,
-        memberName: member.name,
-        description: isLinkedToSummaryTable
-          ? `${formatBengaliMonth(activeMonth.monthKey)} মাসিক সংস্থাপন ফি (মোট খরচের হিসাব থেকে উত্তোলন)`
-          : `${formatBengaliMonth(activeMonth.monthKey)} মাসিক সংস্থাপন ফি`,
-      });
-    });
-  };
 
   const handleFundSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -566,13 +604,11 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
   const buildFundWhatsAppText = () => {
     const infoPairs: Array<[string, string]> = [
       ['অবশিষ্ট তহবিল', formatTaka(Math.round(fundSummary.remainingBalance))],
-      ['মোট সংগৃহীত', formatTaka(Math.round(fundSummary.totalPooledCollected))],
+      ['মোট সংগৃহীত (ক্লোজড মাস)', formatTaka(Math.round(fundSummary.totalPooledCollected))],
       ['মোট তহবিল খরচ', formatTaka(Math.round(fundSummary.totalPooledSpent))],
       [
-        `${formatBengaliMonth(activeMonth.monthKey)} উত্তোলন`,
-        `${toBnDigits(paidMemberCount)}/${toBnDigits(eligibleMemberCount)} জন (${formatTaka(
-          Math.round(fundSummary.monthMonthlyFees)
-        )})`,
+        `${formatBengaliMonth(activeMonth.monthKey)} (চলমান)`,
+        `নির্ধারিত ${formatTaka(Math.round(totalAutoThisMonth))} (মাস শেষে জমা)`,
       ],
     ];
     const recentItems = sortedFundTransactions.slice(0, 8).map((tx, idx) => {
@@ -609,12 +645,12 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-slate-600">সর্বমোট সংগৃহীত (সব মাস)</div>
+          <div className="text-xs font-semibold text-slate-600">সর্বমোট সংগৃহীত (ক্লোজড মাস)</div>
           <div className="mt-1 text-2xl font-bold text-slate-900 font-mono-num">
             {formatTaka(fundSummary.totalPooledCollected)}
           </div>
           <div className="text-[11px] text-slate-500 mt-1">
-            মোট খরচের হিসাব থেকে উত্তোলন + ভর্তি ফি + জমা
+            ক্লোজড {toBnDigits(fundSummary.autoMonthCount)} মাসের ফি + ভর্তি ফি + জমা
           </div>
         </div>
 
@@ -628,96 +664,73 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-4">
-          <div className="text-xs font-semibold text-slate-600">
-            {formatBengaliMonth(activeMonth.monthKey)} উত্তোলন স্থিতি
+        <div className="bg-white border border-amber-200 rounded-2xl p-4">
+          <div className="text-xs font-semibold text-amber-800">
+            {formatBengaliMonth(activeMonth.monthKey)} (চলমান)
           </div>
-          <div className="mt-1 text-2xl font-bold text-teal-700 font-mono-num">
-            {toBnDigits(paidMemberCount)} / {toBnDigits(eligibleMemberCount)} জন
+          <div className="mt-1 text-2xl font-bold text-amber-700 font-mono-num">
+            {formatTaka(totalAutoThisMonth)}
           </div>
-          <div className="text-[11px] text-slate-500 mt-1">
-            মোট লক্ষ্য: {formatTaka(totalTargetThisMonth)} · উত্তোলিত: {formatTaka(fundSummary.monthMonthlyFees)}
+          <div className="text-[11px] text-slate-600 mt-1">
+            {creditedMemberCount > 0
+              ? 'মাস ক্লোজ হলে তহবিলে জমা হবে'
+              : 'মাসিক সামারিতে এখনো বসানো হয়নি'}
           </div>
         </div>
       </div>
 
-      {/* Previous Month Reference Banner (e.g., December shown inside January) */}
+      {/* Previous Month Reference Banner (archived month establishment fee is automatically credited) */}
       {prevMonthReference && (
         <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-0.5">
             <div className="text-xs sm:text-sm font-bold text-amber-950">
-              গত মাসের রেফারেন্স — {formatBengaliMonth(prevMonthReference.monthKey)}
+              গত মাসের জমা সংরক্ষিত — {formatBengaliMonth(prevMonthReference.monthKey)}
             </div>
             <div className="text-xs text-amber-900 font-mono-num">
-              {prevMonthReference.targetTotal > 0 ? (
-                <>
-                  নির্ধারিত: <strong>{formatTaka(prevMonthReference.targetTotal)}</strong> · উত্তোলিত:{' '}
-                  <strong className="text-emerald-800">
-                    {formatTaka(prevMonthReference.collectedTotal)}
-                  </strong>{' '}
-                  · বাকি:{' '}
-                  <strong
-                    className={
-                      prevMonthReference.pendingTotal > 0 ? 'text-rose-700' : 'text-emerald-800'
-                    }
-                  >
-                    {formatTaka(prevMonthReference.pendingTotal)}
-                  </strong>
-                </>
-              ) : (
-                <>
-                  মোট সংগৃহীত:{' '}
-                  <strong className="text-emerald-800">
-                    {formatTaka(prevMonthReference.totalMonthCollected)}
-                  </strong>
-                </>
+              সংস্থাপন ফি:{' '}
+              <strong className="text-emerald-800">
+                {formatTaka(prevMonthReference.collectedTotal)}
+              </strong>{' '}
+              · মোট সংগৃহীত:{' '}
+              <strong className="text-slate-900">
+                {formatTaka(prevMonthReference.totalMonthCollected)}
+              </strong>
+              {prevMonthReference.isAutoSynced && (
+                <span className="ml-1.5 text-emerald-800 font-semibold">
+                  (✓ নতুন মাস শুরু হওয়ায় অটো জমা হিসেবে সংরক্ষিত)
+                </span>
               )}
             </div>
           </div>
-          {prevMonthReference.pendingEntries.length > 0 && (
-            <button
-              type="button"
-              onClick={() =>
-                guardManagerAction(() =>
-                  onCollectMonthlyEstablishmentShares(
-                    prevMonthReference.pendingEntries,
-                    prevMonthReference.monthKey,
-                    '(গত মাসের মোট খরচের হিসাব থেকে উত্তোলন)'
-                  )
-                )
-              }
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            >
-              <ArrowDownToLine className="w-3.5 h-3.5" />
-              {formatBengaliMonth(prevMonthReference.monthKey)}-এর বাকি জমা নিন (
-              {formatTaka(prevMonthReference.pendingTotal)})
-            </button>
-          )}
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-xs font-bold shrink-0">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            জমা হয়ে গেছে
+          </span>
         </div>
       )}
 
-      {/* Auto-Pull Monthly Establishment Fund from "মোট খরচের হিসাব" Table */}
-      <section className="bg-white border border-teal-200 rounded-2xl p-4 sm:p-5 space-y-4">
+      {/* Running Month Pending Establishment Fund (credits automatically on month close) */}
+      <section className="bg-white border border-amber-200 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-slate-100">
           <div className="space-y-1">
             <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
               <Coins className="w-5 h-5 text-amber-600 shrink-0" />
               <span>
-                {formatBengaliMonth(activeMonth.monthKey)}-এর সংস্থাপন ফান্ড উত্তোলন
+                {formatBengaliMonth(activeMonth.monthKey)}-এর সংস্থাপন ফান্ড (চলমান · মাস শেষে জমা হবে)
               </span>
             </h2>
             {isLinkedToSummaryTable && establishmentHeadCalc ? (
               <p className="text-xs text-slate-600 leading-relaxed">
                 মাসিক সামারির <strong>মোট খরচের হিসাব</strong> টেবিলের{' '}
-                <strong className="text-teal-800">{establishmentHeadCalc.head.name}</strong> খাত হতে স্বয়ংক্রিয়ভাবে নির্ধারিত মোট{' '}
+                <strong className="text-teal-800">{establishmentHeadCalc.head.name}</strong> খাতে নির্ধারিত{' '}
                 <strong className="text-slate-900 font-mono-num">
-                  {formatTaka(establishmentHeadCalc.effectiveTotal)}
+                  {formatTaka(totalAutoThisMonth || establishmentHeadCalc.effectiveTotal)}
                 </strong>{' '}
-                ({toBnDigits(eligibleMemberCount)} জন সদস্যের নির্ধারিত অংশ)।
+                এখনো তহবিলে যোগ হয়নি — <strong>মাস শেষে নতুন মাস শুরু করে এই মাস ক্লোজ করলেই</strong> অটো জমা হয়ে যাবে। দেনা-পাওনা আলাদাভাবে "জের" ট্যাবে থাকে।
               </p>
             ) : (
               <p className="text-xs text-amber-800 leading-relaxed">
-                মাসিক সামারির <strong>মোট খরচের হিসাব</strong> টেবিলে এখনো কোনো সংস্থাপন খাতের টাকা দেওয়া হয়নি। সেখানের টাকা সেট করলে এখান থেকে হুবহু সদস্যভিত্তিক অংশ উত্তোলন হবে; আপাতত সেটিংসের নির্ধারিত ফি ({formatTaka(fallbackMonthlyFee)}/জন) দেখানো হচ্ছে।
+                মাসিক সামারির <strong>মোট খরচের হিসাব</strong> টেবিলে এখনো এই মাসের সংস্থাপন খাতের টাকা বসানো হয়নি। বসালে এখানে নির্ধারিত দেখাবে এবং মাস ক্লোজ হলে তহবিলে অটো জমা হবে।
               </p>
             )}
           </div>
@@ -727,81 +740,61 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
               <button
                 type="button"
                 onClick={onOpenMonthlySummary}
-                className="min-h-[42px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold transition cursor-pointer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold transition cursor-pointer"
               >
                 মোট খরচের হিসাব দেখুন
-              </button>
-            )}
-            {pendingPullRows.length > 0 && (
-              <button
-                type="button"
-                onClick={handlePullAllPending}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
-              >
-                {isManagerLocked && <Lock className="w-3.5 h-3.5" />}
-                <ArrowDownToLine className="w-4 h-4" />
-                <span>
-                  মোট খরচের হিসাব থেকে উত্তোলন ({toBnDigits(pendingPullRows.length)} জন ·{' '}
-                  {formatTaka(totalPendingPullAmount)})
-                </span>
               </button>
             )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-          {memberPullRows.map(({ member, targetAmount, paidAmount, remainingAmount, isPaid }) => (
-            <div
-              key={member.id}
-              className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border ${
-                isPaid
-                  ? 'bg-emerald-50/70 border-emerald-200'
-                  : remainingAmount > 0 && paidAmount > 0
-                  ? 'bg-amber-50/60 border-amber-200'
-                  : 'bg-slate-50 border-slate-200'
-              }`}
-            >
-              <div className="min-w-0 flex items-center gap-2.5">
-                <MemberAvatar member={member} show={showMemberPhotos} size="sm" />
-                <div className="min-w-0">
-                  <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
-                    {member.name}
-                  </div>
-                  <div className="text-[11px] font-medium mt-0.5 tabular-nums">
-                    {isPaid ? (
-                      <span className="text-emerald-700 font-semibold">
-                        ✓ {formatTaka(paidAmount)} উত্তোলিত
-                      </span>
-                    ) : paidAmount > 0 ? (
-                      <span className="text-amber-800 font-semibold">
-                        উত্তোলিত {formatTaka(paidAmount)} · বাকি {formatTaka(remainingAmount)}
-                      </span>
-                    ) : (
-                      <span className="text-slate-600">
-                        নির্ধারিত অংশ: <strong className="text-slate-900">{formatTaka(targetAmount)}</strong>
-                      </span>
-                    )}
+        {memberAutoRows.length > 0 ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {memberAutoRows.map(({ member, amount, isLegacy }) => (
+              <div
+                key={member.id}
+                className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-xl border ${
+                  isLegacy
+                    ? 'bg-emerald-50/70 border-emerald-200'
+                    : 'bg-amber-50/50 border-amber-200'
+                }`}
+              >
+                <div className="min-w-0 flex items-center gap-2.5">
+                  <MemberAvatar member={member} show={showMemberPhotos} size="sm" />
+                  <div className="min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-slate-900 truncate">
+                      {member.name}
+                    </div>
+                    <div
+                      className={`text-[11px] font-semibold mt-0.5 tabular-nums ${
+                        isLegacy ? 'text-emerald-700' : 'text-amber-800'
+                      }`}
+                    >
+                      {isLegacy
+                        ? `✓ ${formatTaka(amount)} পূর্বের রেকর্ড`
+                        : `নির্ধারিত ${formatTaka(amount)}`}
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              {isPaid ? (
-                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold shrink-0">
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  উত্তোলিত
-                </span>
-              ) : remainingAmount > 0.01 ? (
-                <button
-                  type="button"
-                  onClick={() => handlePullSingleMember(member, remainingAmount)}
-                  className="min-h-[36px] px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold shrink-0 transition cursor-pointer"
-                >
-                  {formatTaka(remainingAmount)} উত্তোলন
-                </button>
-              ) : null}
-            </div>
-          ))}
-        </div>
+                {isLegacy ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-100 text-emerald-800 text-[11px] font-bold shrink-0">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    জমা
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 text-[11px] font-semibold shrink-0">
+                    মাস শেষে জমা
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-6 text-center text-xs text-slate-500">
+            চলতি মাসের <strong>মাসিক সামারি → মোট খরচের হিসাব</strong>-এ সংস্থাপন ফান্ডের পরিমাণ লিখলে নির্ধারিত অংশ এখানে দেখাবে এবং মাস ক্লোজ হলে অটো জমা হবে।
+          </div>
+        )}
       </section>
 
       {/* Member-wise All-Time Contribution Ledger ("কে এ পর্যন্ত কত টাকা দিয়েছে") */}
@@ -809,10 +802,10 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
         <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
           <div>
             <h3 className="text-base sm:text-lg font-bold text-slate-900">
-              সদস্যভিত্তিক সংস্থাপন ফান্ড প্রদান (এ পর্যন্ত কে কত টাকা দিয়েছে)
+              সদস্যভিত্তিক সংস্থাপন ফান্ড প্রদান (এ পর্যন্ত মোট জমা)
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              মাসিক ফি (মোট খরচের হিসাব থেকে উত্তোলিত), ভর্তি ফি ও অতিরিক্ত জমা মিলে সর্বমোট হিসাব
+              কেবল ক্লোজড মাসের মাসিক ফি + ভর্তি ফি + অতিরিক্ত জমা (চলতি মাসের ফি মাস ক্লোজ হলে যোগ হবে)
             </p>
           </div>
           <div className="text-xs font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-1.5 font-mono-num">
@@ -883,7 +876,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
                     {row.thisMonthPaid > 0 ? (
                       <span className="text-emerald-700">{formatTaka(row.thisMonthPaid)}</span>
                     ) : (
-                      <span className="text-slate-400">বাকি</span>
+                      <span className="text-amber-700">চলমান</span>
                     )}
                   </td>
                 </tr>
@@ -932,7 +925,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
               <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                 লেনদেনের ধরন
               </label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <button
                   type="button"
                   onClick={() => setFundType('expense')}
@@ -942,7 +935,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
                       : 'border-slate-200 bg-white text-slate-700'
                   }`}
                 >
-                  🧾 তহবিল থেকে খরচ
+                  🧾 তহবিল খরচ
                 </button>
                 <button
                   type="button"
@@ -956,21 +949,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
                       : 'border-slate-200 bg-white text-slate-700'
                   }`}
                 >
-                  🎓 নতুন বর্ডার ভর্তি ফি
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFundType('monthly_fee');
-                    if (!fundAmount) setFundAmount(toBnDigits(fallbackMonthlyFee));
-                  }}
-                  className={`min-h-[44px] px-2.5 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                    fundType === 'monthly_fee'
-                      ? 'border-teal-600 bg-teal-50 text-teal-900'
-                      : 'border-slate-200 bg-white text-slate-700'
-                  }`}
-                >
-                  📅 মাসিক সংস্থাপন ফি
+                  🎓 ভর্তি ফি
                 </button>
                 <button
                   type="button"
@@ -981,9 +960,12 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
                       : 'border-slate-200 bg-white text-slate-700'
                   }`}
                 >
-                  💰 তহবিলে অন্যান্য জমা
+                  💰 অন্যান্য জমা
                 </button>
               </div>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                মাসিক সংস্থাপন ফি মাসিক সামারি থেকে স্বয়ংক্রিয়ভাবে যুক্ত হয় — আলাদাভাবে এন্ট্রি করতে হবে না।
+              </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1157,7 +1139,7 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
           {filteredFundTransactions.length === 0 ? (
             <div className="p-10 text-center text-sm text-slate-500">
               {fundTransactions.length === 0
-                ? 'এখনো সংস্থাপন তহবিলে কোনো লেনদেন যুক্ত হয়নি। উপরের "মোট খরচের হিসাব থেকে উত্তোলন" বা ফর্ম থেকে শুরু করুন।'
+                ? 'এখনো কোনো অতিরিক্ত জমা, ভর্তি ফি বা তহবিল খরচ যুক্ত হয়নি। মাসিক সংস্থাপন ফি মাসিক সামারি থেকে অটো যুক্ত হয়।'
                 : 'ফিল্টারের সাথে কোনো এন্ট্রি পাওয়া যায়নি।'}
             </div>
           ) : (
@@ -1200,6 +1182,12 @@ export const EstablishmentFundTab: React.FC<EstablishmentFundTabProps> = ({
                             >
                               {meta.label}
                             </span>
+                            {tx.type === 'monthly_fee' &&
+                              summaryEstByMonth.has(tx.monthKey || tx.date.slice(0, 7)) && (
+                                <span className="text-[10px] font-semibold text-slate-400">
+                                  (পুরোনো ম্যানুয়াল · ডাবল-কাউন্ট হয় না)
+                                </span>
+                              )}
                             {tx.receiptImage && (
                               <button
                                 type="button"

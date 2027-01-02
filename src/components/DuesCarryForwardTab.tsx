@@ -237,7 +237,7 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
     };
   }, [activeMonth.openingBalances]);
 
-  // KPI metrics for Active Month
+  // KPI metrics for Active Month (counts only unsettled/বাকি balances so marking পরিশোধিত clears the due/credit immediately)
   const activeKpis = useMemo(() => {
     let totalWillReceive = 0;
     let totalWillPay = 0;
@@ -245,11 +245,16 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
     let pendingCount = 0;
     for (const r of activeCalc.rows) {
       const bal = Math.round(r.balance);
-      if (bal > 0) totalWillReceive += bal;
-      if (bal < 0) totalWillPay += Math.abs(bal);
       if (Math.abs(bal) >= 1) {
-        if (r.isSettled) settledCount += 1;
-        else pendingCount += 1;
+        if (r.isSettled) {
+          settledCount += 1;
+          continue;
+        }
+        pendingCount += 1;
+        if (bal > 0) totalWillReceive += bal;
+        if (bal < 0) totalWillPay += Math.abs(bal);
+      } else if (r.isSettled) {
+        settledCount += 1;
       }
     }
     return {
@@ -328,8 +333,10 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
         const bal = Math.round(r.balance);
         const ob = Math.round(r.openingBalance);
         const obNote = ob !== 0 ? ` [পূর্বের জের: ${formatSignedTaka(ob)}]` : '';
-        const status = r.isSettled ? ' • পরিশোধিত' : '';
-        return `• ${r.member.name}: ${formatSignedTaka(bal)}${obNote}${status}`;
+        if (r.isSettled) {
+          return `• ${r.member.name}: ৳০ (পরিশোধিত · মূল ${formatSignedTaka(bal)})${obNote}`;
+        }
+        return `• ${r.member.name}: ${formatSignedTaka(bal)}${obNote}`;
       });
     return [
       `⚖️ *দেনা-পাওনা ও জের — ${settings.messName}*`,
@@ -702,25 +709,36 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                     </td>
 
                     <td className="py-3 px-3 text-right font-mono-num">
-                      <span
-                        className={`font-bold ${
-                          finalBal > 0
-                            ? 'text-emerald-700'
-                            : finalBal < 0
-                            ? 'text-rose-700'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        {finalBal === 0 ? '৳০' : formatSignedTaka(finalBal)}
-                      </span>
-                      {finalBal !== 0 && (
-                        <div
-                          className={`text-[11px] font-semibold ${
-                            finalBal > 0 ? 'text-emerald-700' : 'text-rose-700'
-                          }`}
-                        >
-                          {finalBal > 0 ? 'টাকা পাবে' : 'টাকা দিবে'}
+                      {r.isSettled ? (
+                        <div>
+                          <span className="font-bold text-emerald-700">৳০</span>
+                          <div className="text-[11px] text-slate-400 line-through">
+                            {finalBal === 0 ? 'পরিশোধিত' : formatSignedTaka(finalBal)}
+                          </div>
                         </div>
+                      ) : (
+                        <>
+                          <span
+                            className={`font-bold ${
+                              finalBal > 0
+                                ? 'text-emerald-700'
+                                : finalBal < 0
+                                ? 'text-rose-700'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {finalBal === 0 ? '৳০' : formatSignedTaka(finalBal)}
+                          </span>
+                          {finalBal !== 0 && (
+                            <div
+                              className={`text-[11px] font-semibold ${
+                                finalBal > 0 ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {finalBal > 0 ? 'টাকা পাবে' : 'টাকা দিবে'}
+                            </div>
+                          )}
+                        </>
                       )}
                     </td>
 
@@ -731,7 +749,7 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                           onClick={() => guardManagerAction(() => onToggleMemberSettled(r.member.id))}
                           className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer ${
                             r.isSettled
-                              ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 border border-emerald-200'
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700 border border-emerald-600'
                               : 'bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200'
                           }`}
                         >
@@ -787,20 +805,33 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div
-                      className={`text-base font-bold font-mono-num ${
-                        finalBal > 0
-                          ? 'text-emerald-700'
-                          : finalBal < 0
-                          ? 'text-rose-700'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      {finalBal === 0 ? '৳০' : formatSignedTaka(finalBal)}
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      {finalBal > 0 ? 'টাকা পাবে' : finalBal < 0 ? 'টাকা দিবে' : 'সমান'}
-                    </div>
+                    {r.isSettled ? (
+                      <>
+                        <div className="text-base font-bold font-mono-num text-emerald-700">
+                          ৳০
+                        </div>
+                        <div className="text-[11px] text-slate-400 line-through">
+                          {finalBal === 0 ? 'পরিশোধিত' : formatSignedTaka(finalBal)}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          className={`text-base font-bold font-mono-num ${
+                            finalBal > 0
+                              ? 'text-emerald-700'
+                              : finalBal < 0
+                              ? 'text-rose-700'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {finalBal === 0 ? '৳০' : formatSignedTaka(finalBal)}
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {finalBal > 0 ? 'টাকা পাবে' : finalBal < 0 ? 'টাকা দিবে' : 'সমান'}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -876,7 +907,7 @@ export const DuesCarryForwardTab: React.FC<DuesCarryForwardTabProps> = ({
                         onClick={() => guardManagerAction(() => onToggleMemberSettled(r.member.id))}
                         className={`flex-1 min-h-[38px] px-3 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
                           r.isSettled
-                            ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+                            ? 'bg-emerald-600 text-white border border-emerald-600'
                             : 'bg-slate-100 text-slate-700 border border-slate-200'
                         }`}
                       >

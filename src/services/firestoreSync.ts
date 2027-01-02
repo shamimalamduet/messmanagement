@@ -2607,28 +2607,31 @@ export async function archiveAndResetMonthInCloud(params: {
     }
     await setDoc(doc(db, 'messes', MESS_ID, 'archives', targetArchiveId), archivePayload);
 
+    // Always clean any stale/leftover docs under the TARGET month (nextMonthKey) so the new/reset month starts 100% clean.
+    // On a normal month rollover (!isSameMonthReset), oldMonthKey docs stay untouched in Firestore for history alongside the archive snapshot.
+    const targetMonthToClean = params.nextMonthKey;
+    const refsToDelete: ReturnType<typeof doc>[] = [];
+    const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
+    const monthDatePrefix = `${targetMonthToClean}-`;
+    const monthIdPrefix = `${targetMonthToClean}__`;
+
+    for (const colName of cols) {
+      const snap = await getDocs(
+        query(collection(db, 'messes', MESS_ID, colName), where('messId', '==', MESS_ID))
+      );
+      snap.docs.forEach((d) => {
+        const data = d.data();
+        const matchesMonthKey = data.monthKey === targetMonthToClean;
+        const matchesDate =
+          typeof data.date === 'string' && data.date.startsWith(monthDatePrefix);
+        const matchesId = d.id.startsWith(monthIdPrefix);
+        if (matchesMonthKey || matchesDate || matchesId) {
+          refsToDelete.push(d.ref);
+        }
+      });
+    }
+
     if (isSameMonthReset) {
-      const refsToDelete: ReturnType<typeof doc>[] = [];
-      const cols = ['meals', 'bazaar', 'deposits', 'expenseHeads', 'updateLogs'] as const;
-      const monthDatePrefix = `${params.oldMonthKey}-`;
-      const monthIdPrefix = `${params.oldMonthKey}__`;
-
-      for (const colName of cols) {
-        const snap = await getDocs(
-          query(collection(db, 'messes', MESS_ID, colName), where('messId', '==', MESS_ID))
-        );
-        snap.docs.forEach((d) => {
-          const data = d.data();
-          const matchesMonthKey = data.monthKey === params.oldMonthKey;
-          const matchesDate =
-            typeof data.date === 'string' && data.date.startsWith(monthDatePrefix);
-          const matchesId = d.id.startsWith(monthIdPrefix);
-          if (matchesMonthKey || matchesDate || matchesId) {
-            refsToDelete.push(d.ref);
-          }
-        });
-      }
-
       const legacyArchRef = doc(db, 'messes', MESS_ID, 'archives', safeDocId(params.oldMonthKey));
       if (legacyArchRef.id !== targetArchiveId) {
         const legacyArchSnap = await getDoc(legacyArchRef);
@@ -2636,13 +2639,13 @@ export async function archiveAndResetMonthInCloud(params: {
           refsToDelete.push(legacyArchRef);
         }
       }
+    }
 
-      const CHUNK = 380;
-      for (let i = 0; i < refsToDelete.length; i += CHUNK) {
-        const delBatch = writeBatch(db);
-        refsToDelete.slice(i, i + CHUNK).forEach((r) => delBatch.delete(r));
-        await delBatch.commit();
-      }
+    const CHUNK = 380;
+    for (let i = 0; i < refsToDelete.length; i += CHUNK) {
+      const delBatch = writeBatch(db);
+      refsToDelete.slice(i, i + CHUNK).forEach((r) => delBatch.delete(r));
+      await delBatch.commit();
     }
 
     const batch = writeBatch(db);
